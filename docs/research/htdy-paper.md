@@ -25,13 +25,15 @@ services/quant-api/.venv/bin/python -m pytest -q tests/unit/htdy_paper
 - `session.Account` 是接收已核验事实的本地模型。提供方负责验证主力映射、交易日连续性、完整时段、首个合法候选分钟和最新可用的实月交易参数。演练中的历史费率和结算时间仅为固定回放口径，不能作为自然市场当时已知的证明。缺事实不得用估算或历史费率补足。一次性命令未注册 API、LaunchAgent 或消息通道。
 - 前向样本仍为零。真实持续消费还需逐日执行证据、同刻多品种事件排序与恢复、旧合约到期退出、自然信号和成交对照，以及单独启用。仅确认某根 5 分钟窗口不能证明历史预热全部就绪。原版 60 分钟执行入口和 `HTDY_LOOKBACK_REPAINTS` 限制保持原状。
 
-## 三组持续前向模拟
+## A、B 持续前向模拟
+
+当前本地 Paper 仅接续 A 与 B。旧三组的启动身份、信号库元数据和原始账本保持不变。核对活动账户使用 `status` 的 `active_groups` 和心跳的 `execution_policies`，不以最初配置中的品种周期表推断。B_SECTOR 自 2026-12-19 起封存，保留停用时的持仓和全部历史成交，不再消费信号、成交或日结。旧快照按原始账户集合核验。
 
 持续运行在原三本账内用 `switch_execution` 标记从 `htdy_range_v1` 到 `htdy_independent_cost_v2` 的单向切换。先更新能读新旧账的 API，再在交接窗口运行 `htdy_forward.py preview-execution` 只读预检。有挂单、反开、递延或未处理意图时先由旧进程处理。停止旧进程后，新进程在持有独占锁时再次核验三本账，逐本追加同一时刻的边界。首次追加后只能由新版接续，若中途退出，用同一版本重启补完剩余边界。预检失败且尚未追加时可由原进程继续。禁止初始化或回写旧事件。切换当日已有交易时段开始则不计连续配对日，旧配对日不计入新版本。
 
 切换前的持仓沿用原成本与历史手续费。后续每笔按实月开盘价成交，逐笔扣除手续费和独立滑点，开仓预占包含两者，盘后费率复核仅比较手续费。滑点计算与[组合回测](htdy-shared-study.md)一致。未成交不扣费，开仓不追单。反向平仓和换月退出按实际接收时刻，选择开盘尚未到来、且有时段内提交回调的首个分钟重试。旧实月未平妥时禁止接入新合约。一次性历史演练保留原口径。
 
-独立本机任务 `com.guiyi.quant-htdy-local-forward` 只运行 `scripts/research/htdy_forward.py run`。它和上面的单次演练分开。A、B、B_SECTOR 各以人民币 200,000 元空仓开始，不占用 `simnow-first` 的任何资金或持仓。B_SECTOR 沿用 B 周期，沪铝与沪锌、菜籽油与花生、PTA 与尿素各只允许一个品种持仓或预占。单边一跳，按当日最低允许手数，平仓先清仓，反向再独立检查。无柜台下单、自动晋升和外发通知。
+独立本机任务 `com.guiyi.quant-htdy-local-forward` 只运行 `scripts/research/htdy_forward.py run`。它和上面的单次演练分开。A、B 各以人民币 200,000 元空仓开始，不占用 `simnow-first` 的任何资金或持仓。单边一跳，按当日最低允许手数，平仓先清仓，反向再独立检查。无柜台下单、自动晋升和外发通知。
 
 - 本机 `~/Library/Application Support/GuiyiQuant/htdy-forward` 的 `accounts` 保存三本独立 SQLite 日志、共同起点、正式完成线水位、信号、拒因和心跳，`terms` 保存实月执行输入和采集状态。只有首次用 `init` 原子创建，已有账户拒绝重复初始化。之后只用 `run` 读回并接续。丢失、回放冲突、持仓未能按旧合约退出或跨日未结算时停止受影响的处理。不得用重新初始化解决故障。
 - 以实际启动后的正式完成线为准。校验同一交易日的 rank1、时段、原件、32 根完成线末端与首次接收时间。启动前、迟到或无法证明的信号不追单。通常在下一根 1 分钟完成原件到达后产生意图，选择其后首个开盘时间严格晚于意图的实月分钟。无剩余候选时记录延续意图，只能在相邻交易日、实月相同且新事实可用时处理。挂单不在收盘时凭空消失。
@@ -45,6 +47,8 @@ services/quant-api/.venv/bin/python -m pytest -q tests/unit/htdy_paper
 - 仅停止本任务可用 `launchctl bootout "gui/$(id -u)/com.guiyi.quant-htdy-local-forward"`。确认旧进程退出再通过原专用 plist 执行 bootstrap。跨版本时使用 `run <原启动ID> <原启动提交> <本次运行提交>`，校验两份完整提交号及干净的受控文件，心跳分别保留两项身份。使用原账本和原策略身份，禁止双进程持有。未收到的自然原件不能靠重跑历史补入。
 
 ## 第七批 · 火天 A 与苏冰 V5 共享资金
+
+**已于 2026-12-19 停用。** 以下仅说明历史实验。CAP30、UNCAPPED 的启动项已移出 LaunchAgents，原账保留。宿主不再接受 `shared-init` 和 `shared-run`。
 
 两组独立本地 Paper 各以 200,000 元空仓启动。每组内火天 A（AL、OI、PK、TA、UR、ZN，60 分钟，最低合规手数）与苏冰 V5（JM，15 分钟入场，4 手）共用现金、预占、保证金和日结。每边另扣 1 跳。两组共用实月行情和当日执行参数，按各自成交管理持仓。原 A、B、B_SECTOR 及柜台账户不参与，不推送、不连柜台。
 
@@ -60,5 +64,3 @@ services/quant-api/.venv/bin/python -m pytest -q tests/unit/htdy_paper
 services/quant-api/.venv/bin/python scripts/research/htdy_forward.py shared-probe
 services/quant-api/.venv/bin/python scripts/research/htdy_forward.py shared-status
 ```
-
-只有首次建账使用 `shared-init`，已存在目录时拒绝。停止这两组可用 `launchctl bootout "gui/$(id -u)/com.guiyi.quant-shared-local-forward"`。确认退出后仅用该标签的 plist 重新 bootstrap，按原始身份与提交接续。跨版本时显式传入原启动 ID、原提交和运行提交。任何冲突先查原件，禁止重置账户或从旧三组复制持仓。

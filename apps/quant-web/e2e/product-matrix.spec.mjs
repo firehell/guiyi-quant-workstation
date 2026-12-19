@@ -53,22 +53,9 @@ test('browse a verified product pair, shared account and original paper settleme
   await expect(view.getByText(/资金或保证金检查未通过/).first()).toBeVisible()
   await view.getByRole('button', { name: '模拟复盘' }).click()
   await expect(view.getByRole('region', { name: '火天大有本地模拟复盘' })).toContainText('2026-12-18')
-  if (process.env.PRODUCT_MATRIX_FIVE) {
-    const review = view.getByRole('region', { name: '火天大有本地模拟复盘' })
-    await expect(review.getByRole('table', { name: '三组模拟账户日结' }).locator('tbody tr')).toHaveCount(3)
-    await review.getByRole('button', { name: /共享 CAP30/ }).click()
-    if (process.env.PRODUCT_MATRIX_FIVE === 'pending') {
-      await expect(review.getByRole('status')).toContainText('共享两组尚无已核验日结')
-      await expect(review.getByRole('table')).toHaveCount(0)
-    } else {
-      await expect(review.getByRole('table', { name: '共享模拟账户日结' }).locator('tbody tr')).toHaveCount(2)
-      await review.getByRole('button', { name: /^UNCAPPED/ }).click()
-      await expect(review.getByRole('table', { name: '品种持仓与净贡献' }).locator('tbody tr')).toHaveCount(7)
-      await expect(review).toContainText('火天 A 净贡献')
-    }
-    await review.getByRole('button', { name: /火天 A \/ B/ }).click()
-    await expect(review.getByRole('table', { name: '三组模拟账户日结' })).toBeVisible()
-  }
+  const review = view.getByRole('region', { name: '火天大有本地模拟复盘' })
+  await expect(review.getByRole('table', { name: 'A、B 模拟账户日结' }).locator('tbody tr')).toHaveCount(2)
+  await expect(review.getByRole('button', { name: /B_SECTOR|CAP30|UNCAPPED/ })).toHaveCount(0)
   expect(unrelated).toEqual([])
   await page.getByRole('button', { name: '研究总览', exact: true }).click()
   await expect.poll(() => unrelated.slice().sort()).toEqual(['sources','tasks'])

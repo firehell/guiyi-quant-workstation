@@ -133,6 +133,8 @@ def test_shared_pair_restart_partial_and_full_exit(tmp_path, monkeypatch):
     client = TestClient(app, base_url="http://testserver/api/v1/simulations/htdy-paper/")
     assert client.get("A").status_code == 404
     assert client.post("CAP30").status_code == 405
+    for retired in ("B_SECTOR", "CAP30", "UNCAPPED"):
+        assert client.get(retired).status_code == 422
     assert not (tmp_path / "htdy-forward").exists()
     worker = SharedForward(root, f, f, lambda: f.now, jm=f)
     for i in range(12):
@@ -143,7 +145,7 @@ def test_shared_pair_restart_partial_and_full_exit(tmp_path, monkeypatch):
             worker = SharedForward(root, f, f, lambda: f.now, jm=f)
             worker.step()
         if i in (3, 6, 10):
-            cap, free = [client.get(g).json() for g in ("CAP30", "UNCAPPED")]
+            cap, free = [htdy_paper.read_paper(g) for g in ("CAP30", "UNCAPPED")]
             assert free["source"] == cap["source"] == "SHARED_LOCAL_PAPER"
             assert free["run_id"] == cap["run_id"] == pair["id"]
             assert cap["margin_cap"] == "0.30" and free["margin_cap"] is None
@@ -164,7 +166,7 @@ def test_shared_pair_restart_partial_and_full_exit(tmp_path, monkeypatch):
     assert result["accounts"]["UNCAPPED"]["positions"] == {"AL2705": 1}
     assert D(result["accounts"]["UNCAPPED"]["execution_cost"]) == 265
     assert D(result["accounts"]["CAP30"]["execution_cost"]) == 25
-    assert client.get("UNCAPPED").json()["settlements"][0]["qualified"] is False
+    assert htdy_paper.read_paper("UNCAPPED")["settlements"][0]["qualified"] is False
     assert not (tmp_path / "htdy-forward").exists()
 
 

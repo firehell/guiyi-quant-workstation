@@ -230,7 +230,7 @@ test('HTDY Paper separates account, minute valuation, fills and settlement from 
         effect: earlier ? 'open' : 'close_today', price: '23245', fee: earlier ? '4' : '29', commission: '4',
         execution_policy: earlier ? 'htdy_range_v1' : 'htdy_independent_cost_v2', execution_cost: earlier ? '0' : '25',
         fill_at: now, known_at: now }],
-      settlements: account === 'B_SECTOR' ? [{ day: '2026-11-27', equity: '200050', net: '50', return_pct: '0.025', qualified: false }] : [],
+      settlements: account === 'B' ? [{ day: '2026-11-27', equity: '200050', net: '50', return_pct: '0.025', qualified: false }] : [],
     } })
   })
   await page.goto('/simulations?source=htdy-paper&account=A&view=positions')
@@ -251,7 +251,9 @@ test('HTDY Paper separates account, minute valuation, fills and settlement from 
   await page.getByRole('button', { name: '更早成交' }).click()
   await expect(paperFills).toContainText('已计入成交价')
   await expect(page.getByText('买入 · 开仓')).toBeVisible()
-  await accounts.getByText('B_SECTOR').click()
+  await expect(accounts.getByRole('link')).toHaveText(['A', 'B'])
+  await accounts.getByText('A', { exact: true }).click()
+  await accounts.getByText('B', { exact: true }).click()
   await expect(page.getByText('卖出 · 平今')).toBeVisible()
   await page.getByRole('link', { name: '绩效', exact: true }).click()
   await page.reload()
@@ -279,29 +281,16 @@ test('HTDY Paper refuses unknown and mismatched accounts without falling back to
   await expect(page.getByText('SimNow 柜台 · VeighNa CTP')).toHaveCount(0)
 })
 
-test('shared Paper shows the correct cap and rejects crossed books', async ({ page }) => {
-  let mismatch = false
+test('retired local Paper accounts cannot open a live view', async ({ page }) => {
+  const requests = []
   await page.route('**/api/v1/simulations/htdy-paper/*', route => {
-    const account = new URL(route.request().url()).pathname.split('/').at(-1)
-    expect(route.request().method()).toBe('GET')
-    return route.fulfill({ json: {
-      source: 'SHARED_LOCAL_PAPER', account, run_id: 'paired', activated: now, observed_at: now,
-      trading_day: '2026-12-21', partial_day: true, capital: '200000', valuation: 'LEDGER',
-      metrics: { equity: '200000', net: '0', return_pct: '0', floating: '0', margin: '0' },
-      fees: '0', pending: 0, frozen: '0', paired_days: 0, margin_rejections: account === 'CAP30' ? 3 : 0,
-      margin_cap: account === 'CAP30' || mismatch ? '0.30' : null, fill_count: 0, closed: 0,
-      fills: [], positions: [], settlements: [], frequencies: { zn: '60m', jm: '15m' },
-    } })
+    requests.push(route.request().url())
+    return route.abort()
   })
-  await page.goto('/simulations?source=htdy-paper&account=CAP30')
-  const panel = page.getByRole('region', { name: '共享资金验证' })
-  await expect(panel).toContainText('开仓预估保证金上限 30%')
-  await expect(panel).toContainText('限开拒绝 3 次')
-  await page.getByRole('link', { name: '共享 · 不限开' }).click()
-  await expect(panel).toContainText('仅检查可用资金和策略自身风控')
-  await expect(panel).toContainText('限开拒绝 0 次')
-  mismatch = true
-  await page.getByRole('button', { name: '刷新', exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText('UNCAPPED 账本无法读取或核验')
-  await expect(panel).toHaveCount(0)
+  for (const account of ['B_SECTOR', 'CAP30', 'UNCAPPED']) {
+    await page.goto('/simulations?source=htdy-paper&account=' + account)
+    await expect(page.getByRole('alert')).toContainText('未知的本地 Paper 账户')
+    await expect(page.getByRole('navigation', { name: '本地 Paper 账户' }).getByRole('link')).toHaveText(['A', 'B'])
+  }
+  expect(requests).toEqual([])
 })

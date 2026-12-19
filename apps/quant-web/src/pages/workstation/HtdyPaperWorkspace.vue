@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { allPaperGroups, readHtdyPaper, type HtdyPaperAccount } from '@/api/simulationCenter'
+import { paperGroups, readHtdyPaper, type HtdyPaperAccount } from '@/api/simulationCenter'
 import ReturnCurveSvg from '@/components/charts/ReturnCurveSvg.vue'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { returnCurveLayout } from '@/utils/returnCurveLayout'
@@ -11,8 +11,7 @@ const route = useRoute()
 const tabs = [['overview', '账户概览'], ['positions', '持仓'], ['fills', '成交'], ['performance', '绩效']] as const
 const labels = { INITIAL: '初始资金', SETTLEMENT: '账本日结', LEDGER: '账本余额', MINUTE: '分钟估算', MISSING: '估值待核验' }
 const effects = { open: '开仓', close_today: '平今', close: '平昨' }
-const group = computed(() => allPaperGroups.find(g => g === (route.query.account ?? 'A')))
-const isShared = computed(() => group.value === 'CAP30' || group.value === 'UNCAPPED')
+const group = computed(() => paperGroups.find(g => g === (route.query.account ?? 'A')))
 const snapshot = shallowRef<HtdyPaperAccount>()
 const loading = ref(false)
 const failed = ref(false)
@@ -31,10 +30,7 @@ watch([group, cursor, refresh], async ([account, before], _, cleanup) => {
   try {
     const result = await readHtdyPaper(account, abort.signal, before)
     if (abort.signal.aborted) return
-    if (result.source !== (isShared.value ? 'SHARED_LOCAL_PAPER' : 'HTDY_LOCAL_PAPER')
-      || result.account !== account || !result.run_id
-      || (isShared.value && (result.capital !== '200000' || result.frequencies.jm !== '15m'
-        || result.margin_cap !== (account === 'CAP30' ? '0.30' : null)))
+    if (result.source !== 'HTDY_LOCAL_PAPER' || result.account !== account || !result.run_id
       || (before && result.run_id !== priorRun)) throw Error()
     snapshot.value = result
   } catch {
@@ -64,13 +60,12 @@ const curve = computed(() => returnCurveLayout(performance.value.map(row => ({
   </nav>
   <section class="sim-context" aria-label="账户来源与快照">
     <div class="sim-line">
-      <strong>{{ isShared ? '火天大有 + 苏冰 V5' : '火天大有' }}</strong>
+      <strong>火天大有</strong>
       <nav class="sim-segments" aria-label="本地 Paper 账户">
-        <RouterLink v-for="id in allPaperGroups" :key="id" :to="{ query: { ...route.query, account: id } }"
-          :aria-current="group === id ? 'page' : undefined">{{ id === 'CAP30' ? '共享 · 限开 30%' : id === 'UNCAPPED' ? '共享 · 不限开' : id }}</RouterLink>
+        <RouterLink v-for="id in paperGroups" :key="id" :to="{ query: { ...route.query, account: id } }"
+          :aria-current="group === id ? 'page' : undefined">{{ id }}</RouterLink>
       </nav>
-      <small v-if="isShared">六品种 60 分钟 · 焦煤 15 分钟，开仓 4 手</small>
-      <small v-else-if="snapshot">{{ snapshot.frequencies.zn === '5m' ? '沪锌 5 分钟，其余 60 分钟' : '全部 60 分钟' }}{{ group === 'B_SECTOR' ? ' · 同板块限一个品种' : '' }}</small>
+      <small v-if="snapshot">{{ snapshot.frequencies.zn === '5m' ? '沪锌 5 分钟，其余 60 分钟' : '全部 60 分钟' }}</small>
       <span class="sim-spacer"></span>
       <button type="button" :disabled="loading || !group" @click="refresh++">刷新</button>
     </div>
@@ -88,13 +83,6 @@ const curve = computed(() => returnCurveLayout(performance.value.map(row => ({
   <p v-else-if="failed" class="sim-warning" role="alert">火天大有 {{ group }} 账本无法读取或核验，请刷新重试。</p>
   <p v-else-if="loading" role="status">正在核验 {{ group }} 账本…</p>
   <template v-else-if="snapshot">
-    <section v-if="isShared" class="sim-panel" aria-label="共享资金验证">
-      <div class="sim-panel-head">
-        <h2>{{ group === 'CAP30' ? '开仓预估保证金上限 30%' : '仅检查可用资金和策略自身风控' }}</h2>
-        <span>累计有效配对 {{ snapshot.paired_days }} 天 · 限开拒绝 {{ snapshot.margin_rejections }} 次</span>
-      </div>
-      <small>两组独立记账，每组内两套策略共用资金。持仓后实际占用可能超过开仓比例。当前待成交 {{ snapshot.pending }} 笔，预占 {{ money(snapshot.frozen) }}。</small>
-    </section>
     <p v-if="!metrics" class="sim-warning" role="status">持仓缺少当日分钟估值，暂不计算当前权益与收益。</p>
     <dl class="sim-metrics" aria-label="Paper 账户摘要">
       <div><dt>账户权益</dt><dd>{{ money(metrics?.equity) }}</dd><small>初始 {{ money(snapshot.capital) }}</small></div>

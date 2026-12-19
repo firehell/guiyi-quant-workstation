@@ -1,3 +1,8 @@
+## 2026-12-19 16:50｜本地 Paper 只保留火天 A、B
+
+- 专用进程 `com.guiyi.quant-htdy-local-forward` 从固定副本 `6bff37b43f` 接续原启动身份和消费进度。A 全部 60 分钟，B 仅沪锌 5 分钟。切换时 A 持 OI2705 多 1 手，B 持 OI2705 多 1 手及 ZN2702 空 1 手。新口径有效配对日为 0，等待日盘。未开启真实下单。
+- B_SECTOR 停在原账的最后状态。共享实验 CAP30、UNCAPPED 已停止并移出登录启动项。五本账和两份信号库交接前后校验一致。各自私有目录下的 `handover-ab-20261219` 留存交接备份。仅切换本地 Paper，正式工作站页面未随本次变更发布。见[运行与历史归档口径](docs/research/htdy-paper.md)。
+
 ## 2026-12-19 11:18｜第七批两组共享资金本地 Paper 已独立启动，等待日盘
 
 - `com.guiyi.quant-shared-local-forward` 从固定副本 `33e1bd488e` 运行。共同启动 ID `4f0f412e5ee3406f82fc04d7cd2694c5`，CAP30、UNCAPPED 各 20 万元，火天 A 六品种与苏冰 V5 焦煤在组内共用资金。仅 CAP30 加开仓预估保证金 30% 限制。两组单边独立扣一跳，`auto_order=false`。见[运行、恢复与对照口径](docs/research/htdy-paper.md#第七批--火天-a-与苏冰-v5-共享资金)。
