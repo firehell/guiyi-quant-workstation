@@ -230,6 +230,7 @@ def report(root, *, shared=False):
             revision=hb.get("revision", profile["revision"]),
             activated_revision=profile["revision"],
             policy=profile["policy"],
+            active_groups=[] if shared else list(result),
             execution_started=stamp(boundary) if boundary else (profile["activated"] if shared else None),
             accounts=result,
             paired_days=streak,
@@ -311,6 +312,11 @@ class Forward:
         self.start = datetime.fromisoformat(self.profile["activated"])
         self.books = books(root, self.profile)
         self.db = open_db(root, self.profile)
+        # Never silently drop a queued instruction from a retired account.
+        waiting = self.db.execute("SELECT DISTINCT book FROM observations WHERE status='WAIT'")
+        if any(group not in self.books for (group,) in waiting):
+            self.db.close()
+            raise ValueError("INACTIVE_FORWARD_GROUP_PENDING")
         self.states = {}
         self.commands = {}
         boundaries = set()
@@ -1192,7 +1198,7 @@ def main(cmd, *pins):
     shared = cmd.startswith("shared-")
     if shared:
         cmd = cmd.removeprefix("shared-")
-        require(cmd in {"init", "status", "run", "probe"}, "FORWARD_COMMAND_INVALID")
+        require(cmd in {"status", "probe"}, "SHARED_FORWARD_RETIRED")
     base = runtime_directory() / "shared-forward" if shared else BASE
     root = base / "accounts" if shared else ROOT
     require(not pins or cmd == "run", "FORWARD_COMMAND_INVALID")

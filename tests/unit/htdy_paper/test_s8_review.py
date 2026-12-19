@@ -40,7 +40,7 @@ def test_five_book_review_preserves_originals(tmp_path, monkeypatch, settled):
     paper.publish(base, out, shared_root=shared)
     result = web.review(out)
     assert result["version"] == web.FIVE
-    assert set(result["days"][0]["accounts"]) == {"A", "B", "B_SECTOR"}
+    assert set(result["days"][0]["accounts"]) == {"A", "B"}
     assert before == (digests(base), digests(shared))
     if not settled:
         assert result["shared"]["days"] == []

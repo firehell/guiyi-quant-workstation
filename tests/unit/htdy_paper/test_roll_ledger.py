@@ -403,7 +403,7 @@ def test_forward_roll_isolated_restart(carried, fault):
     engine.step()
     assert engine.since == at[0] and "ta:1m:STREAM_GAP" in engine.issues
     assert engine.status() == "RUNNING_ROLL_PENDING"
-    assert not engine.states["A"].pending and not engine.states["B_SECTOR"].pending
+    assert set(engine.states) == {"A", "B"} and not engine.states["A"].pending
     if fault == "unavailable":
         assert not engine.states["B"].pending
         assert engine.latest["roll_pending"] == {

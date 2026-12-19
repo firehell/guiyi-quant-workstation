@@ -8,7 +8,7 @@ import re
 
 from app.backtest_center.codec import digest
 from app.research_result_files import read_result_file, safe_result_root
-from app.simulation_center.htdy_forward_store import GROUPS
+from app.simulation_center.htdy_forward_store import GROUPS, ORIGINAL_GROUPS
 from guiyi_quant.htdy_paper import CAPITAL, SHARED_LIMITS, frequencies, product
 from guiyi_quant.htdy_paper.execution import INDEPENDENT, LEGACY
 
@@ -100,6 +100,9 @@ def account(item, group, previous):
 def _series(days, profile, *, shared):
     check(isinstance(days, list) and re.fullmatch(r"[0-9a-f]{32}", profile))
     groups = tuple(SHARED_LIMITS) if shared else GROUPS
+    # Historical three-account snapshots remain verifiable as one fixed cohort.
+    if not shared and days and set(days[0]["accounts"]) == set(ORIGINAL_GROUPS):
+        groups = ORIGINAL_GROUPS
     source = "SHARED_LOCAL_PAPER" if shared else "HTDY_LOCAL_PAPER"
     previous = None
     with localcontext() as ctx:
