@@ -1,3 +1,9 @@
+## 2026-12-19 22:14｜工作站 v2.0.106 已上线
+
+- [v2.0.106](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.106) 经 [#817](https://github.com/firehell/guiyi-quant-workstation/pull/817) 合入 `f00cc07305`，统计与研究中心 v0.3.10。已读回八中心清单及正式接口，81 份线上 Web 文件与构建逐字节一致。API 和 Web 为第 182 代，六项未受影响的服务保持第 180 代。
+- 正式统计与研究中心的多品种研究新增第九批。43 品种、516 份入场账户核验结果、独立因子、回吐保护、32 组共享资金、12 月分品种贡献和逐日对账已验证。离线研究源码附件对应开发提交 `536f2afad`，结果快照只在本机安装。
+- 五组复盘可读，A、B 在用，B_SECTOR、CAP30、UNCAPPED 保留停用归档。切换前后五组模拟账本、持仓、两份信号库与配置一致。已结算至 12 月 18 日，新版连续合格配对为 0 日。自然行情验证待继续，未晋升策略。
+
 ## 2026-12-19 21:35｜工作站 v2.0.105 已上线
 
 - [v2.0.105](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.105) 经 [#816](https://github.com/firehell/guiyi-quant-workstation/pull/816) 合入 `b13e660fbb`。API 与 Web 为第 181 代，81 个线上文件与发布清单一致。共享合同未变，另六项服务保持第 180 代，八项服务绑定已核对。SimNow 账本和盘前核账两份配置、火天大有与共享模拟账未变。
