@@ -657,3 +657,51 @@ test('weekly audit distinguishes a retained result from a missed run and keeps f
   await page.reload()
   await expect(issue).toContainText('错过执行')
 })
+
+test('one SimNow hold explains HTDY, but separate incidents remain visible during a break', async ({ page }) => {
+  const account = {
+    alias: 'trial-a', status: 'MANUAL_REQUIRED', status_at: '2026-12-18T08:09:22Z',
+    observed_at: '2026-12-17T14:10:57Z',
+    pilot: { status: 'MANUAL_REQUIRED', contract: 'JM2705', current: false, strategies: ['htdy_60m'] },
+    last_readback_failure: {
+      reason: 'SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION', generation: 11,
+      failed_at: '2026-12-17T14:10:58.514687Z', unresolved_order: false,
+    },
+  }
+  const bound = structuredClone(account)
+  await mockSources(page, route => route.fulfill({ json: {
+    status: 'ok', generated_at: '2026-12-19T12:00:00Z', components: {
+      db: { status: 'ok' }, redis: { status: 'ok' }, live_market: { status: 'closed' }, after_market: { status: 'ok' },
+    },
+  } }))
+  await page.route('**/api/v1/strategies/runtime', route => route.fulfill({ json: {
+    domains: { htdy: { status: 'UNVERIFIED', accounts: [bound] } },
+  } }))
+  await page.route('**/api/v1/simulations**', route => route.fulfill({ json: {
+    source: 'SIMNOW_CTP', status: 'AVAILABLE', selected: account.alias, accounts: [account], readback: null,
+  } }))
+  await page.goto('/workstation?view=tasks&section=exceptions')
+  const issue = page.getByRole('button', { name: /SimNow · trial-a/ })
+  const strategy = page.getByRole('button', { name: /火天大有策略运行/ })
+  await expect(issue).toContainText('JM2705 · 火天大有 60m · 行情迟到，已暂停报单，待人工核账')
+  await expect(strategy).toHaveCount(0)
+  await issue.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('共享策略运行期间行情确认迟到')
+  await expect(dialog).toContainText('两轮一致的柜台读回')
+  await expect(dialog).toContainText('开盘不会自动解锁')
+  await expect(dialog.getByRole('link')).toHaveAttribute('href', /simulations.*account=trial-a/)
+  await page.keyboard.press('Escape')
+  await page.getByRole('link', { name: '策略运行', exact: true }).click()
+  await expect(page.getByRole('row', { name: /火天大有/ })).toContainText('trial-a · 行情迟到，待人工核账')
+  bound.last_readback_failure.failed_at = '2026-12-17T14:10:58.514688Z'
+  await page.goto('/workstation?view=tasks&section=exceptions')
+  await expect(strategy).toBeVisible()
+  await expect(issue).toBeVisible()
+  bound.last_readback_failure.failed_at = account.last_readback_failure.failed_at
+  bound.last_readback_failure.unresolved_order = account.last_readback_failure.unresolved_order = true
+  await page.reload()
+  await expect(strategy).toBeVisible()
+  await issue.click()
+  await expect(dialog).toContainText('存在未决委托')
+})
