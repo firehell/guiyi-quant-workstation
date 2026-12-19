@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { resolveChartTheme } from '@/styles/chartTheme'
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { mountChartHost, type ChartHost, type LayerDiagnostics } from '@guiyi/quant-chart'
 import { createChart, type ISeriesApi, type IRange, type MouseEventParams, type Time } from 'lightweight-charts'
@@ -131,10 +132,11 @@ function mountStandalonePane(container: HTMLElement, options: Parameters<typeof 
 onMounted(() => {
   const canvas = container.value
   if (!canvas) return
+  const theme = resolveChartTheme(canvas)
   host = mountChartHost(canvas, {
     height: 138, width: canvas.clientWidth,
     localization: { timeFormatter: formatChartTimeInShanghai },
-    layout: { textColor: '#8e8e93', fontSize: 11, background: { color: '#fff' } },
+    layout: { textColor: theme.text, fontSize: 12, fontFamily: theme.fontFamily, background: { color: theme.background } },
     rightPriceScale: { visible: false },
     timeScale: { tickMarkFormatter: formatChartAxisTimeInShanghai },
     grid: { vertLines: { visible: false }, horzLines: { visible: false } },

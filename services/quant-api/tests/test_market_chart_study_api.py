@@ -1,9 +1,9 @@
-from app.market_data.aggregation import SessionWindow
-from types import SimpleNamespace
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from threading import Event
+from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -15,6 +15,7 @@ from sqlalchemy.pool import StaticPool
 from app.api import market
 from app.compute_runtime import ComputeRuntime
 from app.market_data import chart_indicators
+from app.market_data.aggregation import SessionWindow
 from app.market_data.domain import CanonicalBar, MarketSeriesPageResult
 from app.market_data.market_data_service import DominantContractSegmentSummary
 from app.market_data.market_read_service import MarketDisplaySnapshot, MarketReadState
@@ -43,6 +44,7 @@ def client(monkeypatch):
     app = FastAPI()
     app.include_router(market.router)
     app.dependency_overrides[market.get_db] = get_test_db
+
     @app.middleware("http")
     async def display_clock(request, call_next):
         request.state.candidate_preview_as_of = getattr(app.state, "display_as_of", None)
@@ -142,6 +144,7 @@ def test_chart_study_timeout_does_not_wait_for_the_compute_worker(client, monkey
 
     monkeypatch.setattr(market, "build_market_data_service", lambda *args, **kwargs: Historical())
     monkeypatch.setattr(market, "_CHART_STUDY_BUDGET_SECONDS", 0.5)
+    monkeypatch.setattr(market, "_CHART_STUDY_QUEUE_SECONDS", 0.1)
     monkeypatch.setattr(REGISTRY, "calculate", blocked_calculation)
     try:
         response = client.get(PATH, params=PARAMS)
@@ -153,6 +156,47 @@ def test_chart_study_timeout_does_not_wait_for_the_compute_worker(client, monkey
         assert retry.json()["detail"]["code"] == "MARKET_CHART_STUDY_BUSY"
     finally:
         release.set()
+
+
+def test_chart_study_waits_for_the_window_already_in_progress(client, monkeypatch):
+    entered, release = Event(), Event()
+    starts = []
+
+    class Historical:
+        def query_page_inclusive(self, request):
+            starts.append(request.frequency.value)
+            if not entered.is_set():
+                entered.set()
+                assert release.wait(3)
+            bar = CanonicalBar(END, END.date(), *(Decimal(100),) * 4, Decimal(1), None, None)
+            return MarketSeriesPageResult({}, (bar,), (END, END), False, None, ())
+
+    admitted = Event()
+    gate = market._CHART_STUDY_GATE
+
+    class ObservedGate:
+        def acquire(self, *, blocking):
+            admitted.set()
+            return gate.acquire(blocking=blocking)
+
+        def release(self):
+            gate.release()
+
+    monkeypatch.setattr(market, "build_market_data_service", lambda *args, **kwargs: Historical())
+    monkeypatch.setattr(market, "_CHART_STUDY_GATE", ObservedGate())
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(client.get, PATH, params=PARAMS)
+        try:
+            assert entered.wait(2)
+            admitted.clear()
+            second = pool.submit(client.get, PATH, params={**PARAMS, "frequency": "1w"})
+            assert admitted.wait(2)
+            assert starts == ["1d"]
+        finally:
+            release.set()
+        assert first.result(timeout=3).status_code == 200
+        assert second.result(timeout=3).status_code == 200
+    assert starts == ["1d", "1d", "1w", "1w"]
 
 
 def test_chart_study_rejects_invalid_requests_or_busy_and_never_reads_synthetic_owner(client, monkeypatch):
@@ -169,13 +213,15 @@ def test_chart_study_rejects_invalid_requests_or_busy_and_never_reads_synthetic_
     assert response.status_code == 200
     assert response.json()["unavailable_reason"] == "PHYSICAL_OWNER_REQUIRED"
     assert response.json()["segments"] == []
-    assert market._CHART_STUDY_GATE.acquire(blocking=False)
+    for _ in range(market._CHART_STUDY_ADMISSION_LIMIT):
+        assert market._CHART_STUDY_GATE.acquire(blocking=False)
     try:
         response = client.get(PATH, params=PARAMS)
         assert response.status_code == 503
         assert response.json()["detail"]["code"] == "MARKET_CHART_STUDY_BUSY"
     finally:
-        market._CHART_STUDY_GATE.release()
+        for _ in range(market._CHART_STUDY_ADMISSION_LIMIT):
+            market._CHART_STUDY_GATE.release()
 
 
 def test_live_study_keeps_only_the_verified_prefix_before_a_missing_bar(monkeypatch):

@@ -2,7 +2,7 @@
 import { cautionPriceRow, chartCautionMarks, CHART_CAUTION_HELP, CHART_CAUTION_VERSION } from '@/utils/newowChartCaution'
 import { experimentVolumeBars, type ExperimentVolumeSource } from '@/utils/newowExperimentVolume'
 import { volumeColors, validVolume, VOLUME_DISPLAY_VERSION, VOLUME_SCALE_OPTIONS } from '@/utils/volumeDisplay'
-import { readNewowChartDisplayTheme } from '@/utils/newowChartDisplayTheme'
+import { resolveChartTheme } from '@/styles/chartTheme'
 import { createChartHost, DISPLAY_CATALOG, type ChartHost } from '@guiyi/quant-chart'
 import ChartLayerDiagnostics from '../../../kline/ChartLayerDiagnostics.vue'
 
@@ -53,7 +53,6 @@ const chartBars=computed(()=>{const segment=visibleSegments.value[0];return data
 const cautionMarks = computed(() => chartCautionMarks(chartBars.value.map(cautionPriceRow), props.frequency))
 const cautionPoints = shallowRef<{ id: string; bar_end: string; x: number; y: number; left: number; top: number }[]>([])
 const volumeBars=computed(()=>experimentVolumeBars(chartBars.value,props.volumeBars??[]))
-let volumeThemeObserver:MutationObserver|null=null
 const chartMarkers=computed(()=>{const segment=visibleSegments.value[0];return data.value?.segments.length&&!segment?[]:(data.value?.markers??[]).filter(m=>!segment||m.segment_id===segment.segment_id)})
 watch([data,selectedSegment],()=>{const segment=visibleSegments.value[0];emit('context',data.value?{asOf:data.value.as_of,physicalContract:segment?.physical_contract??null,segmentId:segment?.segment_id??null,latestState:segment?.latest_state??null}:null)})
 watch(data,()=>{selectedSegment.value=null})
@@ -335,7 +334,7 @@ function renderPrice() {
 function renderVolume(chart: IChartApi) {
  if (!host) return
  const input = detailChartVolumeBars(chart, volumeBars.value)
- const colors = volumeColors(input, readNewowChartDisplayTheme())
+ const colors = volumeColors(input, 'dark')
  const last = input.filter(validVolume).at(-1)
  const lastSource = last && 'sourceIdentity' in last && typeof last.sourceIdentity === 'string' ? last.sourceIdentity : null
  const retained = detailSession?.readBaseLayer('volume')
@@ -393,7 +392,7 @@ function renderAnnotations() {
  }
  host.renderLayer('experiment-annotations', 'newow_annotations', 'main', 'primitive', layer => {
   if (!layer.hasResource(priceAnnotations)) layer.primitive(anchor, priceAnnotations)
-  priceAnnotations.setData(sharedMarks.value, readNewowChartDisplayTheme() === 'dark')
+  priceAnnotations.setData(sharedMarks.value, true)
   layer.updateDiagnostics({ ...experimentDiagnostics(chartBars.value.at(-1)?.bar_end), formulaVersion: NEWOW_CHART_MARKS_VERSION, status: 'ready' })
  })
 }
@@ -417,18 +416,13 @@ function render(){
 watch([data,selectedSegment,loading,error,()=>props.volumeBars],render)
 onMounted(() => {
  if (!container.value) return
- if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
-  volumeThemeObserver = new MutationObserver(render)
-  for (const root of [document.documentElement, document.body]) {
-   if (root) volumeThemeObserver.observe(root, { attributes: true, attributeFilter: ['data-theme'] })
-  }
- }
+ const theme = resolveChartTheme(container.value)
  chart = (detailSession?.acquire ?? createChart)(container.value, {
   height: 500, width: container.value.clientWidth,
-  layout: { background: { color: '#fff' }, textColor: '#333', fontSize: 12 },
+  layout: { background: { color: theme.background }, textColor: theme.text, fontSize: 12, fontFamily: theme.fontFamily },
   localization: { timeFormatter: formatChartTimeInShanghai, priceFormatter: (value: number) => newowReferencePrice(String(value)) },
   timeScale: { timeVisible: true },
-  grid: { vertLines: { color: '#f0f0f0' }, horzLines: { color: '#f0f0f0' } },
+  grid: { vertLines: { color: theme.grid }, horzLines: { color: theme.grid } },
  })
  host = createChartHost(chart)
  chart.priceScale('right').applyOptions({ scaleMargins: { top: .05, bottom: .14 } })
@@ -457,7 +451,6 @@ onMounted(() => {
  render()
 })
 onBeforeUnmount(() => {
- volumeThemeObserver?.disconnect()
  generation.clear()
  emit('context', null)
  observer?.disconnect()

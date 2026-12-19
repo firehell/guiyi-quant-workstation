@@ -64,8 +64,8 @@ watch(()=>[props.strategy,props.decision?.cdv2.as_of],()=>{expanded.value=false}
 .newow-status-card__header { width:100%; display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding:10px 14px 4px; background:transparent; border:0; text-align:left; cursor:pointer; color:inherit; font:inherit; }
 .newow-status-card__header strong { font-size:13px; font-weight:600; }
 .newow-status-card__tag { font-size:12px; font-weight:600; padding:1px 5px; border-radius:4px; color:white; line-height:1.3; background:#c7c7cc; }
-.newow-status-card__tag[data-state=buy],.newow-status-card__tag[data-state=hold] { background:#ff3b30; }
-.newow-status-card__tag[data-state=sell] { background:#34c759; }
+.newow-status-card__tag[data-state=buy],.newow-status-card__tag[data-state=hold] { background:var(--gy-up); }
+.newow-status-card__tag[data-state=sell] { background:var(--gy-down); }
 .newow-status-card__tag[data-state=wait] { background:var(--gy-accent); }
 .newow-status-card__risk { color:var(--status-color); font-size:12px; font-weight:500; display:flex; gap:5px; align-items:center; }
 .newow-status-card__risk i { width:8px; height:8px; background:var(--status-color); border-radius:50%; }
@@ -81,22 +81,22 @@ p { margin:0; font-size:12px; color:var(--gy-text-muted); line-height:1.5; }
 .newow-status-card__track em { position:absolute; top:50%; transform:translate(-50%,-50%); width:16px; height:16px; border-radius:50%; background:var(--gy-bg-panel); box-shadow:0 1px 4px #00000026; }
 .newow-status-card__statistics { display:flex; justify-content:space-between; color:#aeaeb2; font-size:12px; }
 .newow-status-card__statistics b { color:var(--status-color); font-weight:600; }
-.newow-status-card[data-risk=cautious] .newow-status-card__statistics b { color:#ff3b30; }
-.newow-status-card[data-risk=warning] .newow-status-card__statistics b { color:#34c759; }
+.newow-status-card[data-risk=cautious] .newow-status-card__statistics b { color:var(--gy-up); }
+.newow-status-card[data-risk=warning] .newow-status-card__statistics b { color:var(--gy-down); }
 .newow-status-card__explanation { border:0; border-top:1px solid #0000000f; padding:7px 0 0; background:transparent; display:flex; align-items:flex-start; text-align:left; cursor:pointer; font:inherit; font-size:12px; color:var(--gy-text-muted); gap:6px; min-width:0; }
 .newow-status-card__explanation>span:first-child { flex-shrink:0; color:#aeaeb2; }
 .newow-status-card__text { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .expanded .newow-status-card__text { white-space:normal; overflow:visible; }
 .newow-status-card__details { font-size:12px; color:var(--gy-text-muted); display:flex; flex-direction:column; gap:6px; }
-.newow-status-card__period { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:7px 10px; background:#f7f7f9; border-radius:6px; }
-.newow-status-card__period b[data-state=buy],.newow-status-card__period b[data-state=hold] { color:#ff3b30; }
-.newow-status-card__period b[data-state=sell] { color:#34c759; }
+.newow-status-card__period { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:7px 10px; background:var(--gy-bg-panel-strong); border-radius:6px; }
+.newow-status-card__period b[data-state=buy],.newow-status-card__period b[data-state=hold] { color:var(--gy-up); }
+.newow-status-card__period b[data-state=sell] { color:var(--gy-down); }
 .newow-status-card__retry { border:1px solid var(--gy-border); background:var(--gy-bg-panel); border-radius:5px; cursor:pointer; color:var(--gy-accent); }
 .newow-status-card__magic11{display:flex;justify-content:flex-end}
-.newow-status-card__magic11 button{font-size:11px;line-height:normal;padding:2px 8px;border:1px solid #007aff;border-radius:10px;background:transparent;color:#007aff;cursor:pointer;transition:all .2s}
-.newow-status-card__magic11 button:hover{background:#007aff;color:#fff}
+.newow-status-card__magic11 button{font-size:11px;line-height:normal;padding:2px 8px;border:1px solid var(--gy-accent);border-radius:10px;background:transparent;color:var(--gy-accent);cursor:pointer;transition:all .2s}
+.newow-status-card__magic11 button:hover{background:var(--gy-accent);color:var(--gy-text-primary)}
 :global([data-theme=dark]) .newow-status-card__magic11 button{color:var(--gy-text-muted);border-color:#5a5a5c}
-:global([data-theme=dark]) .newow-status-card__magic11 button:hover{background:#007aff;color:#fff}
+:global([data-theme=dark]) .newow-status-card__magic11 button:hover{background:var(--gy-accent);color:var(--gy-text-primary)}
 button:focus-visible { outline:2px solid var(--gy-accent); outline-offset:2px; }
 @media(max-width:600px) { .newow-status-card__prices { flex-wrap:wrap; height:auto; } .newow-status-card__track { order:3; flex-basis:100%; margin:8px 0; } .newow-status-card__prices>span:last-child { margin-left:auto; } .newow-status-card__advice { white-space:normal; } }
 @media(prefers-reduced-motion:reduce) { .newow-status-card__arrow { transition:none; } }
