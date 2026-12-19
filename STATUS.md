@@ -1,3 +1,9 @@
+## 2026-12-19 21:35｜工作站 v2.0.105 已上线
+
+- [v2.0.105](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.105) 经 [#816](https://github.com/firehell/guiyi-quant-workstation/pull/816) 合入 `b13e660fbb`。API 与 Web 为第 181 代，81 个线上文件与发布清单一致。共享合同未变，另六项服务保持第 180 代，八项服务绑定已核对。SimNow 账本和盘前核账两份配置、火天大有与共享模拟账未变。
+- 正式页面实测自由看盘、火天大有和牛哇参考的读数栏均为深色，侧栏可收展，四周期显示同一实月的正式历史行情。RB 的 5 分钟、15 分钟、30 分钟和日线单图并发读回指标，均截至 12 月 18 日 15:00。扩展回归有两项旧牛哇用例在 v2.0.104 与本版均失败，涉及副图数量和历史链接提示。
+- 本次对齐已验证的看盘和导航改动，保留现役运行保护。未发布仍在编辑的第九批复核及苏冰等研究文件。
+
 ## 2026-12-19 21:06｜工作站 v2.0.104 已上线
 
 - [v2.0.104](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.104) 经 [#815](https://github.com/firehell/guiyi-quant-workstation/pull/815) 合入 `929854edc1`。第 180 代延续 43 品种和原 Redis，八项服务身份匹配。正式 Web 81 份文件与发布清单一致。五本模拟账、两份信号库和配置摘要保持一致。

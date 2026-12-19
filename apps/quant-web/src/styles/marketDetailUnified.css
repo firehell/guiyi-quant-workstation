@@ -37,8 +37,8 @@
 .workstation-market .detail-view-nav__views :is(.is-active, [aria-selected=true]) { background: var(--gy-detail-accent-soft); color: var(--gy-link); }
 .workstation-market .chart-navigation button { min-height: var(--gy-toolbar-height); }
 /* All three price charts read the palette from their mount point, including on view changes. */
-.workstation-market .market-detail-page__workspace {
-  min-width: 0; padding: 0;
+.workstation-market .market-detail-page__workspace { min-width: 0; padding: 0; }
+.workstation-market {
   --gy-chart-bg: #101720; --gy-chart-grid: #24313e; --gy-chart-axis: #364451;
   --gy-chart-text: #aabace; --gy-chart-last-price: #5e738d;
   --gy-chart-candle-up: #ef7179; --gy-chart-candle-down: #4db7a2;
