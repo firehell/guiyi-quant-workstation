@@ -161,6 +161,9 @@ def test_entry_cross_rejects_partial_or_mismatched_report(tmp_path):
                 原净利="1", 新净利="1", 回撤降幅="0", 平仓="34", 负可用日="0"
             ).items():
                 row[f"主{k}跳{name}"] = value
+            if g == "A":
+                audited["AL", g, k]["负可用日"] = "2"
+            row[f"主{k}跳负可用日"] = "2"
         if g != "A":
             comparisons.append(row)
     for count in (4, 5):
@@ -173,6 +176,9 @@ def test_entry_cross_rejects_partial_or_mismatched_report(tmp_path):
         assert len(fit.entry_cross(["AL"], audited, tmp_path)) == (
             5 if count == 5 else 0
         )
-    audited["AL", "F", "2"]["净利"] = "2"
+    audited["AL", "F", "2"]["负可用日"] = "3"
+    with pytest.raises(ValueError, match="跨窗表"):
+        fit.entry_cross(["AL"], audited, tmp_path)
+    audited["AL", "F", "2"].update(负可用日="0", 净利="2")
     with pytest.raises(ValueError, match="跨窗表"):
         fit.entry_cross(["AL"], audited, tmp_path)

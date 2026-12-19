@@ -353,7 +353,8 @@ def entry_cross(products, audited, folder):
                 and D(row[prefix + "回撤降幅"])
                 == D(base["最大回撤百分比"]) - D(alternative["最大回撤百分比"])
                 and D(row[prefix + "平仓"]) == D(alternative["平仓"])
-                and D(row[prefix + "负可用日"]) == D(alternative["负可用日"]),
+                and D(row[prefix + "负可用日"])
+                == max(D(base["负可用日"]), D(alternative["负可用日"])),
                 "15m 跨窗表与账户不一致",
             )
     return rows
