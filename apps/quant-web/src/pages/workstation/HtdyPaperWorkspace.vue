@@ -66,6 +66,7 @@ const curve = computed(() => returnCurveLayout(performance.value.map(row => ({
           :aria-current="group === id ? 'page' : undefined">{{ id }}</RouterLink>
       </nav>
       <small v-if="snapshot">{{ snapshot.frequencies.zn === '5m' ? '沪锌 5 分钟，其余 60 分钟' : '全部 60 分钟' }}</small>
+      <RouterLink to="/research/statistics?view=product-matrix&amp;tab=paper">五组模拟复盘</RouterLink>
       <span class="sim-spacer"></span>
       <button type="button" :disabled="loading || !group" @click="refresh++">刷新</button>
     </div>

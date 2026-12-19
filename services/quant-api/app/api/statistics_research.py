@@ -173,9 +173,12 @@ def product_matrix_result(request: Request, run_id: str = ""):
 
     root = DEVELOP_ARCHIVE_ROOT.parent if getattr(request.app.state, "develop_readonly", False) else artifact_root()
     try:
+        if run_id in ("sprint8", "retired"):
+            from app.research_center.sprint_eight import results, retired
+            return results(root) if run_id == "sprint8" else retired(root)
         if run_id == "paper":
-            from app.research_center.sprint_paper import review
-            return review(root)
+            from app.research_center.sprint_paper import active_review
+            return active_review(root)
         if run_id == "portfolios-v2":
             return product_matrix.portfolios(root, "v2")
         if run_id == "portfolios":

@@ -290,3 +290,14 @@ def review(root: Path):
     raw = read_result_file(path)
     check(len(raw) <= MAX_SIZE)
     return validate(json.loads(raw))
+
+
+def active_review(root: Path):
+    """Validate the complete archive before projecting the current accounts."""
+    snapshot = review(root)
+    days = snapshot["days"]
+    for day in days:
+        day["accounts"] = {group: day["accounts"][group] for group in GROUPS}
+    compare(days)
+    return {"version": "htdy_ab_close_v1", "days": days,
+            "source_sha256": snapshot["sha256"], "sha256": digest(days)}
