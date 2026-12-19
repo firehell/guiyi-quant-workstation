@@ -234,3 +234,93 @@ def test_frozen_bundle_is_exact_and_never_follows_links(tmp_path, monkeypatch):
     path.symlink_to(tmp_path / path.name)
     with pytest.raises(ValueError, match="HTDY_BUNDLE_MISSING"):
         core.frozen_bundle(tmp_path)
+
+
+def test_independent_execution_cost_per_side_is_not_double_counted():
+    base = datetime(2025, 1, 3, 10, 0, tzinfo=timezone.utc)
+
+    def fill(i, opening, price):
+        at = base + timedelta(minutes=3*i)
+        return dict(
+            contract="ZN2502", direction="LONG", native_trade_id=str(i), quantity=2,
+            position_effect="OPEN" if opening else "CLOSE_TODAY", side="BUY" if opening else "SELL",
+            trading_day="2025-01-03", price=price, reference_open=price, fee="56",
+            commission="6", execution_cost="50", signal_available_at=at.isoformat(),
+            intent_created_at=at.isoformat(), native_order_at=(at + timedelta(minutes=1)).isoformat(),
+            modeled_fill_at=(at + timedelta(minutes=1)).isoformat(),
+            native_fill_at=(at + timedelta(minutes=2)).isoformat(), role="REVERSE_CLOSE",
+        )
+
+    entry, close = fill(1, True, "20000"), fill(2, False, "20020")
+    trade = dict(
+        status="CLOSED", native_entry_id="1", native_exit_id="2", contract="ZN2502",
+        direction="LONG", quantity=2, entry_price="20000", exit_price="20020", fees="112",
+        entry_at=entry["modeled_fill_at"], exit_at=close["modeled_fill_at"], net_pnl="88",
+    )
+    result = dict(fills=[entry, close], trades=[trade])
+    report, _, _ = core.verify_trades(result, CONFIG, independent=True)
+    for row in (report, report["trades"][0]):
+        assert row["commission"] == 12 and row["execution_cost"] == 100
+        assert row["fees"] == 112 and row["net"] == 88
+    with pytest.raises(core.EvidenceError):
+        core.verify_trades(result, CONFIG)
+    for changes in (dict(price="20025"), dict(reference_open="20025"),
+                    dict(execution_cost="25", commission="31"), dict(fee="106"), dict(commission="-6")):
+        with pytest.raises(core.EvidenceError):
+            core.verify_trades(dict(result, fills=[entry, close | changes]), CONFIG, independent=True)
+
+
+def test_old_result_not_accepted_as_new_job(tmp_path, monkeypatch):
+    monkeypatch.setattr(core, "project", lambda *_: dict(config=CONFIG, execution_policy=core.LEGACY))
+    with pytest.raises(core.EvidenceError):
+        core.publish(tmp_path, "U1", "a"*64, core.NATIVE, CONFIG)
+
+
+def test_paper_mixed_execution_summary():
+    from guiyi_quant.htdy_paper.local import _wire
+    from guiyi_quant.htdy_paper.session import Account
+    from app.simulation_center.htdy_forward_store import summary
+
+    at = datetime(2025, 1, 3, 10, 0, tzinfo=timezone.utc)
+    initial = Account("A", at, core.D(1), 1)
+    switched, effect = initial.switch_execution(now=at, policy=core.INDEPENDENT)
+    events = [
+        ("old", dict(operation="execute", effect=_wire(dict(fee=core.D(3), effect="open")))),
+        ("switch", dict(operation="switch_execution", effect=_wire(effect))),
+        ("new", dict(operation="execute", effect=_wire(dict(
+            fee=core.D(28), effect="close", execution_policy=core.INDEPENDENT,
+            commission=core.D(3), execution_cost=core.D(25))))),
+    ]
+    row = summary(switched, events)
+    assert row["execution_policy"] == core.INDEPENDENT
+    assert (row["commission"], row["execution_cost"], row["fees"]) == ("6", "25", "31")
+
+
+@pytest.mark.parametrize("independent", [False, True])
+def test_native_projection_bound_to_original_policy(tmp_path, monkeypatch, independent):
+    from hashlib import sha256
+
+    snapshot = dict(policy=core.NATIVE_POLICY if independent else core.LEGACY_NATIVE_POLICY)
+    uid = core.digest(snapshot)
+    raw = gzip.compress(json.dumps(dict(snapshot=snapshot, run_id=uid)).encode())
+    monkeypatch.setattr(core, "source_bytes", lambda *_: (raw, b"minutes"))
+    path = tmp_path / (uid + ".json")
+
+    def write_report(new):
+        report = dict(
+            version=core.COST_REPORT if new else core.VERSION, run_id=uid, origin=core.NATIVE,
+            label="U1", sha=sha256(raw).hexdigest(), minute_sha=sha256(b"minutes").hexdigest(),
+            fees="28", trades=[],
+        )
+        if new:
+            report.update(execution_policy=core.INDEPENDENT, execution_cost="25", commission="3")
+        checksum = sha256(json.dumps(report, separators=(",", ":")).encode()).hexdigest()
+        path.write_text(json.dumps(dict(report=report, sha=checksum)))
+
+    write_report(independent)
+    row = core.read_verified(tmp_path, path)
+    assert row["commission"] == ("3" if independent else "28")
+    assert row["execution_cost"] == ("25" if independent else "0")
+    write_report(not independent)
+    with pytest.raises(core.EvidenceError):
+        core.read_verified(tmp_path, path)

@@ -7,6 +7,7 @@ import json
 
 from app.runtime_handover import runtime_directory
 from guiyi_quant.htdy_paper import CAPITAL, frequencies, product, require
+from guiyi_quant.htdy_paper.execution import LEGACY
 from guiyi_quant.htdy_paper.journal import journal
 from guiyi_quant.htdy_paper.local import _restore
 from guiyi_quant.htdy_paper.session import ROLL_EVIDENCE
@@ -26,13 +27,16 @@ def _fills(entries):
             sequence=seq, trading_day=str(bar.day), contract=fill["contract"],
             signed_quantity=fill["signed_quantity"], effect=fill["effect"],
             price=str(fill["price"]), fee=str(fill["fee"]), fill_at=stamp(fill["fill_at"]),
+            execution_policy=fill.get("execution_policy", LEGACY),
+            commission=str(fill.get("commission", fill["fee"])),
+            execution_cost=str(fill.get("execution_cost", 0)),
             known_at=stamp(fill["known_at"]),
         )
 
 
-def _valuation(db, state, day, fills):
+def _valuation(db, state, day, fills, entries):
     if day is None:
-        require(state.last_event is None, "FORWARD_DAY_MISSING")
+        require(all(e["operation"] == "switch_execution" for _, e in entries), "FORWARD_DAY_MISSING")
         return "INITIAL", state, {}
     trading_day = date.fromisoformat(day["day"])
     require(not state.open_day or state.open_day == trading_day, "FORWARD_DAY_MISMATCH")
@@ -124,7 +128,7 @@ def read_paper(group: str, before: int | None = None, *, include_example: bool =
             "SELECT day, qualified FROM days WHERE settled=1 ORDER BY day"
         )}
         require(settled.keys() == totals["daily_equity"].keys(), "FORWARD_SETTLEMENT_MISMATCH")
-        kind, marked, endpoints = _valuation(db, state, day, fills)
+        kind, marked, endpoints = _valuation(db, state, day, fills, entries)
         # The host commits a fill before publishing its minute in signals.sqlite.
         # Never combine a newer book with a still-uncommitted source.
         if fills:
@@ -170,10 +174,13 @@ def read_paper(group: str, before: int | None = None, *, include_example: bool =
             trading_day=day["day"] if day else None, observed_at=stamp(datetime.now(UTC)),
             last_command_at=totals["last_command_at"], capital=str(CAPITAL),
             partial_day=bool(day and "PARTIAL_ACTIVATION_DAY" in json.loads(day["issues"])),
+            execution_transition_day=bool(day and "PARTIAL_EXECUTION_POLICY_DAY" in json.loads(day["issues"])),
             valuation=kind, metrics=dict(
                 **_returns(marked.equity), floating=str(marked.unrealized), margin=str(marked.margin),
             ) if marked else None,
             positions=positions, fees=totals["fees"], fill_count=totals["fills"], closed=totals["closed"],
+            execution_policy=totals["execution_policy"], commission=totals["commission"],
+            execution_cost=totals["execution_cost"],
             fills=page[:PAGE_SIZE], next_before=page[PAGE_SIZE - 1]["sequence"] if len(page) > PAGE_SIZE else None,
             settlements=[dict(day=d, qualified=settled[d], **_returns(Decimal(value)))
                          for d, value in list(totals["daily_equity"].items())[-60:]],

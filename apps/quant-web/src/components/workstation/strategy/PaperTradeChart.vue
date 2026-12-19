@@ -55,7 +55,7 @@ const graph = computed(() => {
     <button :aria-pressed="leg === 'exit'" @click="leg = 'exit'">{{ side(trade.exit.signed_quantity) }}平今</button>
     <strong>本笔净损益　<span :class="{ gain: Number(trade.net) > 0, loss: Number(trade.net) < 0 }">{{ formatDecimalText(trade.net, { signed:true, grouping:true }) }} 元</span></strong>
   </div>
-  <p>{{ formatBeijingInstant(fill.fill_at) }}　{{ side(fill.signed_quantity) }}{{ leg === 'entry' ? '开仓' : '平今' }} {{ Math.abs(fill.signed_quantity) }} 手，成交价 {{ price(fill.price) }}，手续费 {{ price(fill.fee) }} 元。</p>
+  <p>{{ formatBeijingInstant(fill.fill_at) }}　{{ side(fill.signed_quantity) }}{{ leg === 'entry' ? '开仓' : '平今' }} {{ Math.abs(fill.signed_quantity) }} 手，成交价 {{ price(fill.price) }}，手续费 {{ price(fill.commission ?? fill.fee) }} 元，{{ fill.execution_policy === 'htdy_independent_cost_v2' ? '独立滑点 ' + price(fill.execution_cost!) + ' 元' : '滑点已计入成交价' }}。</p>
   <small>圆点为模拟成交价，折线为已完成分钟的收盘价。休市和缺失分钟压缩并断开显示。</small>
 </template>
 

@@ -198,7 +198,12 @@ export const readPortfolioCommit = (run: string, sequence: number, signal: Abort
 export const paperGroups = ['A', 'B', 'B_SECTOR'] as const
 export type PaperGroup = typeof paperGroups[number]
 interface PaperReturn { equity: string; net: string; return_pct: string }
-export interface HtdyPaperAccount {
+interface PaperCosts {
+  execution_policy?: 'htdy_range_v1' | 'htdy_independent_cost_v2'
+  commission?: string
+  execution_cost?: string
+}
+export interface HtdyPaperAccount extends PaperCosts {
   source: 'HTDY_LOCAL_PAPER'
   account: PaperGroup
   run_id: string
@@ -208,6 +213,7 @@ export interface HtdyPaperAccount {
   last_command_at: string | null
   capital: string
   partial_day: boolean
+  execution_transition_day: boolean
   valuation: 'INITIAL' | 'MINUTE' | 'SETTLEMENT' | 'LEDGER' | 'MISSING'
   metrics: (PaperReturn & { floating: string; margin: string }) | null
   positions: Array<{
@@ -217,7 +223,7 @@ export interface HtdyPaperAccount {
   fees: string
   fill_count: number
   closed: number
-  fills: Array<{
+  fills: Array<PaperCosts & {
     sequence: number; trading_day: string; contract: string; signed_quantity: number
     effect: 'open' | 'close_today' | 'close'; price: string; fee: string; fill_at: string; known_at: string
   }>

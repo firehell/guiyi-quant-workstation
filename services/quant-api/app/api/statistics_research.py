@@ -20,7 +20,8 @@ from app.backtest_center.worker import Settings
 from app.db.session import get_db
 from app.market_data.domain import ContractError
 from app.market_data.market_data_service import MarketDataError
-from app.research_center import VERSION
+from app.core.env import PROJECT_ROOT
+from app.research_center import VERSION, product_matrix
 from app.research_center.advanced import (
     alignment_request, create_request, event_input, panel_input,
     search_input, verified_search_owner, verified_task,
@@ -29,13 +30,36 @@ from app.research_center.assistant import assistant_input, check_report, followu
 from app.research_center.inputs import ResearchError, archive_evidence, backtest_input, comparison_differences, published_runs
 from app.research_center.journal import fills_input, journal_input
 from app.research_center.market import market_input
-from app.research_center.store import Store, compute, input_digest, worker_python, worker_revision
+from app.research_center.store import Store, artifact_root, compute, input_digest, worker_python, worker_revision
 from app.trade_journal.store import JournalError
 
 router = APIRouter(prefix="/api/v1/statistics-research", tags=["statistics-research"])
 Database = Annotated[Session, Depends(get_db)]
 Offset = Annotated[int, Query(ge=0, le=1_000_000)]
 Limit = Annotated[int, Query(ge=1, le=200)]
+
+
+@router.get("/product-matrix")
+@router.get("/product-matrix/{run_id}")
+def product_matrix_result(request: Request, run_id: str = ""):
+    from decimal import DecimalException
+    from zlib import error as CompressionError
+
+    root = PROJECT_ROOT / "output" if getattr(request.app.state, "develop_readonly", False) else artifact_root()
+    try:
+        if run_id == "paper":
+            from app.research_center.sprint_paper import review
+            return review(root)
+        if run_id == "portfolios-v2":
+            return product_matrix.portfolios(root, "v2")
+        if run_id == "portfolios":
+            return product_matrix.portfolios(root)
+        if run_id:
+            return product_matrix.evidence(root, run_id)
+        return product_matrix.matrix(root)
+    except (KeyError, ValueError, TypeError, IndexError, OSError, EOFError, DecimalException,
+            AttributeError, RecursionError, CompressionError):
+        raise HTTPException(422, detail={"code": "PRODUCT_MATRIX_UNAVAILABLE"}) from None
 
 
 class Input(BaseModel):

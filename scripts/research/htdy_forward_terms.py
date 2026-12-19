@@ -870,7 +870,8 @@ def fee_review(root, day, mapping, entries, now):
     result = {}
     for c, rows in legs.items():
         folder = root if c in mapping.values() else root / "roll"
-        posted = sum((fill["fee"] for fill, _ in rows), D(0))
+        # Dated exchange fees never include the independent simulation slippage charge.
+        posted = sum((fill.get("commission", fill["fee"]) for fill, _ in rows), D(0))
         item = result[c] = dict(
             fills=len(rows),
             posted=str(posted),

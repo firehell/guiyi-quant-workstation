@@ -1,6 +1,7 @@
 """Historical research only. Pinned HTDY prefix inputs, Plus physical order matching and shared daily clearing."""
 
 from collections import defaultdict, deque
+from functools import cache
 from decimal import Decimal as D, localcontext
 from dataclasses import replace
 from pathlib import Path
@@ -43,6 +44,7 @@ from phase1_donchian_native import (
     rollover_code_digest,
 )
 from phase1_paired_native import execution_calendar
+from guiyi_quant.htdy_paper.execution import can_submit, slippage_cost
 from htdy_portfolio_risk import Pause, opening_filter, physical_atr
 from app.backtest_center.native_products import index_combination_admitted
 from app.backtest_center.native_signal_bars import intraday_endpoints
@@ -51,7 +53,7 @@ from app.backtest_center.rollover_trial import (
     settlement_attribution,
     _require,
 )
-from app.backtest_center.native_plus import CheckedRun, LicenseChannel, SubmissionPrice
+from app.backtest_center.native_plus import AVAILABILITY, CheckedRun, LicenseChannel, SubmissionPrice
 from app.backtest_center.plus_reconcile import money, raw_money, MONEY_CONTEXT
 from app.backtest_center.provenance import code_digest
 from app.backtest_center.signed_account import SignedWitness
@@ -102,6 +104,7 @@ def hashfile(path):
 TERMS_SHA = "bc86da32e29df04ba5940c33454fa133d1ee589c6f4aeaf1dc1ed36f23d0c3ed"
 
 
+@cache
 def archived_contract():
     # Import the exact historical validator at commit b17bc249 from the checked bytes,
     # never the current branch's replacement or any executable found at an arbitrary data path.
@@ -117,10 +120,8 @@ def archived_contract():
     return mod
 
 
-archive = archived_contract()
-
-
 def terms(cfg, packet):
+    archive = archived_contract()
     c = cfg.contract
     days = execution_calendar(cfg, packet)
     path = archive.reviewed_cost_path(c, historical=True)
@@ -142,7 +143,7 @@ def terms(cfg, packet):
 
 def limits(cfg, packet, x):
     days = execution_calendar(cfg, packet)
-    if x.order_policy == archive.HISTORICAL_LIMIT_POLICY:
+    if x.order_policy == archived_contract().HISTORICAL_LIMIT_POLICY:
         return {d: (1, 1, 1, None) for d in days}
     ex = GUIDED_PRODUCTS[cfg.product].exchange.lower()
     evidence = json.loads(x.path.read_bytes())["evidence"]
@@ -363,7 +364,7 @@ class HTDYLeg(ChannelLeg):
         attempt["orders"].append(child)
         frozen = ref
         args = {}
-        if self.costs.order_policy == archive.HISTORICAL_LIMIT_POLICY:
+        if self.costs.order_policy == archived_contract().HISTORICAL_LIMIT_POLICY:
             from rqalpha.model.order import LimitOrder
 
             facts = self.packet.days[d]
@@ -405,11 +406,67 @@ class MultiBoard(SubmissionPrice):
         return super().get_last_price(contract)
 
 
+class CostDecider:
+    """Keep the dated native commission and debit slippage through Plus other_fees."""
+
+    def __init__(self, original, legs, ticks):
+        self.original, self.legs, self.ticks = original, legs, ticks
+
+    def calc(self, args):
+        base = self.original.calc(args)
+        leg = self.legs[args.instrument.order_book_id]
+        _require(base.other_fees == 0 and leg.config.slippage_ticks == 0, "DOUBLE_CHARGE")
+        qty = int(args.quantity)
+        _require(qty == args.quantity and qty > 0, "INVALID_COST_QUANTITY")
+        cost = slippage_cost(self.ticks, leg.tick, leg.multiplier, qty)
+        return base._replace(other_fees=float(cost))
+
+
 class Leg(HTDYLeg):
+    def opening_quantity(self, day, attempt):
+        return self.limits[day][0]
+
+    def guard(self, at):
+        super().guard(at)
+        for order, child, _ in self.orders.values():
+            if (not child.get("candidate_guard")
+                    and self.packet.minutes[at].volume < child["quantity"]):
+                child["candidate_guard"] = "INSUFFICIENT_VOLUME_FOR_FULL_ORDER"
+                if not order.is_final():
+                    self.env.broker.cancel_order(order)
+
+    def execution_cost_per_lot(self):
+        return slippage_cost(self.manager.parent.snapshot["slip"], self.tick, self.multiplier, 1)
+
+    def unit_cash(self, day, price, side):
+        return super().unit_cash(day, price, side) + self.execution_cost_per_lot()
+
+    def record_native_fill(self, event):
+        return super().record_native_fill(event, execution_cost_per_lot=self.execution_cost_per_lot())
+
     def submit(self, minute, attempt, opening):
+        # Drive only visits native submission callbacks inside a session. A failed
+        # physical minute is known after its end, too late for that same callback.
+        if not opening and attempt["orders"]:
+            previous = attempt["orders"][-1]
+            failed = datetime.fromisoformat(previous["candidate_bar_end"])
+            _require(previous["filled"] == 0 and failed <= minute.end, "HTDY_EXIT_RETRY_UNBOUND")
+            ready = failed + AVAILABILITY
+            if not can_submit(minute.end, ready):
+                return
+            attempt["ready_after"] = ready.isoformat()
         self.manager.parent.queue.append(
             (opening, self.config.product, self, minute, attempt, self.previous_quote)
         )
+
+    def expire_failed_exit(self):
+        if self.exit and self.exit["orders"]:
+            _require(self.exit["role"] == "REVERSE_CLOSE" and self.witness.quantity()
+                     and self.exit["orders"][-1]["filled"] == 0, "HTDY_EXIT_UNRESOLVED")
+            self.exit["reason"] = "EXIT_UNFILLED"
+            if self.pending:
+                self.pending["reason"] = "EXIT_UNFILLED"
+            self.exit = self.pending = None
 
     def dispatch(self, minute, attempt, opening, quote):
         current = self.previous_quote
@@ -428,6 +485,9 @@ class Sleeve(ChannelRun):
 
 
 class Shared(CheckedRun):
+    expected_days = 726
+    lead_product = "al"
+
     def __init__(self, books, snap, stream):
         self.delay = timedelta(seconds=snap["delay"])
         self.capital = self.risk_equity = D(snap["capital"])
@@ -445,7 +505,7 @@ class Shared(CheckedRun):
         self.books = books
         self.snapshot = snap
         self.stream = stream
-        lead = books["al"]
+        lead = books[self.lead_product]
         self.config, self.packet, self.engine_start = (
             lead.config,
             lead.packet,
@@ -476,7 +536,7 @@ class Shared(CheckedRun):
             _require(
                 b.execution_days == lead.execution_days
                 and list(b.days) == list(lead.days)
-                and len(b.days) == 726,
+                and len(b.days) == self.expected_days,
                 "DAY_SET",
             )
             for leg in b.legs:
@@ -528,11 +588,17 @@ class Shared(CheckedRun):
         return super().checked(logged)
 
     def init(self, ctx):
+        from rqalpha.const import INSTRUMENT_TYPE
+
         init_account(self, self.legs, self.terms, allow_expiry=True)
         _require(
             (self.env.config.base.start_date, self.env.config.base.end_date)
             == (self.engine_start, max(self.packet.days)),
             "CLOCK",
+        )
+        original = self.env.get_transaction_cost_decider(INSTRUMENT_TYPE.FUTURE)
+        self.env.set_transaction_cost_decider(
+            INSTRUMENT_TYPE.FUTURE, CostDecider(original, self.refs, self.snapshot["slip"])
         )
         self.board = MultiBoard(self.board.native)
         self.env.set_price_board(self.board)
@@ -599,7 +665,7 @@ class Shared(CheckedRun):
             if opening:
                 # Only the preceding account mark and prior quote are eligible for sizing.
                 # Same-clock entries reserve sequentially. A requested exit frees no capital yet.
-                qty = leg.limits[day][0]
+                qty = leg.opening_quantity(day, a)
                 price = q[1] + leg.tick * leg.config.slippage_ticks
                 rate = leg.rates[day]["margin" if a["side"] == 1 else "short_margin"]
                 reason = open_risk(
@@ -720,6 +786,7 @@ class Shared(CheckedRun):
         self.pre = self.reconcile(day, False)
         for legs in self.schedules[day].values():
             for leg in legs:
+                leg.expire_failed_exit()
                 _require(day != leg.expiry or not leg.witness.quantity(), "EXPIRY")
                 self.router.routes[leg.contract].begin_settlement(day, leg.instrument)
 
@@ -779,7 +846,7 @@ class Shared(CheckedRun):
     def result(self, native):
         analysis = NativeRollover._verify_analysis(self, native)
         _require(
-            len(self.daily) == 726
+            len(self.daily) == self.expected_days
             and all(
                 next(leg.visited, None) is None and not leg.orders for leg in self.legs
             ),
@@ -819,7 +886,7 @@ def execute(group, params, source, identity):
     snap = dict(
         params,
         capital=str(params["capital"]),
-        policy="shared_htdy_prefix_research_v2",
+        policy="shared_htdy_prefix_research_v3",
         reservation_policy="native_accepted_open_v1",
         group=group,
         **identity,
@@ -883,7 +950,7 @@ def execute(group, params, source, identity):
                     (
                         replace(
                             c,
-                            slippage_ticks=t,
+                            slippage_ticks=0,
                             commission_multiplier=D(params["commission"]),
                         ),
                         m,

@@ -77,7 +77,7 @@ function chartLink(trade: PortfolioReport['trades'][number], time: string) {
       <button v-for="(name, key) in fields" :key="key" :aria-pressed="metric === key" @click="metric = key">{{ name }}</button>
     </div>
     <div v-for="(r,i) in reports" :key="r.run_id" class="hp-series" :class="{ 'hp-contrast': i }">
-      <strong>{{ i ? '对照' : '主组' }} · {{ r.label }} · {{ r.config.slip }} 跳</strong>
+      <strong>{{ i ? '对照' : '主组' }} · {{ r.label }} · {{ r.config.slip }} 跳 · {{ r.execution_policy === 'htdy_independent_cost_v2' ? '滑点独立扣费' : '滑点计入成交价' }}</strong>
       <span>{{ describe(r.config) }}</span><span v-if="conditions(r.config)">{{ conditions(r.config) }}</span>
       <code>{{ r.run_id }}</code>
     </div>
@@ -112,10 +112,11 @@ function chartLink(trade: PortfolioReport['trades'][number], time: string) {
     </template>
     <div class="hp-scroll">
       <table aria-label="全期资金与交易">
-        <thead><tr><th>全期</th><th>平均保证金</th><th>最高保证金</th><th>最低可用现金</th><th>最多持仓品种</th><th>手续费</th><th>已平笔数</th><th>已平胜率</th></tr></thead>
+        <thead><tr><th>全期</th><th>平均保证金</th><th>最高保证金</th><th>最低可用现金</th><th>最多持仓品种</th><th>手续费</th><th>滑点</th><th>已平笔数</th><th>已平胜率</th></tr></thead>
         <tbody><tr v-for="r in reports" :key="r.run_id">
           <th>{{ title(r) }}</th><td>{{ money(r.avg_margin) }}</td><td>{{ money(r.peak_margin) }}</td>
-          <td>{{ money(r.min_cash) }}</td><td>{{ r.max_held }}</td><td>{{ money(r.fees) }}</td>
+          <td>{{ money(r.min_cash) }}</td><td>{{ r.max_held }}</td><td>{{ money(r.commission ?? r.fees) }}</td>
+          <td>{{ r.execution_policy === 'htdy_independent_cost_v2' ? money(r.execution_cost ?? null) : '已计入成交价' }}</td>
           <td>{{ r.closed }}</td><td>{{ pct(r.win_rate) }}</td>
         </tr></tbody>
       </table>
@@ -213,14 +214,15 @@ function chartLink(trade: PortfolioReport['trades'][number], time: string) {
     <div v-if="visible.length" class="hp-scroll">
       <table aria-label="主组交易记录">
         <thead><tr><th>合约</th><th>方向</th><th>手数</th><th>开仓确认</th><th>开仓价</th>
-          <th>平仓确认</th><th>平仓 / 盯市价</th><th>退出方式</th><th>手续费</th><th>净损益（元）</th><th>成交凭证</th></tr></thead>
+          <th>平仓确认</th><th>平仓 / 盯市价</th><th>退出方式</th><th>手续费</th><th>滑点</th><th>净损益（元）</th><th>成交凭证</th></tr></thead>
         <tbody><tr v-for="row in visible" :key="row.entry_id">
           <th>{{ row.contract }}</th><td>{{ row.direction === 'LONG' ? '多' : '空' }}</td><td>{{ row.quantity }}</td>
           <td><RouterLink target="_blank" rel="noopener" :to="chartLink(row, row.entry_at)">{{ localTime(row.entry_at) }}</RouterLink></td>
           <td>{{ row.entry_price }}</td>
           <td><RouterLink v-if="row.exit_at" target="_blank" rel="noopener" :to="chartLink(row, row.exit_at)">{{ localTime(row.exit_at) }}</RouterLink><span v-else>未平</span></td>
           <td>{{ row.exit_price }}</td><td>{{ row.exit_at ? roleLabels[row.role] ?? row.role : '期末盯市' }}</td>
-          <td>{{ money(row.fees) }}</td><td>{{ money(row.net) }}</td>
+          <td>{{ money(row.commission ?? row.fees) }}</td>
+          <td>{{ main.execution_policy === 'htdy_independent_cost_v2' ? money(row.execution_cost ?? null) : '已计入成交价' }}</td><td>{{ money(row.net) }}</td>
           <td><details><summary>原始成交</summary>
             <p>开仓模型时刻 {{ localTime(row.modeled_entry_at) }} · {{ row.entry_id }}</p>
             <p v-if="row.modeled_exit_at && row.exit_id">平仓模型时刻 {{ localTime(row.modeled_exit_at) }} · {{ row.exit_id }}</p>

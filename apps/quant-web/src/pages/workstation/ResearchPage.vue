@@ -3,6 +3,7 @@
     <main>
       <h1>研究中心</h1>
       <nav aria-label="研究入口">
+        <RouterLink to="/research/statistics?view=product-matrix"><strong>多品种研究</strong><small>43 品种成本对照、共享账户与模拟日结复盘</small></RouterLink>
         <RouterLink to="/backtests?view=archive"><strong>牛哇历史实验 P3/P4</strong><small>已归档 Run、逐笔和结算权益</small></RouterLink>
         <RouterLink to="/research/statistics?view=htdy-portfolios"><strong>火天大有组合</strong><small>六品种共享资金、组合风险与逐笔复盘</small></RouterLink>
         <RouterLink to="/research/statistics?mode=backtest"><strong>回测统计</strong><small>已发布 Run、净收益与逐笔回放</small></RouterLink>

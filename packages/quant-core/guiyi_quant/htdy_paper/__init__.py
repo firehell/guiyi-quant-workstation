@@ -1,10 +1,11 @@
 """Local HTDY Paper. No network, service registration or broker order effects."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 import re
 
 from guiyi_quant.paper import FeeSchedule, execution_fill_price
+from .execution import INDEPENDENT, LEGACY, slippage_cost
 
 VERSION = "htdy_paper_v1"
 CAPITAL = Decimal("200000")
@@ -118,7 +119,7 @@ class ExecutionMinute:
 
 def local_fill(decision: Decision, minute: ExecutionMinute, *, intent_at: datetime,
                ordered_at: datetime, expected_end: datetime, fees: FeeSchedule,
-               entry_day: date | None) -> dict | None:
+               entry_day: date | None, execution_policy: str = LEGACY) -> dict | None:
     """Evaluate one paper order at its assigned first candidate, never search later bars."""
     signal = decision.observation
     opening = decision.role == "SIGNAL_OPEN"
@@ -132,11 +133,11 @@ def local_fill(decision: Decision, minute: ExecutionMinute, *, intent_at: dateti
             and signal.seen <= intent_at < ordered_at == minute.bar_end - timedelta(minutes=1)
             and expected_end == minute.bar_end <= minute.confirmed_at and signal.day <= minute.day,
             "PAPER_ORDER_CLOCK")
-    return _priced_fill(minute, decision.delta, signal.source_id, fees, entry_day)
+    return _priced_fill(minute, decision.delta, signal.source_id, fees, entry_day, execution_policy)
 
 
 def _priced_fill(minute: ExecutionMinute, delta: int, signal_id: str | None,
-                 fees: FeeSchedule, entry_day: date | None) -> dict | None:
+                 fees: FeeSchedule, entry_day: date | None, execution_policy: str) -> dict | None:
     """Shared physical execution for a validated strategy order or a close-only roll."""
     require(all(positive(x) for x in (minute.open, minute.high, minute.low, minute.limit_up,
                                        minute.limit_down, minute.tick_size, minute.multiplier))
@@ -144,13 +145,23 @@ def _priced_fill(minute: ExecutionMinute, delta: int, signal_id: str | None,
             and positive(minute.volume, zero=True) and type(minute.session_open) is bool
             and type(minute.slippage_ticks) is int and minute.slippage_ticks >= 0,
             "PAPER_MINUTE_INVALID")
+    require(execution_policy in (LEGACY, INDEPENDENT), "PAPER_EXECUTION_POLICY_INVALID")
+    quote = minute
+    if execution_policy == INDEPENDENT:
+        require(not minute.open % minute.tick_size, "PAPER_OPEN_OFF_GRID")
+        quote = replace(minute, slippage_ticks=0)
     # The JM helper names the buying leg OPEN and the selling leg CLOSE.
-    price = execution_fill_price("OPEN" if delta > 0 else "CLOSE", minute)
+    price = execution_fill_price("OPEN" if delta > 0 else "CLOSE", quote)
     quantity = abs(delta)
     if price is None or not minute.low <= price <= minute.high or quantity > minute.volume:
         return None
     kind = "open" if entry_day is None else ("close_today" if entry_day == minute.day else "close")
-    return dict(source=minute.source_id, signal=signal_id, contract=minute.contract,
-                signed_quantity=delta, price=price, effect=kind, terms=minute.terms_id,
-                fee=fees.amount(kind, price, minute.multiplier) * quantity,
+    commission = fees.amount(kind, price, minute.multiplier) * quantity
+    fill = dict(source=minute.source_id, signal=signal_id, contract=minute.contract,
+                signed_quantity=delta, price=price, effect=kind, terms=minute.terms_id, fee=commission,
                 fee_source=fees.source_id, fill_at=minute.bar_end, known_at=minute.confirmed_at)
+    if execution_policy == INDEPENDENT:
+        cost = slippage_cost(minute.slippage_ticks, minute.tick_size, minute.multiplier, quantity)
+        fill.update(execution_policy=execution_policy, commission=commission,
+                    execution_cost=cost, fee=commission + cost)
+    return fill

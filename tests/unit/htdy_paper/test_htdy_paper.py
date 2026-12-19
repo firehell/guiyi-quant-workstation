@@ -198,3 +198,39 @@ def test_pending_order_cannot_cross_contract_switch():
     with pytest.raises(ValueError, match="OLD_CONTRACT_ORDER_PENDING"):
         state.plan(later, replace(terms, contract="ZN2702"),
                    now=END + 360 * SECOND, expected_end=END + 480 * SECOND)
+
+
+def test_independent_slippage_both_sides_grid_volume_limits_and_reservation():
+    from guiyi_quant.htdy_paper.execution import INDEPENDENT
+    from guiyi_quant.htdy_paper.session import Account, Terms
+
+    state = Account("B", END - SECOND, D(1), 2)
+    state, _ = state.switch_execution(now=END, policy=INDEPENDENT)
+    terms = Terms(BAR.contract, DAY, END, BAR.terms_id, 2, 25, BAR.tick_size, BAR.multiplier,
+                  D(".1"), BAR.limit_down, BAR.limit_up, FEES)
+    pending, decision = state.plan(SIGNAL, terms, now=SIGNAL.seen, expected_end=BAR.bar_end)
+    assert pending.frozen == 22000 + 6 + 100
+    bar = replace(BAR, low=BAR.open, slippage_ticks=2)
+    for blocked in (replace(bar, volume=D(1)), replace(bar, session_open=False),
+                    replace(bar, open=bar.limit_down, low=bar.limit_down)):
+        missed, fill = pending.execute(blocked)
+        assert not fill and missed.balance == state.balance and not missed.pending
+    with pytest.raises(ValueError, match="OFF_GRID"):
+        pending.execute(replace(bar, open=D(20001)))
+    opened, fill = pending.execute(bar)
+    assert fill["price"] == 20000 and fill["signed_quantity"] == -2
+    assert fill["commission"] == 6 and fill["execution_cost"] == 100 and fill["fee"] == 106
+    assert opened.positions[0].basis == 20000 and opened.equity == 200000 - 106
+    t = END + timedelta(minutes=5)
+    reverse = replace(SIGNAL, directions=("buy",), end=t, confirmed=t+SECOND, seen=t+2*SECOND, source_id="r")
+    close, _ = opened.plan(reverse, terms, now=reverse.seen, expected_end=t + 120*SECOND)
+    limit = replace(bar, open=bar.limit_up, high=bar.limit_up, bar_end=t+120*SECOND, confirmed_at=t+122*SECOND)
+    with pytest.raises(ValueError, match="EXIT_REQUIRES_NEXT_CANDIDATE"):
+        close.execute(limit, retry_end=t+180*SECOND)
+    retry, fill = close.execute(limit, retry_end=t+240*SECOND)
+    assert fill is None and retry.positions == opened.positions and retry.balance == opened.balance
+    next_bar = replace(bar, high=bar.open, bar_end=t+240*SECOND, confirmed_at=t+243*SECOND)
+    flat, fill = retry.execute(next_bar)
+    assert fill["effect"] == "close_today" and fill["price"] == BAR.open
+    assert fill["commission"] == 10 and fill["execution_cost"] == 100
+    assert flat.balance == 200000 - 106 - 110 and not flat.positions

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { isRetiredStrategy } from '@/utils/retiredStrategies'
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import request from '@/api/request'
 import { readResearchTasks, type ResearchTaskSummary } from '@/api/statisticsResearch'
 import { readExperiment, type Experiment } from '@/api/backtestCenter'
 
+const ProductMatrix = defineAsyncComponent(() => import('@/components/research/ProductMatrix.vue'))
 const HtdyPortfolios = defineAsyncComponent(() => import('@/components/research/HtdyPortfolios.vue'))
 type Kind = 'backtest' | 'case' | 'factor' | 'event' | 'fills' | 'panel' | 'event_test' | 'search' | 'assistant'
 import ResearchRunArchive from '@/components/research/ResearchRunArchive.vue'
@@ -55,6 +56,8 @@ function newFold(): Fold { return Object.fromEntries(foldFields.map(([key]) => [
 type Source = { kind: string; status: string }
 const root = '/statistics-research'
 const route = useRoute()
+const matrixView = computed(() => !route.params.taskId && route.query.view === 'product-matrix')
+const catalogView = computed(() => !matrixView.value && route.query.view !== 'htdy-portfolios')
 const router = useRouter()
 const modes: Array<[Kind, string]> = [['backtest', '回测统计'], ['case', '交易案例'], ['fills', '账户与参考证据'], ['factor', '因子实验'], ['event', '突破事件'], ['panel', '同步横截面'], ['event_test', '事件稳健检验'], ['search', 'OOS 参数方案'], ['assistant', 'AI 研究助手']]
 const mode = ref<Kind>('backtest')
@@ -340,11 +343,11 @@ watch(() => route.params.taskId, async (value) => {
     }
   } catch (error) { if (route.params.taskId === id) taskError.value = message(error) }
 }, { immediate: true })
-watch(() => mode.value === 'backtest' || mode.value === 'search', needsRuns => {
+watch(() => catalogView.value && (mode.value === 'backtest' || mode.value === 'search'), needsRuns => {
   runSequence++
   if (needsRuns) void loadRuns()
 }, { immediate: true })
-onMounted(() => { void loadSources(); void loadTasks() })
+watch(catalogView, visible => { if (visible) { void loadSources(); void loadTasks() } }, { immediate: true })
 async function submit(rerun = false) {
   if (pending.value) return
   pending.value = crypto.randomUUID()
@@ -379,7 +382,12 @@ async function cancel() {
 
 <template>
   <div class="research">
-    <main v-if="!route.params.taskId && route.query.view === 'htdy-portfolios'">
+    <main v-if="matrixView" class="research-center">
+      <RouterLink to="/research">研究</RouterLink>
+      <button type="button" @click="router.push('/research/statistics')">研究总览</button>
+      <ProductMatrix />
+    </main>
+    <main v-else-if="!route.params.taskId && route.query.view === 'htdy-portfolios'">
       <RouterLink to="/research">研究</RouterLink>
       <HtdyPortfolios />
     </main>

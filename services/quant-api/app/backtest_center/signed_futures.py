@@ -32,7 +32,7 @@ class SignedLeg:
         self.orders.clear()
         return minute
 
-    def record_native_fill(self, event):
+    def record_native_fill(self, event, *, execution_cost_per_lot: Decimal | None = None):
         trade = event.trade
         if trade.order_id not in self.orders:
             raise BacktestError("PLUS_UNEXPECTED_NATIVE_FILL")
@@ -61,13 +61,18 @@ class SignedLeg:
         )
         if blocked or price % self.tick or child.get("candidate_guard"):
             raise BacktestError("PLUS_NATIVE_INELIGIBLE_FILL")
-        fee = qty * fee_per_lot(
+        commission = qty * fee_per_lot(
             self.rates[m.session.day], effect, price, self.multiplier, self.config.commission_multiplier
         )
+        fee = commission
+        if execution_cost_per_lot is not None:
+            _require(self.config.slippage_ticks == 0 and execution_cost_per_lot.is_finite()
+                     and execution_cost_per_lot >= ZERO, "PLUS_NATIVE_EXECUTION_COST_INVALID")
+            fee += execution_cost_per_lot * qty
         amounts = {
             "price": raw_money(price, trade.last_price),
             "fee": raw_money(fee, trade.transaction_cost),
-            "commission": raw_money(fee, trade.commission),
+            "commission": raw_money(commission, trade.commission),
             "tax": raw_money(ZERO, trade.tax),
         }
         row = {
@@ -90,6 +95,8 @@ class SignedLeg:
             "native_amounts": amounts,
             "native_close_today_amount": trade.close_today_amount,
         }
+        if execution_cost_per_lot is not None:
+            row.update(commission=text(money(commission)), execution_cost=text(money(execution_cost_per_lot * qty)))
         self.fills.append(row)
         child["filled"] += qty
         if effect == "OPEN":

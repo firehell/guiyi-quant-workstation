@@ -300,3 +300,77 @@ def test_before_archive_preserves_only_unpublished_registered_day(monkeypatch, t
         cutover.RetainedMinuteStartHost(before_archive=True)
     with pytest.raises(CohortError, match=cutover._WINDOW):
         cutover.RetainedMinuteStartHost(same_scope=True, before_archive=True, after_archive=True)
+
+
+@pytest.mark.parametrize("case", [
+    "saturday", "sunday", "active_night", "grace", "no_night", "disabled_night",
+    "calendar_gap", "missing_rank1", "before_archive", "wrong_opening",
+])
+def test_same_registered_day_across_nontrading_dates(monkeypatch, tmp_path, case):
+    """Resolve a cross-midnight contract alongside a day-only contract from an isolated catalog."""
+    from dataclasses import replace
+    from datetime import time
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import Session
+    from app.db.base import Base
+    from app.models import Contract, Exchange, Instrument, MainContractMap, TradingCalendar, TradingSession
+
+    day = date(2026, 12, 21)
+    now = datetime(2026, 12, 19, 2, 31, tzinfo=cutover.SHANGHAI)
+    if case == "sunday":
+        now += timedelta(days=1)
+    if case == "grace":
+        now -= timedelta(seconds=1)
+    if case == "active_night":
+        now -= timedelta(minutes=2)
+    host = cutover.RetainedMinuteStartHost(same_scope=True, before_archive=case == "before_archive")
+    monkeypatch.setattr(host, "now", lambda: now)
+    monkeypatch.setattr(cutover, "load_operational_products", lambda: ("ag", "pk"))
+    monkeypatch.setattr(cutover, "ScriptDirectory", lambda _: SimpleNamespace(get_heads=lambda: ["schema"]))
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.execute(text("CREATE TABLE alembic_version (version_num TEXT)"))
+        session.execute(text("INSERT INTO alembic_version VALUES ('schema')"))
+        monkeypatch.setattr(host, "_catalog_session", lambda _: nullcontext((session, tmp_path)))
+        for symbol, exchange in (("ag", "SHFE"), ("pk", "CZCE")):
+            contract = symbol.upper() + "2703"
+            session.add_all([
+                Exchange(code=exchange, name=exchange),
+                Instrument(symbol=symbol, name=symbol, exchange_code=exchange, is_active=True),
+                Contract(contract_code=contract, instrument_symbol=symbol, exchange_code=exchange,
+                         listed_date=OLD, expired_date=date(2027, 3, 15)),
+                TradingSession(exchange_code=exchange, instrument_symbol=symbol, session_name="day",
+                               start_time=time(9), end_time=time(10, 15), effective_from=OLD),
+            ])
+            if not (symbol == "pk" and case == "missing_rank1"):
+                session.add(MainContractMap(symbol=symbol, trade_date=day, contract_code=contract))
+            for delta in range(4):
+                if case == "calendar_gap" and symbol == "pk" and delta == 1:
+                    continue
+                session.add(TradingCalendar(exchange_code=exchange, trade_date=day - timedelta(days=delta),
+                                            is_trading_day=delta in (0, 3), has_night_session=case != "disabled_night"))
+        if case != "no_night":
+            session.add(TradingSession(exchange_code="SHFE", instrument_symbol="ag", session_name="night",
+                                       start_time=time(21), end_time=time(2, 30), crosses_midnight=True,
+                                       effective_from=OLD))
+        session.commit()
+        if case == "wrong_opening":
+            resolve = cutover.MarketPhaseResolver.resolve
+
+            def wrong_owner(self, symbol, instant):
+                phase = resolve(self, symbol, instant)
+                if symbol == "pk" and phase.phase is cutover.MarketPhase.TRADING:
+                    return replace(phase, trading_day=OLD)
+                return phase
+
+            monkeypatch.setattr(cutover.MarketPhaseResolver, "resolve", wrong_owner)
+        if case not in {"saturday", "sunday"}:
+            reason = "MINUTE_RELEASE_RANK1_UNPROVEN" if case == "missing_rank1" else cutover._WINDOW
+            with pytest.raises(CohortError, match=reason):
+                host._quiet_authority({}, tmp_path, day)
+            return
+        proof = host._quiet_authority({}, tmp_path, day)
+        assert proof["prior_day"] == day.isoformat()
+        assert proof["subscriptions"] == {"ag": "AG2703", "pk": "PK2703"}
+        assert datetime.fromisoformat(proof["first_session"]) == datetime.combine(day, time(9), cutover.SHANGHAI)
