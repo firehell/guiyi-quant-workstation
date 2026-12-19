@@ -288,3 +288,30 @@ test('HTDY Paper refuses unknown and mismatched accounts without falling back to
   await expect(page.getByText('当前空仓。')).toHaveCount(0)
   await expect(page.getByText('SimNow 柜台 · VeighNa CTP')).toHaveCount(0)
 })
+
+test('shared Paper shows the correct cap and rejects crossed books', async ({ page }) => {
+  let mismatch = false
+  await page.route('**/api/v1/simulations/htdy-paper/*', route => {
+    const account = new URL(route.request().url()).pathname.split('/').at(-1)
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: {
+      source: 'SHARED_LOCAL_PAPER', account, run_id: 'paired', activated: now, observed_at: now,
+      trading_day: '2026-12-21', partial_day: true, capital: '200000', valuation: 'LEDGER',
+      metrics: { equity: '200000', net: '0', return_pct: '0', floating: '0', margin: '0' },
+      fees: '0', pending: 0, frozen: '0', paired_days: 0, margin_rejections: account === 'CAP30' ? 3 : 0,
+      margin_cap: account === 'CAP30' || mismatch ? '0.30' : null, fill_count: 0, closed: 0,
+      fills: [], positions: [], settlements: [], frequencies: { zn: '60m', jm: '15m' },
+    } })
+  })
+  await page.goto('/simulations?source=htdy-paper&account=CAP30')
+  const panel = page.getByRole('region', { name: '共享资金验证' })
+  await expect(panel).toContainText('开仓预估保证金上限 30%')
+  await expect(panel).toContainText('限开拒绝 3 次')
+  await page.getByRole('link', { name: '共享 · 不限开' }).click()
+  await expect(panel).toContainText('仅检查可用资金和策略自身风控')
+  await expect(panel).toContainText('限开拒绝 0 次')
+  mismatch = true
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('UNCAPPED 账本无法读取或核验')
+  await expect(panel).toHaveCount(0)
+})

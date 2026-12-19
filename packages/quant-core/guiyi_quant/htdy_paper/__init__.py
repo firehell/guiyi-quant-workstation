@@ -1,7 +1,7 @@
 """Local HTDY Paper. No network, service registration or broker order effects."""
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
 import re
 
 from guiyi_quant.paper import FeeSchedule, execution_fill_price
@@ -10,6 +10,8 @@ from .execution import INDEPENDENT, LEGACY, slippage_cost
 VERSION = "htdy_paper_v1"
 CAPITAL = Decimal("200000")
 PRODUCTS = ("al", "oi", "pk", "ta", "ur", "zn")
+SHARED_PRODUCTS = (*PRODUCTS, "jm")
+SHARED_LIMITS = {"CAP30": Decimal("0.30"), "UNCAPPED": Decimal(1)}
 SECTOR = {"al": "metals", "zn": "metals", "ta": "chemicals", "ur": "chemicals",
           "oi": "oils", "pk": "oils"}
 
@@ -20,13 +22,15 @@ def require(condition, code):
 
 
 def frequencies(group: str) -> dict[str, str]:
+    if group in SHARED_LIMITS:
+        return {p: "15m" if p == "jm" else "60m" for p in SHARED_PRODUCTS}
     require(group in ("A", "B", "B_SECTOR"), "PAPER_UNKNOWN_GROUP")
     return {p: "5m" if p == "zn" and group != "A" else "60m" for p in PRODUCTS}
 
 
 def product(contract: str) -> str:
     require(isinstance(contract, str) and re.fullmatch("[A-Z]{2}[0-9]{4}", contract)
-            and contract[:2].lower() in PRODUCTS, "PAPER_UNKNOWN_CONTRACT")
+            and contract[:2].lower() in SHARED_PRODUCTS, "PAPER_UNKNOWN_CONTRACT")
     return contract[:2].lower()
 
 
@@ -47,14 +51,72 @@ class Observation:
     confirmed: datetime
     seen: datetime
     directions: tuple[str, ...]
+    reference_price: Decimal | None = None
 
     def __post_init__(self):
-        require(frequencies(self.group)[product(self.contract)] == self.period
+        p = product(self.contract)
+        require(frequencies(self.group).get(p) == self.period
+                and (p == "jm") == isinstance(self, JMObservation)
+                and (self.reference_price is None or positive(self.reference_price))
                 and self.source_id and re.fullmatch("[a-f0-9]{64}", self.window_digest)
                 and type(self.day) is date and self.directions in ((), ("buy",), ("sell",)),
                 "PAPER_SIGNAL_UNPROVEN")
         require(all(t.utcoffset() is not None for t in (self.end, self.confirmed, self.seen))
                 and self.end <= self.confirmed <= self.seen, "PAPER_SIGNAL_CLOCK")
+
+
+def _adverse_tick(price, tick, side):
+    price_n, price_d = price.as_integer_ratio()
+    tick_n, tick_d = tick.as_integer_ratio()
+    numerator, denominator = price_n * tick_d, price_d * tick_n
+    units = numerator // denominator if side == 'LONG' else -(-numerator // denominator)
+    with localcontext() as ctx:
+        ctx.prec = max(ctx.prec, len(str(abs(units))) + len(tick.as_tuple().digits))
+        return units * tick
+
+
+@dataclass(frozen=True, kw_only=True)
+class JMObservation(Observation):
+    """V5 decision at its first known minute. Direction is the order side."""
+    action: str
+    quantity: int
+    risk_stop: Decimal | None
+    jm_cash: Decimal
+    reason: str
+
+    def __post_init__(self):
+        super().__post_init__()
+        require(self.group in SHARED_LIMITS and self.directions and positive(self.reference_price)
+                and type(self.quantity) is int and 0 < self.quantity <= 4
+                and type(self.reason) is str and self.reason.strip()
+                and type(self.jm_cash) is Decimal and self.jm_cash.is_finite(),
+                "PAPER_JM_UNPROVEN")
+        if self.action == "OPEN":
+            sign = 1 if self.directions == ("buy",) else -1
+            require(self.quantity == 4 and positive(self.risk_stop)
+                    and sign * (self.reference_price - self.risk_stop) > 0,
+                    "PAPER_JM_ENTRY_INVALID")
+        else:
+            require(self.action in ("REDUCE", "CLOSE") and self.risk_stop is None,
+                    "PAPER_JM_EXIT_INVALID")
+
+    def exit_decision(self, position: int):
+        delta = self.quantity if self.directions == ("buy",) else -self.quantity
+        target = position + delta
+        require(position * delta < 0 and
+                ((self.action == "REDUCE" and position * target > 0)
+                 or (self.action == "CLOSE" and target == 0)), "PAPER_JM_POSITION_DRIFT")
+        return Decision(self, "JM_" + self.action, target, delta, self.reason)
+
+    def admits_fill(self, bar, cost: Decimal, rate: Decimal):
+        """Recheck stop and strategy budget at the actual physical candidate."""
+        sign = 1 if self.directions == ("buy",) else -1
+        protection = _adverse_tick(self.risk_stop, bar.tick_size, "LONG" if sign > 0 else "SHORT")
+        exit_price = protection - sign * bar.tick_size * bar.slippage_ticks
+        return (all(bar.limit_down <= p <= bar.limit_up for p in (self.risk_stop, protection, exit_price))
+                and sign * (bar.open - self.risk_stop) > 0
+                and self.quantity * bar.open * bar.multiplier * rate
+                <= (self.jm_cash - cost) * Decimal(".70"))
 
 
 @dataclass(frozen=True)
@@ -69,7 +131,8 @@ class Decision:
 def decide(signal: Observation, *, activation: datetime, position: int, pending: bool,
            minimum: int, maximum: int, equity: Decimal, available: Decimal,
            margin: Decimal, reserved: Decimal, opening_margin: Decimal,
-           opening_fee: Decimal, margin_limit: Decimal, as_of: datetime) -> Decision:
+           opening_fee: Decimal, margin_limit: Decimal, as_of: datetime,
+           estimated_margin: Decimal | None = None) -> Decision:
     """One contract, one decision. Opening estimates cover the entire minimum lot.
 
     Process serially against current account reservations. Reverse signals authorize
@@ -81,6 +144,10 @@ def decide(signal: Observation, *, activation: datetime, position: int, pending:
     if pending or not signal.directions:
         return Decision(signal, "HOLD", position, 0, "PENDING" if pending else "NO_SIGNAL")
     sign = 1 if signal.directions == ("buy",) else -1
+    if isinstance(signal, JMObservation):
+        if signal.action != "OPEN":
+            return signal.exit_decision(position)
+        require(not position and minimum == signal.quantity, "PAPER_JM_POSITION_DRIFT")
     if position:
         if sign * position > 0:
             return Decision(signal, "HOLD", position, 0, "NO_STACK")
@@ -91,9 +158,15 @@ def decide(signal: Observation, *, activation: datetime, position: int, pending:
             and positive(margin_limit) and margin_limit <= 1, "PAPER_RISK_UNPROVEN")
     if available < opening_margin + opening_fee:
         return Decision(signal, "REJECT", 0, 0, "FREE_CASH")
-    if margin + reserved + opening_margin > (equity - opening_fee) * margin_limit:
+    if signal.group in SHARED_LIMITS:
+        require(positive(estimated_margin) and margin_limit == SHARED_LIMITS[signal.group],
+                "PAPER_SHARED_MARGIN_UNPROVEN")
+        if margin_limit < 1 and estimated_margin > equity * margin_limit:
+            return Decision(signal, "REJECT", 0, 0, "ESTIMATED_MARGIN_LIMIT")
+    elif margin + reserved + opening_margin > (equity - opening_fee) * margin_limit:
         return Decision(signal, "REJECT", 0, 0, "MARGIN_CAP")
-    return Decision(signal, "SIGNAL_OPEN", minimum * sign, minimum * sign, "MINIMUM")
+    reason = signal.reason if isinstance(signal, JMObservation) else "MINIMUM"
+    return Decision(signal, "SIGNAL_OPEN", minimum * sign, minimum * sign, reason)
 
 
 @dataclass(frozen=True)
@@ -123,7 +196,8 @@ def local_fill(decision: Decision, minute: ExecutionMinute, *, intent_at: dateti
     """Evaluate one paper order at its assigned first candidate, never search later bars."""
     signal = decision.observation
     opening = decision.role == "SIGNAL_OPEN"
-    require((opening or decision.role == "REVERSE_CLOSE") and decision.delta
+    jm_exit = isinstance(signal, JMObservation) and decision.role in ("JM_REDUCE", "JM_CLOSE")
+    require((opening or decision.role == "REVERSE_CLOSE" or jm_exit) and decision.delta
             and signal.directions and decision.delta * (1 if signal.directions == ("buy",) else -1) > 0
             and minute.contract == signal.contract and minute.source_id and minute.terms_id
             and (entry_day is None if opening else entry_day is not None and entry_day <= minute.day),

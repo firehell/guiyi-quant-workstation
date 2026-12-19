@@ -29,7 +29,12 @@ MARKET_REDIS_DIRECTORIES = {
     MARKET_MINUTE_REDIS_LABEL: "market-minute-redis",
 }
 SIMNOW_JM_SHARED_LABEL = "com.guiyi.quant-simnow-jm-shared"
-STANDALONE_LABELS = {*MARKET_REDIS_DIRECTORIES, SIMULATION_OBSERVER_LABEL, SIMNOW_JM_SHARED_LABEL}
+HTDY_FORWARD_LABEL = "com.guiyi.quant-htdy-local-forward"
+SHARED_FORWARD_LABEL = "com.guiyi.quant-shared-local-forward"
+_FORWARD_LABELS = {HTDY_FORWARD_LABEL, SHARED_FORWARD_LABEL}
+STANDALONE_LABELS = {*MARKET_REDIS_DIRECTORIES, SIMULATION_OBSERVER_LABEL, SIMNOW_JM_SHARED_LABEL, *_FORWARD_LABELS}
+_DEFAULT_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+_FORWARD_PATH = _DEFAULT_PATH + ":/opt/homebrew/bin"
 _LAUNCHD_ENV_KEYS = {"PATH", "SSH_AUTH_SOCK", "OSLogRateLimit", "XPC_SERVICE_NAME"}
 
 
@@ -86,13 +91,18 @@ def _standalone_loaded_definition(label, output):
         raise RetentionError(error)
     env = {}
     for block in launchd_environments(output):
+        # This job declares its own PATH alongside launchd's default scope.
+        if label in _FORWARD_LABELS and block == {"PATH": _DEFAULT_PATH}:
+            continue
         if env.keys() & block.keys():
             raise RetentionError(error)
         env.update(block)
-    if ("PATH" in env and env["PATH"] != "/usr/bin:/bin:/usr/sbin:/sbin"
+    if ("PATH" in env and env["PATH"] != (_FORWARD_PATH if label in _FORWARD_LABELS else _DEFAULT_PATH)
             or "XPC_SERVICE_NAME" in env and env["XPC_SERVICE_NAME"] != label):
         raise RetentionError(error)
     environment = {key: value for key, value in env.items() if key not in _LAUNCHD_ENV_KEYS}
+    if label in _FORWARD_LABELS and "PATH" in env:
+        environment["PATH"] = env["PATH"]
     return arguments, environment, _standalone_loaded_paths(output, arguments[0], error)
 
 
@@ -104,6 +114,20 @@ def _simulation_paths(label, arguments, directory, environment, home):
     root = Path(directory)
     python = Path(arguments[0])
     runtime = home / "Library/Application Support/GuiyiQuant"
+    if label in _FORWARD_LABELS:
+        shared = label == SHARED_FORWARD_LABEL
+        account_dir = runtime / ("shared-forward" if shared else "htdy-forward")
+        modules = (root, root / "services/quant-api", root / "packages/quant-core", root / "scripts/research")
+        script = root / "scripts/research/htdy_forward.py"
+        if (len(arguments) not in (5, 8) or tuple(arguments[1:5]) != ("-B", "-u", str(script), "shared-run" if shared else "run")
+                or python.parts[-5:] != ("services", "quant-api", ".venv", "bin", "python")
+                or len(arguments) == 8 and (not re.fullmatch("[0-9a-f]{32}", arguments[5])
+                    or not all(re.fullmatch("[0-9a-f]{40}", value) for value in arguments[6:]))
+                or environment != {"LANG": "en_US.UTF-8", "OPENBLAS_NUM_THREADS": "1", "PATH": _FORWARD_PATH,
+                                   "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1",
+                                   "PYTHONPATH": os.pathsep.join(map(str, modules))}):
+            raise RetentionError("CLEANUP_HTDY_FORWARD_DEFINITION_UNPROVEN")
+        return list(map(str, (python, script, *modules, account_dir / "accounts", account_dir / "terms")))
     sdk_root = runtime / "simulation-center-sdk"
     if not python.is_relative_to(sdk_root):
         raise RetentionError(error)
@@ -756,6 +780,8 @@ class RetentionBackend:
                         paths.extend(redis_paths(label, arguments))
                     else:
                         error = "CLEANUP_SIMULATION_OBSERVER_DEFINITION_UNPROVEN"
+                        if label in _FORWARD_LABELS:
+                            known.add("ThrottleInterval")
                         if (not arguments or set(payload) - (known | {"ProcessType", "EnvironmentVariables"})
                                 or payload.get("Program", arguments[0]) != arguments[0]):
                             raise RetentionError(error)
