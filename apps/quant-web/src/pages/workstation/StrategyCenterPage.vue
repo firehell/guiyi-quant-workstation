@@ -343,7 +343,7 @@ function referenceReturn(value: unknown) {
 }
 const evidenceTitle = computed(() => {
   switch (selected.value?.domain) {
-    case 'htdy': return '本地 Paper · A、B 独立核算'
+    case 'htdy': return '本地 Paper · 四品种 6/4/4'
     case 'subing': return '历史回测 · 每边 1 跳'
     default: return '主图观察与历史回测'
   }
@@ -460,8 +460,8 @@ function latestAction(value?: StrategyProjection) {
         </section>
         <section v-if="view === 'summary' || view === 'diagram'">
           <template v-if="view === 'summary'">
-            <h2>{{ selected.strategy_id === 'htdy_60m' ? '本地模拟 · 6 个品种' : selected.domain === 'newow' ? '观察方式' : '历史回测' }}</h2>
-            <p v-if="selected.strategy_id === 'htdy_60m'">沪铝、沪锌、菜籽油、花生、PTA、尿素。原版图形会重绘，图解只使用留存的 Paper 记录。</p>
+            <h2>{{ selected.strategy_id === 'htdy_60m' ? '本地模拟 · 4 个品种' : selected.domain === 'newow' ? '观察方式' : '历史回测' }}</h2>
+            <p v-if="selected.strategy_id === 'htdy_60m'">菜籽油、花生、尿素、苯乙烯。原版图形会重绘，图解只使用留存的 Paper 记录。</p>
             <p v-else>{{ guide.scope }} · {{ guide.time }}</p>
           </template>
             <div class="strategy-links">
@@ -471,7 +471,7 @@ function latestAction(value?: StrategyProjection) {
                 <RouterLink :to="locationFor('detail', selected, 'logic')">查看原版规则</RouterLink>
                 <RouterLink :to="locationFor('detail', selected, 'performance')">查看分品种回测</RouterLink>
               </template>
-              <RouterLink v-else-if="selected.strategy_id === 'htdy_60m'" :to="locationFor('detail', selected, 'simulation')">对照 A、B 账户 →</RouterLink>
+              <RouterLink v-else-if="selected.strategy_id === 'htdy_60m'" :to="locationFor('detail', selected, 'simulation')">查看四品种账户 →</RouterLink>
               <RouterLink v-else-if="selected.domain !== 'newow' || selectedChart" :to="{ name: 'backtests', query: backtestQuery }">查看回测资格与配置</RouterLink>
             </div>
         </section>
@@ -483,7 +483,7 @@ function latestAction(value?: StrategyProjection) {
             </template>
           </nav>
           <small>{{ selected.strategy_id }} · 策略中心 v{{ componentVersion }}</small>
-          <p v-if="selected.strategy_id === 'htdy_60m'" class="source">本地 Paper 使用 <code>htdy_prefix32_live_minimum_v1</code>，独立于 60 分钟重绘回看。</p>
+          <p v-if="selected.strategy_id === 'htdy_60m'" class="source">本地 Paper 使用 <code>htdy_four644_prefix32_v1</code>，独立于 60 分钟重绘回看。</p>
         </details>
           <p v-if="detailError" role="alert">策略详情读取失败</p>
           <p v-else-if="!detail" class="placeholder">正在读取策略详情</p>
@@ -555,7 +555,7 @@ function latestAction(value?: StrategyProjection) {
                 {{ stream.recording_mode }} · {{ stream.health }} · <code>{{ stream.stream_id }}</code>
               </p>
             </template>
-            <RouterLink v-if="selected.domain === 'htdy'" :to="locationFor('detail', selected, 'simulation')">核对本地 Paper A、B 账户</RouterLink>
+            <RouterLink v-if="selected.domain === 'htdy'" :to="locationFor('detail', selected, 'simulation')">核对四品种 6/4/4 账户</RouterLink>
           </section>
 
           <section v-if="observationOnly && ['summary', 'signals', 'trades', 'performance'].includes(view)">

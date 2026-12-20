@@ -24,10 +24,10 @@ const observation = {
 const guides: Record<string, StrategyGuide> = {
   htdy_60m: {
     name: '火天大有', stage: '前向模拟', color: '#73d9c0', icon: 'flame', dashed: true,
-    style: '多空双向', time: '60 分钟 · 沪锌另测 5 分钟', scope: '6 个品种 · 2 个 Paper 账户',
+    style: '多空双向', time: '全部 60 分钟', scope: '4 个品种 · 1 个 Paper 账户',
     idea: '等 K 线收完再确认买卖方向。遇到反向信号，先平仓，再判断能否反开。',
-    focus: 'A 和 B 有什么区别？',
-    explain: 'A 的六个品种都用 60 分钟。B 只把沪锌改为 5 分钟，其余五个品种仍用 60 分钟。',
+    focus: '四品种如何分配仓位？',
+    explain: '菜油、花生、尿素动态上限分别为 6、4、4 手，苯乙烯按当期合约最低量。四个品种共用 20 万元初始资金。',
     steps: [
       ['确认方向', '只看最近 32 根已完成 K 线的末端信号，保留当时看到的结果。'],
       ['等待成交', '先生成交易意图，再等实际合约的后续 1 分钟行情撮合。每边滑点 1 跳。'],

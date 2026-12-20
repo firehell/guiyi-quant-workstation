@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
-import { readFourComparison, type ComparisonDay, type HtdyPaperAccount } from '@/api/simulationCenter'
+import FourStages from './FourStages.vue'
+import { readFourComparison, type ForwardProgress, type ComparisonDay, type HtdyPaperAccount } from '@/api/simulationCenter'
 import { returnCurveLayout } from '@/utils/returnCurveLayout'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 
-const props = defineProps<{ account: HtdyPaperAccount }>()
+const props = defineProps<{ account: HtdyPaperAccount; compact?: boolean }>()
+const progress = shallowRef<ForwardProgress>()
 const days = shallowRef<ComparisonDay[]>()
 const failed = ref(false)
 const abort = new AbortController()
@@ -13,6 +15,7 @@ readFourComparison(abort.signal).then(result => {
   if (result.account !== 'FOUR644' || result.run_id !== props.account.run_id || result.capital !== props.account.capital
     || !Array.isArray(result.days) || result.days.some((r, i, a) => i > 0 && a[i-1]!.day >= r.day)) throw Error()
   days.value = result.days
+  progress.value = result.progress
 }).catch(() => { if (!abort.signal.aborted) failed.value = true })
 
 const status = { UNSETTLED: '待日结', PENDING: '待回测', INVALID: '结果核验失败', INCOMPLETE: '样本不足', DIFFERENCE: '有差异', MATCH: '一致' }
@@ -64,7 +67,10 @@ function describe(values: (string | number)[]) {
   <p v-if="failed" role="alert" class="sim-warning">同期结果无法核验，请刷新重试。模拟账户不受影响。</p>
   <p v-else-if="!days" role="status">正在核对日结账本…</p>
   <template v-else>
-    <section class="sim-panel comparison">
+    <FourStages v-if="progress" :progress="progress" :compact="compact"
+      @inspect="day => { different = false; selected = day }" />
+    <p v-else class="sim-warning" role="status">阶段分析数据尚未核验。</p>
+    <section v-if="!compact" id="four-comparison" class="sim-panel comparison">
       <div class="sim-panel-head">
         <h2>累计收益对比</h2>
         <div class="sim-line"><span class="paper">━ 模拟</span><span class="native">┅ 回测</span>
@@ -93,7 +99,7 @@ function describe(values: (string | number)[]) {
       </div>
       <small>缺少结果的日期不补零。启动日、未合格日保留账面收益，未成交不判定全面一致。发现差异后，选择交易日可查看自动分析。</small>
     </section>
-    <section class="sim-panel">
+    <section v-if="!compact" class="sim-panel">
       <div class="sim-panel-head"><h2>每日差异</h2><label><input v-model="different" type="checkbox"> 只看有差异</label></div>
       <p v-if="!rows.length">{{ different ? '暂无已确认的差异。' : '暂无交易日。' }}</p>
       <div v-else class="sim-table daily" tabindex="0" role="region" aria-label="每日差异">
@@ -111,7 +117,7 @@ function describe(values: (string | number)[]) {
         </table>
       </div>
     </section>
-    <section v-if="current" class="sim-panel">
+    <section v-if="!compact && current" id="four-day" class="sim-panel">
       <div class="sim-panel-head"><h2>{{ current.day }} 核对明细</h2><strong>{{ status[current.status] }}</strong></div>
       <p v-if="current.issues.length">样本说明 · {{ current.issues.map(i => i === 'PARTIAL_ACTIVATION_DAY' ? '启动日未覆盖全天' : i).join('、') }}</p>
       <section v-if="current.status === 'DIFFERENCE' && current.analysis" class="analysis" aria-label="差异原因分析">

@@ -1,12 +1,10 @@
 """Two active local forward accounts. No broker or outbound order adapter."""
 
-import fcntl
 import json
 import os
 import re
 import signal
 import sqlite3
-import subprocess
 import sys
 from contextlib import closing
 from dataclasses import replace
@@ -1142,42 +1140,9 @@ def run(root, revision):
 
 def main(cmd, *pins):
     os.umask(0o077)
-    require(not pins or cmd == "run", "FORWARD_COMMAND_INVALID")
-    if cmd == "status":
-        print(json.dumps(report(ROOT), ensure_ascii=False))
-        return
-    if cmd == "preview-execution":
-        print(json.dumps(dict(current=execution_boundary(ROOT, utc()), target=INDEPENDENT)))
-        return
-    private(BASE)
-    fd = os.open(BASE / "owner.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "r+"):
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        repo = Path(__file__).resolve().parents[2]
-        revision = subprocess.check_output(
-            ["/usr/bin/git", "-C", str(repo), "rev-parse", "HEAD"], text=True
-        ).strip()
-        require(re.fullmatch("[0-9a-f]{40}", revision), "FORWARD_REVISION_INVALID")
-        if cmd == "init":
-            print(json.dumps(setup(ROOT, revision)))
-        elif cmd == "run":
-            check_run_binding(identity(ROOT), revision, pins)
-            require(
-                not subprocess.check_output(
-                    [
-                        "/usr/bin/git",
-                        "-C",
-                        str(repo),
-                        "status",
-                        "--porcelain",
-                        "--untracked-files=no",
-                    ]
-                ),
-                "FORWARD_TREE_DIRTY",
-            )
-            run(ROOT, revision)
-        else:
-            raise ValueError("FORWARD_COMMAND_INVALID")
+    require(cmd not in {"init", "run", "preview-execution"}, "LEGACY_FORWARD_RETIRED")
+    require(cmd == "status" and not pins, "FORWARD_COMMAND_INVALID")
+    print(json.dumps(report(ROOT), ensure_ascii=False))
 
 
 if __name__ == "__main__":
