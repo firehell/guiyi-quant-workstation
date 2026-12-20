@@ -7,6 +7,12 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sys
+import argparse
+import os
+from tempfile import NamedTemporaryFile
+
+from app.simulation_center.htdy_daily import binding, checksum, paper_days, report_path, read_native
+from guiyi_quant.htdy_paper.journal import canonical, private_parent
 
 from app.backtest_center.codec import digest
 from app.backtest_center.plus_reconcile import MONEY_CONTEXT
@@ -64,12 +70,12 @@ def compare(root, raw):
     state, journal = books(root, profile)[FOUR].audit()
     db = open_db(root, profile, readonly=True)
     try:
-        days = list(db.execute("SELECT day,qualified FROM days WHERE settled=1 ORDER BY day"))
+        days = list(db.execute("SELECT day,qualified FROM days WHERE settled=1 AND day<=? ORDER BY day", (raw["result"]["daily"][-1]["day"],)))
     finally:
         db.close()
     expected = raw["result"]
     require(days and state.settled_day and [d["day"] for d in days] == [d["day"] for d in expected["daily"]]
-            and state.settled_day.isoformat() == days[-1]["day"], "WINDOW_MISMATCH")
+            and state.settled_day.isoformat() >= days[-1]["day"], "WINDOW_MISMATCH")
     actual = Counter((x["trading_day"], x["contract"], x["fill_at"], x["effect"], x["signed_quantity"],
                       D(x["price"]), D(x["commission"]), D(x["execution_cost"]))
                      for x in _fills(journal) if x["trading_day"] <= days[-1]["day"])
@@ -88,12 +94,88 @@ def compare(root, raw):
                 different_settlements=differences, unqualified_days=excluded)
 
 
+def native_day(raw, inputs, profile):
+    """Only project the final day, from the exact four signal streams processed by Plus."""
+    snap, result = raw["snapshot"], raw["result"]
+    daily = result["daily"]
+    day = daily[-1]["day"]
+    require(snap["since"] == daily[0]["day"] and snap["through"] == day
+            and snap["max_positions"] == 6 and snap["overlay"]["values"] == [6, 4, 0, 3, 1, 2]
+            and snap["overlay"]["policy"] == "two_days_unit_positions_v1"
+            and set(inputs) == set(snap["inputs"]) == set(FOUR_CAPS), "COMPARISON_SCOPE")
+    signals = {}
+    start = datetime.fromisoformat(profile["activated"])
+    for p, packet in inputs.items():
+        require(digest(packet) == snap["inputs"][p] and packet["frequency"] == "60m"
+                and packet["product"] == p and packet["since"] == snap["since"]
+                and packet["through"] == day, "COMPARISON_SOURCE")
+        mapping = {x["trading_day"]: x["contract"] for x in packet["rank1"]}
+        require(list(mapping) == [x["day"] for x in daily], "COMPARISON_CALENDAR")
+        expected = {i for i, item in enumerate(packet["history"]) if item[1] in mapping
+                    and datetime.fromisoformat(item[0]) > start}
+        for i, contract, directions in packet["signals"]:
+            require(i in expected and i >= 31 and directions in ([], ["buy"], ["sell"]), "COMPARISON_ENDPOINT")
+            expected.remove(i)
+            end, td = packet["history"][i][:2]
+            at = datetime.fromisoformat(end)
+            require(at.utcoffset() is not None and mapping[td] == contract and product(contract) == p,
+                    "COMPARISON_CONTRACT")
+            if td == day:
+                key = stamp(at), contract
+                require(key not in signals, "COMPARISON_DUPLICATE")
+                signals[key] = (directions or ["none"])[0]
+        require(not expected and any(product(c) == p for _, c in signals), "COMPARISON_COVERAGE")
+    after = daily[-1]["after"]
+    fills = [[stamp(datetime.fromisoformat(x["native_fill_at"])), x["contract"], x["position_effect"].lower(),
+              x["quantity"] * {"BUY": 1, "SELL": -1}[x["side"]], x["price"], x["commission"], x["execution_cost"]]
+             for x in result["fills"] if x["trading_day"] == day]
+    require(all(datetime.fromisoformat(x["native_fill_at"]) > start for x in result["fills"]),
+            "COMPARISON_BEFORE_ACTIVATION")
+    return dict(equity=after["equity"], margin=after["margin"], fills=fills,
+                signals=[[*k, v] for k, v in sorted(signals.items())],
+                positions=[[c, qty, after["prices"][product(c)][0]] for c, qty in sorted(after["positions"].items())])
+
+
+def publish(root, raw, inputs):
+    profile = identity(root, four=True)
+    daily = raw["result"]["daily"]
+    day = daily[-1]["day"]
+    days, marks = paper_days(root, profile)
+    require([x["day"] for x in days if x["day"] <= day and x["settled"]] == [x["day"] for x in daily],
+            "WINDOW_MISMATCH")
+    paper = marks[day]
+    record = dict(binding=binding(profile, day, paper), run_id=raw["run_id"],
+                  previous=daily[-2]["after"]["equity"] if len(daily) > 1 else str(CAPITAL),
+                  native=native_day(raw, inputs, profile))
+    path = report_path(profile, day)
+    private_parent(path, create=True)
+    with NamedTemporaryFile(dir=path.parent) as temp:
+        temp.write(canonical(dict(record=record, sha256=checksum(record))).encode())
+        temp.flush()
+        os.fsync(temp.fileno())
+        try:
+            os.link(temp.name, path)
+        except FileExistsError:
+            pass
+    require(read_native(profile, day, paper) == record, "COMPARISON_CONFLICT")
+    return dict(day=day, run=raw["run_id"], saved=True)
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("run", type=Path, nargs="?")
+    parser.add_argument("--publish", type=Path, metavar="SIGNAL_INPUTS_JSON_GZ")
+    args = parser.parse_args()
     reference = Path(__file__).resolve().parents[2] / "output/htdy-four-v-six-20261220/runs"
-    baseline = len(sys.argv) == 1
-    path = reference / ("long1-" + FOUR_PROFILE["reference_run"] + ".json.gz") if baseline else Path(sys.argv[1])
+    baseline = args.run is None
+    require(not (baseline and args.publish), "FORWARD_RUN_REQUIRED")
+    path = reference / ("long1-" + FOUR_PROFILE["reference_run"] + ".json.gz") if baseline else args.run
     raw, audit = verify(path, baseline=baseline)
     report = {"historical_ledger_check" if baseline else "native_ledger_check": audit}
     if not baseline:
-        report["forward"] = compare(runtime_directory() / "htdy-four-forward/accounts", raw)
+        root = runtime_directory() / "htdy-four-forward/accounts"
+        report["forward"] = compare(root, raw)
+        if args.publish:
+            with gzip.open(args.publish) as stream:
+                report["comparison"] = publish(root, raw, json.load(stream))
     print(json.dumps(report, default=str))

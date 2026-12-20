@@ -107,3 +107,31 @@ def test_four_fresh_book_restart_and_settle(tmp_path, monkeypatch):
     assert check["matched"] == 1 and not check["different_settlements"]
     expected["result"]["fills"][0]["quantity"] = 2
     assert compare(root, expected)["status"] == "DIFFERENCE"
+
+    from app.simulation_center import htdy_daily as daily
+    from scripts.research.htdy_four_compare import publish, digest
+    monkeypatch.setattr(daily, "runtime_directory", lambda: tmp_path)
+    day = str(fixture.DAY)
+    assert daily.read_comparison()["days"][0]["status"] == "PENDING"
+    inputs = {p: dict(product=p, frequency="60m", since=day, through=day,
+                      history=[[h.stamp(fixture.T - fixture.ONE), "2020-01-01"]] * 31 + [[h.stamp(fixture.T), day]],
+                      signals=[[31, c, ["buy"]]], rank1=[dict(contract=c, trading_day=day)])
+              for p, c in scope.items()}
+    expected.update(run_id="d"*64, snapshot=dict(since=day, through=day, max_positions=6,
+                    overlay=dict(values=[6,4,0,3,1,2], policy="two_days_unit_positions_v1"),
+                    inputs={p: digest(packet) for p, packet in inputs.items()}))
+    expected["result"]["daily"][0]["after"].update(positions={"EB2701": 2}, prices={"eb": ["20000"]},
+                                                  equity="199970")
+    assert publish(root, expected, inputs) == publish(root, expected, inputs)
+    row = daily.read_comparison()["days"][0]
+    assert row["status"] == "DIFFERENCE" and row["delta"]["net"] == "2"
+    assert row["signals"]["native"] == 4 and row["signals"]["paper"] == 1
+    assert row["positions"]["native_only"] and row["fills"]["paper_only"]
+    expected["run_id"] = "b"*64
+    with pytest.raises(ValueError, match="CONFLICT"):
+        publish(root, expected, inputs)
+    inputs["eb"]["signals"].clear()
+    with pytest.raises(ValueError, match="SOURCE"):
+        publish(root, expected, inputs)
+    daily.report_path(profile, day).write_text("{}")
+    assert daily.read_comparison()["days"][0]["status"] == "INVALID"

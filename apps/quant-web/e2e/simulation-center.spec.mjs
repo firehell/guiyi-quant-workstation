@@ -302,3 +302,41 @@ test('retired local Paper accounts cannot open a live view', async ({ page }) =>
   }
   expect(requests).toEqual([])
 })
+
+test('FOUR644 compares both settlement paths, gaps and equal-count mismatches without leaking into A', async ({ page }) => {
+  const side = (net) => ({ equity: String(200000 + net), net: String(net), pnl: String(net), margin: '0', return_pct: String(net / 2000) })
+  const stats = { paper: 1, native: 1, paper_only: [], native_only: [] }
+  let mismatch = false
+  await page.route('**/api/v1/simulations/htdy-paper/**', route => {
+    const account = route.request().url().split('/').at(-1)
+    if (account !== 'comparison') return route.fulfill({ json: {
+      account, run_id: 'run', capital: '200000', source: 'HTDY_LOCAL_PAPER', activated: now, observed_at: now,
+      last_command_at: now, frequencies: {}, positions: [], fills: [], settlements: [], metrics: side(0),
+    } })
+    const first = { day: '2026-12-21', status: 'INCOMPLETE', qualified: false, issues: ['PARTIAL_ACTIVATION_DAY'],
+      paper: side(0), native: side(0), delta: side(0), run_id: 'first', positions: stats, signals: stats, fills: stats }
+    return route.fulfill({ json: { account: 'FOUR644', run_id: mismatch ? 'different' : 'run', capital: '200000',
+      days: [first, { day: '2026-12-22', status: 'PENDING', paper: side(1), native: null, qualified: true, issues: [] },
+        { ...first, day: '2026-12-23', qualified: true, issues: [], status: 'DIFFERENCE', paper: side(80),
+          native: side(120), delta: side(-40), run_id: 'last', signals: { ...stats,
+            paper_only: [[now, 'EB2701', 'buy']], native_only: [[now, 'EB2701', 'sell']] } }] } })
+  })
+  await page.goto('/simulations?source=htdy-paper&account=FOUR644')
+  await page.getByRole('link', { name: '同期对比' }).click()
+  const plot = page.getByRole('img', { name: '模拟与同期回测累计收益曲线' })
+  await expect(plot.locator('path')).toHaveCount(2)
+  await expect(plot.locator('path.native')).toHaveAttribute('d', /^M[^L]+ M/)
+  await expect(page.getByText(/累计差额 ¥ -40.00/)).toBeVisible()
+  await expect(page.getByText(/仅模拟.*EB2701.*买/)).toBeVisible()
+  await page.getByLabel('累计收益口径').selectOption({ label: '净收益（元）' })
+  await page.getByRole('button', { name: '2026-12-21' }).click()
+  await expect(page.getByText(/回测 Run · first/)).toBeVisible()
+  await page.getByLabel('只看有差异').check()
+  await expect(page.getByRole('button', { name: '2026-12-22' })).toHaveCount(0)
+  mismatch = true
+  await page.reload()
+  await expect(page.getByText(/同期结果无法核验/)).toBeVisible()
+  await page.getByRole('link', { name: 'A', exact: true }).click()
+  await expect(page.getByRole('link', { name: '同期对比' })).toHaveCount(0)
+  await expect(page.getByText('当前空仓。')).toBeVisible()
+})
