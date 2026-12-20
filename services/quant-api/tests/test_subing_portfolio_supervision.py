@@ -2,6 +2,8 @@
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+import json
+from pathlib import Path
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -244,11 +246,13 @@ def test_process_singleton_survives_database_backend_loss(monkeypatch, tmp_path)
     ("mapping", "PORTFOLIO_OWNER_MAPPING_MISSING", ["WARMING_UP", "light_context", "WAITING_MARKET_METADATA"]),
     ("prefix", "PORTFOLIO_INITIAL_PREFIX_INCOMPLETE",
      ["WARMING_UP", "light_context", "warm_context", "prefix", "WAITING_OBSERVATIONS"]),
+    ("lag", "PORTFOLIO_EXECUTION_FACTS_OBSERVATION_MISSING_JM",
+     ["WARMING_UP", "light_context", "warm_context", "prefix", "WAITING_OBSERVATIONS"]),
     ("conflict", "PORTFOLIO_OBSERVATION_DUPLICATE",
      ["WARMING_UP", "light_context", "warm_context", "prefix", "BLOCKED"]),
     ("resume", "PORTFOLIO_INITIAL_PREFIX_INCOMPLETE",
      ["WARMING_UP", "light_context", "warm_context", "prefix", "WAITING_OBSERVATIONS",
-      "prefix", "refresh", "prefix", "register_facts", "created", "registered", "refresh", "consume"]),
+      "prefix", "initial", "prefix", "register_facts", "created", "registered", "refresh", "consume"]),
 ])
 def test_first_owner_waits_for_input_without_provider_or_run(monkeypatch, tmp_path, gate, code, expected):
     import app.subing_portfolio_worker as worker
@@ -287,11 +291,15 @@ def test_first_owner_waits_for_input_without_provider_or_run(monkeypatch, tmp_pa
         return contexts, {}
 
     def prefix(*args, **kwargs):
-        assert gate in {"prefix", "conflict", "resume"}
+        assert gate in {"prefix", "conflict", "resume", "lag"}
         calls.append("prefix")
+        if gate == "lag":
+            return {(now, p, "1m"): SimpleNamespace(confirmed_at=now) for p in contexts if p != "jm"}
         if gate != "resume" or calls.count("prefix") == 1:
             raise ValueError(code)
-        return ({}, "0-0") if kwargs.get("with_cursor") else {}
+        return ({}, "0-0") if kwargs.get("with_cursor") else {
+            (now, p, "1m"): SimpleNamespace(confirmed_at=now) for p in contexts
+        }
 
     def heartbeat(path, value):
         if path == worker.ACTIVE_PORTFOLIO:
@@ -306,7 +314,7 @@ def test_first_owner_waits_for_input_without_provider_or_run(monkeypatch, tmp_pa
     monkeypatch.setattr(worker, "prepare_day", prepare)
     monkeypatch.setattr(worker, "preflight_prefix", prefix)
     monkeypatch.setattr(worker, "atomic", heartbeat)
-    monkeypatch.setattr(worker, "refresh_facts", lambda *a: pytest.fail("spent provider attempts without a complete prefix"))
+    monkeypatch.setattr(worker, "refresh_facts", lambda *a, **kw: pytest.fail("spent provider attempts without a complete prefix"))
     monkeypatch.setattr(worker.PortfolioJournal, "create", lambda *a, **k: pytest.fail("opened run without all inputs"))
     argv = ["worker", "--start", "15", "--refresh-facts"]
     if gate == "resume":
@@ -329,7 +337,7 @@ def test_first_owner_waits_for_input_without_provider_or_run(monkeypatch, tmp_pa
         monkeypatch.setattr(worker, "atomic", write_registration)
         monkeypatch.setattr(worker.time, "sleep", lambda seconds: None)
         monkeypatch.setattr(worker, "registered_facts", lambda *a, **k: calls.append("register_facts"))
-        monkeypatch.setattr(worker, "refresh_facts", lambda *a: calls.append("refresh"))
+        monkeypatch.setattr(worker, "refresh_facts", lambda *a, startup_clock=None: calls.append("initial" if startup_clock else "refresh"))
         monkeypatch.setattr(worker.PortfolioJournal, "create", create)
         monkeypatch.setattr(worker, "consume_day", consume)
         monkeypatch.setattr("sys.argv", argv)
@@ -495,3 +503,117 @@ def test_retire_only_matching_pointer_and_keep_immutable_proof(monkeypatch, tmp_
     assert worker.read_registration(active) == old
     worker.retire_binding(old, path, proof)
     assert not active.exists() and worker.read_registration(path) == proof
+
+
+def _failed_capture(out, *, complete=True):
+    out.mkdir()
+    calls = [dict(sequence=1, method='init', status='STARTED')]
+    if complete:
+        calls.append(dict(sequence=1, method='init', status='COMPLETED'))
+    (out / 'journal.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in calls))
+    return SimpleNamespace(returncode=2, stdout=b"known failure")
+
+
+@pytest.mark.parametrize("delay", [0, 29])
+def test_first_portfolio_uses_three_real_attempts_even_after_delayed_readiness(tmp_path, monkeypatch, delay):
+    import app.subing_portfolio_supervision as service
+
+    opening = datetime(2026, 12, 21, 1, tzinfo=UTC)
+    ready = opening + timedelta(minutes=1 + delay)
+    day = ready.date()
+    contexts = {}
+    for p in EXPANDED_PORTFOLIO_PRODUCTS:
+        start = opening if p in {"ec", "cj", "lc", "ur"} else opening - timedelta(hours=60)
+        end = opening + timedelta(hours=6)
+        contexts[p] = dict(contract=p.upper() + "2701", first_open=start.isoformat(), day_end=end.isoformat(),
+                           sessions=[[opening.isoformat(), end.isoformat()]])
+    calls = []
+
+    def capture(args, **kwargs):
+        out = Path(args[args.index("--out") + 1])
+        intent = json.loads((out.parent / "intent.json").read_bytes())
+        assert intent["max_calls"] == 6
+        calls.append((intent["product"], intent["slot"]))
+        return _failed_capture(out)
+
+    monkeypatch.setattr(service.subprocess, "run", capture)
+    for seconds, count in [(0, 1), (239, 1), (240, 2), (1139, 2), (1140, 3), (3600, 3)]:
+        refresh_facts(tmp_path, day, contexts, ready, startup_clock=lambda: ready + timedelta(seconds=seconds))
+        for p in contexts:
+            assert [slot for product, slot in calls if product == p] == list(range(count))
+    assert len(calls) == 45
+
+
+def test_startup_restart_recovers_success_and_never_replays_unknown_or_skips_slots(tmp_path, monkeypatch):
+    import app.subing_portfolio_supervision as service
+
+    now = datetime(2026, 12, 21, 1, 1, tzinfo=UTC)
+    day = now.date()
+    contexts = {p: dict(contract=p.upper()+"2701", sessions=[[
+        (now-timedelta(minutes=1)).isoformat(), (now+timedelta(hours=2)).isoformat()
+    ]]) for p in ("jm", "lc", "ec")}
+    targets = {p: tmp_path / "attempts" / f"{day}-{p}-0" for p in contexts}
+    for p, target in targets.items():
+        target.mkdir(parents=True)
+        (target / "intent.json").write_text(json.dumps(dict(day=str(day), product=p, slot=0,
+            contract=contexts[p]["contract"], max_calls=6, attempted_at=now.isoformat())))
+    # JM outcome unknown. LC completed but crashed before index registration. EC failed.
+    asset = targets["lc"] / "capture" / "lc.json"
+    asset.parent.mkdir()
+    asset.write_text(json.dumps(dict(contracts={"LC2701": dict(start=str(day))})))
+    _failed_capture(targets["jm"] / "capture", complete=False)
+    (targets["jm"] / "result.json").write_text('{"returncode":2}')
+    _failed_capture(targets["ec"] / "capture")
+    (targets["ec"] / "result.json").write_text('{"returncode":2}')
+    calls = []
+
+    def capture(args, **kwargs):
+        calls.append(args[args.index("--contract")+1])
+        return _failed_capture(Path(args[args.index("--out") + 1]))
+
+    monkeypatch.setattr(service.subprocess, "run", capture)
+    for minutes in (30, 30, 44, 120):
+        refresh_facts(tmp_path, day, contexts, now, startup_clock=lambda: now + timedelta(minutes=minutes))
+    assert calls == ["EC2701"]
+    assert (tmp_path / "attempts" / f"{day}-ec-1").exists()
+    assert not (tmp_path / "attempts" / f"{day}-ec-2").exists()
+    assert service.facts_for(tmp_path / "lc.json", day)["contracts"]["LC2701"]["start"] == str(day)
+
+
+def test_startup_serial_capture_uses_actual_time_and_stops_at_session_break(tmp_path, monkeypatch):
+    import app.subing_portfolio_supervision as service
+
+    now = datetime(2026, 12, 21, 2, 10, tzinfo=UTC)
+    day = now.date()
+    session = [[(now - timedelta(hours=1)).isoformat(), (now + timedelta(minutes=5)).isoformat()]]
+    contexts = {p: dict(contract=p.upper()+"2701", sessions=session) for p in ("jm", "lc", "ec")}
+    clock = iter(now + timedelta(minutes=i) for i in (0, 3, 5))
+
+    def capture(args, **kwargs):
+        return _failed_capture(Path(args[args.index("--out") + 1]))
+
+    monkeypatch.setattr(service.subprocess, "run", capture)
+    refresh_facts(tmp_path, day, contexts, now, startup_clock=lambda: next(clock))
+    intents = list((tmp_path / "attempts").glob("*/intent.json"))
+    assert sorted(json.loads(p.read_bytes())["attempted_at"] for p in intents) == [
+        now.isoformat(), (now + timedelta(minutes=3)).isoformat()]
+
+
+def test_startup_timeout_preserves_intent_without_blocking_other_captures(tmp_path, monkeypatch):
+    import app.subing_portfolio_supervision as service
+
+    now = datetime(2026, 12, 21, 1, 1, tzinfo=UTC)
+    end = now + timedelta(hours=1)
+    contexts = {p: dict(contract=p.upper()+"2701", sessions=[[now.isoformat(), end.isoformat()]])
+                for p in ("jm", "lc")}
+    calls = []
+
+    def capture(args, **kwargs):
+        calls.append(args[args.index("--contract")+1])
+        raise service.subprocess.TimeoutExpired(args, 180)
+
+    monkeypatch.setattr(service.subprocess, "run", capture)
+    for delta in (0, 25):
+        refresh_facts(tmp_path, now.date(), contexts, now, startup_clock=lambda: now + timedelta(minutes=delta))
+    assert sorted(calls) == ["JM2701", "LC2701"]
+    assert len(list((tmp_path / "attempts").glob("*/intent.json"))) == 2

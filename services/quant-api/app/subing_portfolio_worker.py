@@ -528,8 +528,16 @@ def main():
                         if args.refresh_facts:
                             now = datetime.now(UTC)
                             # Check the completed prefix before spending a fact capture slot.
-                            preflight_prefix(stream, day, contexts, now)
-                            refresh_facts(args.facts_registry, day, contexts, now)
+                            prefix = preflight_prefix(stream, day, contexts, now)
+                            # Prefix verification allows two minutes of delivery lag.
+                            # Do not spend a slot until every product has a confirmed minute.
+                            seen = {p for (_, p, freq), event in prefix.items()
+                                    if freq == "1m" and event.confirmed_at <= now}
+                            for product in contexts:
+                                if product not in seen:
+                                    raise ValueError(f"PORTFOLIO_EXECUTION_FACTS_OBSERVATION_MISSING_{product.upper()}")
+                            refresh_facts(args.facts_registry, day, contexts, now,
+                                          startup_clock=lambda: datetime.now(UTC))
                         now = datetime.now(UTC)
                         observations, cursor = preflight_prefix(stream, day, contexts, now, with_cursor=True)
                         registered_facts(args.facts_registry, day, contexts, now, observations=observations)

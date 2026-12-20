@@ -1,3 +1,9 @@
+## 2026-12-20 13:40｜工作站 v2.0.110 苏冰 Paper 首次建账采集重试
+
+- [v2.0.110](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.110) 经 [#821](https://github.com/firehell/guiyi-quant-workstation/pull/821) 合入 `1c07a46d42`。模拟中心 v0.1.27、行情基础 v0.2.42。第 186 代七项服务与两项 Paper 已切换，仍用原 Redis 和 43 品种进度，验证后已自动清理 v2.0.109。
+- 新组合等 15 品种全部有正式分钟线并通过预热、前缀校验后再采集。各品种按实际发起时间最多三次，明确失败后依次至少间隔 4、15 分钟。成功结果复用，未决调用不重发。
+- 原组合 776 条事件与接续证明通过。12 月 21 日主力和预热 15/15，已到期夜盘完成线 1,607/1,607，15 品种均未消耗采集机会。最早 09:01 检查启动，仍待开盘实际完成线、执行事实及新组合建账，`auto_order=false`。
+
 ## 2026-12-20 12:38｜工作站 v2.0.109 退役 JM SimNow，完整发布自动收尾
 
 - [v2.0.109](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.109) 经 [#820](https://github.com/firehell/guiyi-quant-workstation/pull/820) 合入 `13ea97933e`。七项服务第 185 代与两项 Paper 共用正式发布树，行情基础 v0.2.41 沿用独立环境、原 Redis 和 43 品种进度。完整本机发布命令验证交接后自动移除了 v2.0.108，清理后复核了运行身份、81 份 Web 文件、四个副图及历史回看。
