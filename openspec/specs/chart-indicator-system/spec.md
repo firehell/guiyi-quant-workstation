@@ -116,6 +116,12 @@ Free, Newow Trend/Oscillation/MainRise/Dual, HTDY, SuBing and Backtest SHALL hav
 - **THEN** the destination profile uses its own permitted overlays and volume policy
 - **AND** Newow-only layers and retrospective facts are not carried into the destination view.
 
+#### Scenario: HTDY displays a change of dominant contract
+
+- **WHEN** adjacent displayed Bars have confirmed HTDY samples and belong to different verified physical contracts on the actual-dominant chart
+- **THEN** ZK1, ZD1 and ZD2 connect those samples without extending horizontal last-price lines. Calculations and observation markers remain independent per contract and calculation segment.
+- **AND** missing samples, previews and calculation resets within a contract break the lines.
+
 ### Requirement: CI08 Indicator lifecycle distinguishes hide, remove, retire and delete
 
 The Chart UI SHALL support Add, Hide, Remove-from-chart, Configure, Restore-default and diagnostic inspection. Hide SHALL retain the user's selection; Remove SHALL remove only the current chart/profile selection and release its rendering resources; neither action deletes the compute implementation. Retire SHALL prevent new selection while preserving historical identities. Source deletion SHALL require zero active consumers, strategy dependencies, profile references and historical obligations.
