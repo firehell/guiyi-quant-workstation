@@ -75,8 +75,13 @@ const services = computed(() => {
   })
 })
 const runtimeRows = computed(() => services.value.filter(row => listedService(row.id)))
-const attentionCount = computed(() => runtimeRows.value.filter(row => needsAttention(row.identity?.status)
-  || (row.business && needsAttention(row.business))).length)
+const isAppService = (id: string) => id === 'api' || id === 'web'
+const tableRows = computed(() => runtimeRows.value.filter(row => !isAppService(row.id)))
+const attentionRows = computed(() => runtimeRows.value.filter(row => needsAttention(row.identity?.status)
+  || (row.business && needsAttention(row.business))
+  || (isAppService(row.id) && row.identity?.status !== 'disabled'
+    && (row.identity?.process_state === 'unloaded' || row.diagnostics.length > 0))))
+const appAlerts = computed(() => attentionRows.value.filter(row => isAppService(row.id)))
 const route = useRoute()
 const tabs = [
   { id: 'assets', title: '数据资产' },
@@ -138,18 +143,26 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
       <div class="ws-metrics" aria-label="系统摘要">
         <div><small>Runtime 健康</small><strong :class="{ 'ws-attention': healthState === 'error' || (health && needsAttention(health.status)) }">{{ health ? healthLabel(health.status) : healthState === 'error' ? '快照不可用' : '正在读取' }}</strong></div>
         <div><small>服务部署身份</small><strong>{{ health?.runtime_identity ? healthLabel(health.runtime_identity.status) : '待核验' }}</strong></div>
-        <div><small>需关注服务</small><strong>{{ health ? attentionCount : '—' }}</strong></div>
+        <div><small>需关注服务</small><strong>{{ health ? attentionRows.length : '—' }}</strong></div>
+      </div>
+      <div v-if="appAlerts.length" role="alert" class="ws-panel ws-attention">
+        <p v-for="row in appAlerts" :key="row.id">
+          {{ row.title }} 需关注 · {{ row.process }} · {{ healthLabel(row.identity?.status) }}
+          <span v-if="row.business"> · {{ healthLabel(row.business) }}</span>
+          <span v-for="code in row.diagnostics" :key="code"> · {{ diagnosticLabels[code] ?? code }}</span>
+        </p>
+        <RouterLink to="/system#versions">查看部署版本</RouterLink>
       </div>
       <div class="system-grid">
         <section class="ws-panel system-wide">
           <h2>服务运行情况</h2>
           <p v-if="!health" :role="healthState === 'error' ? 'alert' : 'status'">{{ healthState === 'error' ? '正式 Runtime 状态来源不可用' : '正在读取 Runtime 快照' }}</p>
-          <p v-else-if="!runtimeRows.length" class="ws-subtle">服务状态待核验。</p>
+          <p v-else-if="!tableRows.length" class="ws-subtle">服务状态待核验。</p>
           <div v-else class="service-table">
             <table aria-label="服务运行情况">
               <thead><tr><th>服务</th><th>进程状态</th><th>PID</th><th>业务健康</th><th>最近心跳</th><th>部署身份与诊断</th></tr></thead>
               <tbody>
-                <tr v-for="row in runtimeRows" :key="row.id">
+                <tr v-for="row in tableRows" :key="row.id">
                   <th scope="row">{{ row.title }}</th>
                   <td>{{ row.process }}</td>
                   <td>{{ row.identity?.loaded_pid ?? '—' }}</td>
