@@ -1014,10 +1014,14 @@ class RunStore:
             **({"strategy_id": config["strategy_id"]} if expected_result_digest is not None else {}),
         }
 
-    def research_publication(self, run_id: str) -> dict:
+    def research_publication(self, run_id: str, *, expected_result_digest: str | None = None) -> dict:
         """Read one intact immutable Run and its source identity in the same transaction."""
         with self.connection() as db:
             row = self._succeeded(db, run_id)
+            if expected_result_digest is not None and (
+                row["phase"] != "PUBLISHED" or row["result_digest"] != expected_result_digest
+            ):
+                raise BacktestError("BACKTEST_RESULT_DIGEST_MISMATCH")
             artifact = self._verified_artifact(db, row)
             try:
                 snapshot = json.loads(row["snapshot"])

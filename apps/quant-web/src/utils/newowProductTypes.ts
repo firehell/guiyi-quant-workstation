@@ -1247,9 +1247,11 @@ function normalizeDecisionV2(payload: unknown, meta: NewowProductMeta): import('
 function normalizeDailyWeeklyPath(payload: unknown, meta: NewowProductMeta, cd: Record<string, unknown>, prices?: unknown): import('../types/newowDecisionV2').DailyWeeklyPath {
   const field = 'daily_weekly_path'
   const value = exactRecord({history:null,...record(payload,field)}, field, ['version','as_of','page_parity','executable','source_note','periods','history'])
-  literal(value.version,['guiyi_daily_weekly_path_v2','guiyi_daily_weekly_path_v3'],`${field}.version`)
+  const native = value.version === 'guiyi_daily_weekly_backtest_v1'
+  if (native !== (record(value.history ?? {}, field).version === 'guiyi_backtest_path_v1')) throw new Error('path source mismatch')
+  literal(value.version,['guiyi_daily_weekly_path_v2','guiyi_daily_weekly_path_v3','guiyi_daily_weekly_backtest_v1'],`${field}.version`)
   sameInstant(value.as_of,meta.as_of,`${field}.as_of`)
-  requireExact(value.page_parity,true,`${field}.page_parity`)
+  requireExact(value.page_parity,!native,`${field}.page_parity`)
   requireExact(value.executable,false,`${field}.executable`)
   text(value.source_note,`${field}.source_note`)
   const rows = array(value.periods,`${field}.periods`)
@@ -1305,7 +1307,8 @@ function normalizeDailyWeeklyPath(payload: unknown, meta: NewowProductMeta, cd: 
     if (!active && state!=='sell' && cost) throw new Error(`${name}.flat must not have cost`)
     if (status==='unavailable' && available.length) throw new Error(`${name}.unavailable must not have prices`)
     if (status!=='unavailable' && !current) throw new Error(`${name}.current missing`)
-    if (status==='ready' && (!target || active && !cost)) throw new Error(`${name}.ready missing source`)
+    if (native && cost) throw new Error('unexpected strategy cost')
+    if (status==='ready' && (!target || !native && active && !cost)) throw new Error(`${name}.ready missing source`)
     if (status !== 'unavailable') {
       const factVersions = fact?.formula_versions === undefined ? [] : stringArray(fact.formula_versions, `${name}.fact.formula_versions`)
       const gapFill = factVersions.includes(GAP_FILL_FORMULA)
@@ -1315,7 +1318,7 @@ function normalizeDailyWeeklyPath(payload: unknown, meta: NewowProductMeta, cd: 
     }
     return {frequency,state,status,cost,current,target,...(hasStop ? { stop:null, stop_reason:'EVIDENCE_REQUIRED' as const } : {}),reason:row.reason as string|null,formula_versions:versions}
   })
-  return {version:value.version as string,as_of:meta.as_of,page_parity:true,executable:false,source_note:value.source_note as string,periods,...(value.history == null ? {} : {history:normalizeHistoricalPath(value.history,meta,prices,cd)})}
+  return {version:value.version as string,as_of:meta.as_of,page_parity:!native,executable:false,source_note:value.source_note as string,periods,...(value.history == null ? {} : {history:normalizeHistoricalPath(value.history,meta,prices,cd)})}
 }
 
 
@@ -1362,11 +1365,15 @@ function normalizeHistoricalPath(payload:unknown,meta:NewowProductMeta,prices:un
   const sourceStrategy=v.source?record(v.source,'path.source').strategy:null
   // An unavailable ownerless path can originate from a separately selected T strategy.
   // Its envelope's strategy does not identify that historical-path request.
-  if(!v.source&&v.status==='unavailable')requireExact(v.version,'guiyi_futures_historical_path_v1','path.history.version')
-  const unifiedPath=['oscillation','fusion','osc-test5'].includes(String(sourceStrategy))
-  requireExact(v.version,'guiyi_futures_historical_path_v1','path.history.version')
-  if(v.source)requireExact(v.reference_policy,unifiedPath?'unified_trueup':'ordinary','path.history.reference_policy')
-  else literal(v.reference_policy,['ordinary','unified_trueup'],'path.history.reference_policy')
+  const native = v.version === 'guiyi_backtest_path_v1'
+  if (native) {
+    requireExact(v.reference_policy, 'native_fills', 'path.history.reference_policy')
+  } else {
+    const unifiedPath=['oscillation','fusion','osc-test5'].includes(String(sourceStrategy))
+    requireExact(v.version,'guiyi_futures_historical_path_v1','path.history.version')
+    if(v.source)requireExact(v.reference_policy,unifiedPath?'unified_trueup':'ordinary','path.history.reference_policy')
+    else literal(v.reference_policy,['ordinary','unified_trueup'],'path.history.reference_policy')
+  }
   requireExact(v.page_parity,false,'path.history.parity');requireExact(v.executable,false,'path.history.executable')
   literal(v.status,['ready','unavailable'],'path.history.status')
   boolean(v.holding,'path.holding')
@@ -1380,7 +1387,14 @@ function normalizeHistoricalPath(payload:unknown,meta:NewowProductMeta,prices:un
   if(v.status==='ready' && (array(v.buys,'buys').length<2 || array(v.sells,'sells').length<1 || v.current===null || !v.source))throw new Error('path samples/source missing')
   for(const raw of array(v.background,'path.background')) {const b=record(raw,'background');day(b.start,'background.start');day(b.end,'background.end');if(String(b.start)>String(b.end) || String(b.end)>cutoffDay)throw new Error('background date order');literal(b.state,['hold','flat'],'background.state')}
   if(v.source) {
-    const s=record(v.source,'path.source');requireExact(s.frequency,meta.identity.frequency,'path.frequency');day(s.trading_day,'path.trading_day');if(s.snapshot_trading_day!==null)day(s.snapshot_trading_day,'path.snapshot_trading_day');requireNotAfter(instant(s.bar_end,'path.bar_end'),meta.as_of,'bar_end','as_of');sameInstant(s.as_of,meta.as_of,'path.as_of')
+    const s=record(v.source,'path.source')
+    if (native) {
+      text(s.run_id,'path.run_id')
+      literal(s.source, ['local','published'], 'path.run_source')
+      if (!/^[a-f0-9]{64}$/.test(String(s.result_digest))) throw new Error('path digest')
+      literal(s.frequency, ['5m','15m','30m','60m','1d','1w'], 'path.frequency')
+    } else requireExact(s.frequency,meta.identity.frequency,'path.frequency')
+    day(s.trading_day,'path.trading_day');if(s.snapshot_trading_day!==null)day(s.snapshot_trading_day,'path.snapshot_trading_day');requireNotAfter(instant(s.bar_end,'path.bar_end'),meta.as_of,'bar_end','as_of');sameInstant(s.as_of,meta.as_of,'path.as_of')
     for(const k of ['physical_contract','segment_id','calculation_segment_id'])text(s[k],`path.${k}`)
     literal(s.strategy,['trend','oscillation','main_rise','fusion','osc-test','osc-test2','osc-test3','osc-test4','osc-test5'],'path.strategy')
     if (s.destinations !== undefined) {
@@ -1410,7 +1424,7 @@ function normalizeHistoricalPath(payload:unknown,meta:NewowProductMeta,prices:un
       requireExact(s.segment_id,current.segment_id,'path.segment')
       // Calculation segments include period-specific quality boundaries. A W1
       // or 60m path may share a D1 price without sharing its calculation segment.
-      if(current.frequency===meta.identity.frequency) requireExact(s.calculation_segment_id,current.calculation_segment_id,'path.calculation_segment')
+      if(current.frequency===s.frequency) requireExact(s.calculation_segment_id,current.calculation_segment_id,'path.calculation_segment')
     }
   }
   if(v.eta!==null) {

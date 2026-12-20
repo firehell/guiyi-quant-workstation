@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
-import { newowPublicTradeCard, type NewowPublicTradeFacts } from '@/utils/newowPublicTradeState'
+import { newowPublicTradeCard, workstationTradeCard, type NewowPublicTradeFacts } from '@/utils/newowPublicTradeState'
 
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 
 const props = defineProps<{ facts: NewowPublicTradeFacts; separateMark?: boolean }>()
-const state = computed(() => newowPublicTradeCard(props.facts))
+const state = computed(() => props.separateMark ? workstationTradeCard(props.facts) : newowPublicTradeCard(props.facts))
 const expanded = ref(false)
 const detailId = useId()
 watch(() => [props.facts.kind, props.facts.period, props.facts.clock?.tradingDay, state.value.id], () => { expanded.value = false })
@@ -36,7 +36,7 @@ watch(() => [props.facts.kind, props.facts.period, props.facts.clock?.tradingDay
     </div>
     <p v-if="state.cycle" class="cycle" data-testid="newow-osc-day-week">{{ state.cycle }}</p>
     <p v-if="state.volumeHint">{{ state.volumeHint }}</p>
-    <footer>页面参考 · {{ facts.kind === 'trend' ? '趋势' : '震荡' }}
+    <footer>{{ separateMark ? '信号观察' : '页面参考' }} · {{ facts.kind === 'trend' ? '趋势' : '震荡' }}
       <button type="button" :aria-expanded="expanded" :aria-controls="detailId" @click="expanded = !expanded">{{ expanded ? '收起说明' : '说明' }}</button>
     </footer>
     <p v-show="expanded" :id="detailId" class="detail">{{ state.detail }}</p>

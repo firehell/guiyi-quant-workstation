@@ -28,7 +28,7 @@ async function readWindow(run: NewowChartRun, window: NewowFillWindow, signal: A
       throw new Error('BACKTEST_FILL_WINDOW_MISMATCH')
     }
     for (const item of page.items) {
-      const at = Date.parse(item?.native_fill_at)
+      const at = Date.parse(item?.modeled_fill_at)
       if (!item || item.contract !== window.contract || !(at > after && at <= through)
         || typeof item.native_trade_id !== 'string' || !item.native_trade_id || fillIds.has(item.native_trade_id)) {
         throw new Error('BACKTEST_FILL_WINDOW_MISMATCH')
@@ -48,6 +48,7 @@ export function useNewowBacktestFills(
   marketRevision: () => string | null,
 ) {
   const verified = shallowRef<NewowChartRun | null>(null)
+  const discovering = ref(false)
   const discoveryFailed = ref(false)
   const fillsFailed = ref(false)
   const retry = ref(0)
@@ -65,6 +66,7 @@ export function useNewowBacktestFills(
   watch([selectedKey, retry], ([key, attempt], [previousKey, previousAttempt], onCleanup) => {
     if (key !== previousKey) verified.value = null
     const selected = selection(), activeKey = key
+    discovering.value = !!activeKey && !verified.value
     discoveryFailed.value = false
     if (!activeKey || !selected) return
     const abort = new AbortController()
@@ -84,9 +86,12 @@ export function useNewowBacktestFills(
           }), item => item.run?.resultDigest ?? '', abort.signal, true)
         if (abort.signal.aborted) return
         discoveryFailed.value = false
+        discovering.value = false
         apply(entry)
       } catch {
         if (abort.signal.aborted) return
+        discovering.value = false
+        verified.value = null
         discoveryFailed.value = true
         timer = setTimeout(refresh, discoveryTtl)
       }
@@ -140,5 +145,5 @@ export function useNewowBacktestFills(
     return current ? newowFillMarkers(current, bars(), [...visibleWindows.value.values()].flat()) : []
   })
   const failed = computed(() => discoveryFailed.value || fillsFailed.value)
-  return { markers, failed, retry, run }
+  return { markers, failed, retry, run, discovering, discoveryFailed }
 }

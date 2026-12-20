@@ -550,6 +550,9 @@ def workstation_indicators(
 def workstation_historical_chart(
     request: Request, product: str, strategy: ProductStrategy, frequency: ProductFrequency,
     trading_day: date | None = None, section: Literal["chart", "status", "fusion_status", "comparison"] = "chart",
+    run_id: str | None = Query(None, pattern=r"^[A-Za-z0-9_-]{1,100}$"),
+    chart_source: Literal["local", "published"] | None = None,
+    expected_result_digest: str | None = Query(None, pattern=r"^[a-f0-9]{64}$"),
     session: Session = Depends(get_db),
 ):
     """User-selected historical study with a single completed Canonical input for every pane."""
@@ -563,9 +566,30 @@ def workstation_historical_chart(
     product = _normalize_public_product(product)
     if not formal_minute_requested() and not getattr(request.app.state, "develop_canonical_chart_readonly", False):
         raise HTTPException(409, detail={"code": "MARKET_REFERENCE_NOT_ENABLED"})
+    from app.api.backtest_center import _chart_store, latest_chart_run
+    from app.backtest_center.newow_chart import compare_runs
+
     keys = [key for key, _ in request.query_params.multi_items()]
-    if len(keys) != len(set(keys)) or set(keys) - {"product", "strategy", "frequency", "trading_day", "section"}:
+    allowed = {"product", "strategy", "frequency", "trading_day", "section",
+               "run_id", "chart_source", "expected_result_digest"}
+    pin = (run_id, chart_source, expected_result_digest)
+    if (len(keys) != len(set(keys)) or set(keys) - allowed or
+            any(pin) and (not all(pin) or section == "chart")):
         raise HTTPException(422, detail={"code": "NEWOW_INVALID_QUERY"})
+    chart_run = dict(run_id=run_id, source=chart_source, result_digest=expected_result_digest) if run_id else None
+
+    def load_run(run):
+        store = _chart_store(request, run["source"])
+        if store is None:
+            raise ValueError("BACKTEST_CHART_SOURCE_NOT_FOUND")
+        return store.research_publication(run["run_id"], expected_result_digest=run["result_digest"])
+
+    def latest(symbol, strategy_id, period):
+        _enforce_product_frequency(request, symbol, period)
+        if chart_run and strategy_id == "newow_" + strategy.value and period == frequency.value:
+            return chart_run
+        return latest_chart_run(request, symbol, strategy_id, period)["result"]
+
     deadline = monotonic() + 90
 
     def cancelled():
@@ -580,11 +604,11 @@ def workstation_historical_chart(
                     raise HTTPException(422, detail={"code": "NEWOW_INVALID_QUERY"})
                 return historical_chart(
                     session, product, strategy, frequency, trading_day, now=datetime.now(UTC), cancelled=cancelled,
-                    comparison_admission=lambda period: _enforce_product_frequency(request, product, period),
+                    compare=lambda day, end: compare_runs(product, day, end, latest, load_run, cancelled),
                 )
             return historical_chart(session, product, strategy, frequency, trading_day,
                                     now=datetime.now(UTC), cancelled=cancelled, status_only=section != "chart",
-                                    fusion=section == "fusion_status")
+                                    fusion=section == "fusion_status", chart_run=chart_run, load_run=load_run)
     except HTTPException:
         raise
     except SQLAlchemyError:

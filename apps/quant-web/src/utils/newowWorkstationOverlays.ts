@@ -9,7 +9,7 @@ import type { NewowDisplayEvent } from './newowDisplayEvents.ts'
 import { newowExtrema, newowNineTurn } from './newowChartAnnotations.ts'
 import { formatDisplayNumber } from './marketDisplay.ts'
 import { volumeScores, type VolumeScore } from './volumeDisplay.ts'
-import { visibleBuildStop, visualDonchian, type NewowChartLayers, type ChartAnnotationPreferences, type VisualOverlayPreferences } from './newowVisualOverlays.ts'
+import { visualDonchian, type NewowChartLayers, type ChartAnnotationPreferences, type VisualOverlayPreferences } from './newowVisualOverlays.ts'
 
 const positive = (text: string | null | undefined) => {
   const value = Number(text)
@@ -97,11 +97,6 @@ export function workstationReferenceDecorations(
       if (price.target.status.status === 'ready' && target !== null) levels.push({ id: 'target-price', label: '目标价', color: '#ff4d9d', price: target })
       if (price.absorb.status.status === 'ready' && absorb !== null) levels.push({ id: 'absorb-price', label: '吸筹价', color: '#ff3b30', price: absorb })
     }
-    const builds = accepted.flatMap(bar => bar.frame.actions
-      .filter(action => isBuild(action.kind) && action.trade_eligibility === 'ELIGIBLE' && positive(action.reference_price) !== null)
-      .map(action => ({ time: bar.time, owner: bar.owner, price: action.reference_price!, action: 'BUILD' })))
-    const stop = visibleBuildStop(builds, accepted, 0.07)
-    if (stop !== null) levels.push({ id: 'stop-price', label: '止损参考（−7%）', color: '#3b82f6', price: stop })
   }
 
   if (layers.structure && ['trend', 'dual_fusion', 'main_rise'].includes(mode)) {

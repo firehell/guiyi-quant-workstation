@@ -4,7 +4,7 @@ from datetime import date
 from guiyi_quant.newow.auxiliary_reference import auxiliary_reference
 from guiyi_quant.newow.product_contracts import LEGACY_PRODUCT_FREQUENCIES, ProductFrequency, ProductStrategy
 
-from app.api.newow_presentation import _product_response, analysis_payload
+from app.api.newow_presentation import _product_response
 from app.market_data.newow.product_service import ProductSection, ProductServiceQuery
 from app.market_data.newow.workstation_history import INDICATOR_COMPONENTS, _composition, selected_close
 from app.reference_trading.presentation import newow_state_point
@@ -12,7 +12,7 @@ from app.reference_trading.presentation import newow_state_point
 
 def historical_chart(session, product: str, strategy: ProductStrategy, frequency: ProductFrequency,
                      trading_day: date | None, *, now, cancelled, status_only: bool = False, fusion: bool = False,
-                     comparison_admission=None):
+                     compare=None, chart_run=None, load_run=None):
     composition = _composition(session, product, frequency, now, cancelled)
     reader = composition.reader(cancelled=cancelled)
     day, cutoff = selected_close(reader, product, frequency, trading_day, now, cancelled)
@@ -32,28 +32,29 @@ def historical_chart(session, product: str, strategy: ProductStrategy, frequency
     if (not value or not value.bars or value.bars[-1].bar.trading_day != day
             or chart.meta.as_of != cutoff or not chart.meta.snapshot_token or not proof):
         raise ValueError("NEWOW_HISTORICAL_SNAPSHOT_UNAVAILABLE")
-    if comparison_admission is not None:
-        from app.market_data.newow.ai_analysis import analyze_product
-        from app.market_data.newow.product_release import WORKSTATION_REFERENCE_PRICE_POLICY
-
-        def reader(period):
-            return _composition(session, product, period, now, cancelled).reader(cancelled=cancelled)
-
-        comparison = analyze_product(
-            product, cutoff, reader, cancelled, comparison_admission, include_four_step=True,
-            reference_price_policy=WORKSTATION_REFERENCE_PRICE_POLICY,
-        )
+    if compare is not None:
         return {"trading_day": day.isoformat(), "revision": proof.market_input_sha256,
-                "comparison": analysis_payload(product, cutoff, comparison, WORKSTATION_REFERENCE_PRICE_POLICY)}
+                "comparison": compare(day.isoformat(), cutoff)}
     if status_only:
+        from app.backtest_center.newow_chart import READ_ERRORS, chart_account
+        from app.market_data.newow.chart_study import WorkstationPath
+
+        account = None
+        if chart_run and value.study:
+            try:
+                account = chart_account(load_run(chart_run), chart_run, product, value.study, cutoff)
+            except READ_ERRORS:
+                account = {"status": "unverified"}
+        study = {**value.study, "account": account} if value.study else None
         frame = {"trading_day": day.isoformat(), "cutoff": cutoff.isoformat(),
-                 "revision": proof.market_input_sha256, "study": value.study}
+                 "revision": proof.market_input_sha256, "study": study}
         # Short-period charts use the public hourly background at the same cutoff.
         # Snapshot tokens belong to one frequency and cannot cross that boundary.
         background = frequency if frequency in LEGACY_PRODUCT_FREQUENCIES else ProductFrequency.HOURLY
         explanation = service.query(ProductServiceQuery(
             product=product, strategy=strategy, frequency=background, as_of=cutoff,
             section=ProductSection.EXPLANATION, decision_v2=True,
+            workstation_path=WorkstationPath(study, value.bars, account),
             workstation_calendar_identity=calendar_identity,
             path_strategy="fusion" if fusion else strategy.value,
             snapshot_token=chart.meta.snapshot_token if background == frequency else None,

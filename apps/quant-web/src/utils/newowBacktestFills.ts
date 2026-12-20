@@ -1,4 +1,5 @@
 import type { BarData, KlineBarWindow, KlineMarker, MarketFrequency } from '../types/market.ts'
+import { OPERATIONAL_PRODUCTS } from '../generated/operationalProducts.ts'
 import { isRetiredProduct } from './retiredProducts.ts'
 
 export const newowFillStrategyLabel = { trend: '趋势', oscillation: '震荡', dual_fusion: '双策略', main_rise: '主升浪' } as const
@@ -27,18 +28,13 @@ export const newowBacktestStrategyId = (strategy: NewowFillStrategy) => `newow_$
 const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
 const tradingDayPattern = /^\d{4}-\d{2}-\d{2}$/
 const decimalPattern = /^-?\d+(?:\.\d+)?$/
-// These products have verified trend and oscillation Runs for all three periods.
-const registeredProducts: ReadonlySet<string> = new Set([
-  'ag', 'al', 'ao', 'ap', 'au', 'c', 'cf', 'cj', 'cu', 'ec', 'fg', 'fu', 'i', 'ic', 'im', 'j',
-  'jm', 'lc', 'lh', 'm', 'ma', 'ni', 'oi', 'p', 'pb', 'pf', 'pk', 'pl', 'pp', 'pr',
-  'ps', 'px', 'rb', 'ru', 'sa', 'sc', 'sh', 'si', 'sm', 'sn', 'sr', 'ss', 'ta', 'ur',
-  'v', 'zn',
-])
-const registeredPeriods: ReadonlySet<MarketFrequency> = new Set(['15m', '30m', '60m'])
-
 export function isRegisteredNewowBacktest({ product, frequency, strategy }: NewowFillSelection): boolean {
-  if (!registeredPeriods.has(frequency) || (strategy !== 'trend' && strategy !== 'oscillation')) return false
-  return !isRetiredProduct(product) && registeredProducts.has(product)
+  return OPERATIONAL_PRODUCTS.includes(product) && !isRetiredProduct(product) &&
+    supportsNewowFillFrequency(frequency) && Object.hasOwn(newowFillStrategyLabel, strategy)
+}
+
+export function runParams(run?: NewowChartRun | null): Record<string, string> {
+  return run ? { run_id: run.runId, chart_source: run.source, expected_result_digest: run.resultDigest } : {}
 }
 
 const fillFrequencies: ReadonlySet<string> = new Set(['5m', '15m', '30m', '60m', '1d', '1w'])

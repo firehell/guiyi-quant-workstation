@@ -2,10 +2,18 @@
 import { formatBeijingInstant, formatDisplayNumber } from '@/utils/marketDisplay'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import NewowDetailDialog from './NewowDetailDialog.vue'
-import { getNewowAiAnalysis, type AiAnalysis, type AiCombo, type ComparisonChart } from '@/api/newowAiAnalysis'
+import { getNewowAiAnalysis, type AiAnalysis, type RunComparison, type RunCombo, type AiCombo, type ComparisonChart } from '@/api/newowAiAnalysis'
 const props = withDefaults(defineProps<{ open: boolean; product: string; productLabel?: string; historical?: boolean; chart?: ComparisonChart | null; available?: boolean; asOf: string | null; identityKey: string }>(), { available: true })
-const emit = defineEmits<{ close: []; adopt: [combo: AiCombo] }>()
-const result = ref<AiAnalysis | null>(null)
+const emit = defineEmits<{ close: []; adopt: [combo: Pick<AiCombo, 'strategy' | 'frequency'>] }>()
+const payload = ref<AiAnalysis | RunComparison | null>(null)
+const result = computed(() => payload.value?.schema_version === 'newow_backtest_comparison_v1' ? null : payload.value)
+const runs = computed(() => payload.value?.schema_version === 'newow_backtest_comparison_v1' ? payload.value : null)
+const runBest = computed(() => runs.value?.combos.find(c => c.is_best))
+const percent = (value: string | null) => value === null ? '—' : (Number(value) * 100).toFixed(2) + '%'
+function reason(row: RunCombo) {
+  if (row.reason === 'unsettled') return '截止前未结算'
+  return row.reason === 'no_run' ? '暂无回测' : '未通过核验'
+}
 const loading = ref(false)
 const error = ref<string | null>(null)
 let generation = 0
@@ -28,48 +36,78 @@ const comparisonRows = computed(() => (['trend', 'oscillation'] as const).flatMa
   })),
 ))
 const signed = (v: string) => `${Number(v) >= 0 ? '+' : '−'}${Math.abs(Number(v)).toFixed(2)}%`
-function stop() { ++generation; pending?.abort(); pending = null; loading.value = false; result.value = null; error.value = null }
+function stop() { ++generation; pending?.abort(); pending = null; loading.value = false; payload.value = null; error.value = null }
 async function run() {
   stop()
   if (!props.open) return
-  if (props.available === false) { error.value = '当前运行环境尚未开放六组页面参考比较。'; return }
+  if (props.available === false) { error.value = '当前运行环境尚未开放六组合比较。'; return }
   if (!props.asOf) { error.value = '当前行情快照尚未就绪，请待图表加载完成后重试。'; return }
   const current = generation
   pending = new AbortController(); loading.value = true
   try {
     const value = await getNewowAiAnalysis(props.product, props.asOf, { signal: pending.signal, chart: props.chart })
-    if (current === generation && props.open) result.value = value
+    if (current === generation && props.open) payload.value = value
   } catch (failure) {
     if (current !== generation || !props.open) return
     const code = failure instanceof Error ? failure.message : ''
     if (code === 'NEWOW_AFTER_MARKET_ONLY') {
-      error.value = '当前服务仅提供盘后归档，六组页面参考比较尚未开放。'
+      error.value = '当前服务仅提供盘后归档，六组合比较尚未开放。'
     } else if (code === 'NEWOW_RESOURCE_BUSY') {
-      error.value = '图表或融合参考仍在计算，请稍后点击“重新比较”。'
+      error.value = '图表或回测仍在计算，请稍后点击“重新比较”。'
     } else {
       error.value = '分析数据暂不可用，请重新比较。行情质量或身份未确认时不生成推荐。'
     }
   } finally { if (current === generation) { loading.value = false; pending = null } }
 }
-function adopt() { if (!props.historical && !loading.value && best.value && props.open) emit('adopt', best.value) }
+function adopt() {
+  const selected = runBest.value ?? best.value
+  if (!props.historical && !loading.value && selected && props.open) emit('adopt', selected)
+}
 watch(() => [props.open, props.product, props.asOf, props.identityKey, props.available, props.chart] as const, () => {
   if (props.open) void run(); else stop()
 }, { immediate: true })
 onBeforeUnmount(stop)
 </script>
 <template>
-  <NewowDetailDialog :open="open" title="牛哇页面参考比较" :identity-key="identityKey" variant="ai-analysis" @close="emit('close')">
+  <NewowDetailDialog :open="open" :title="chart ? '牛哇回测比较' : '牛哇页面参考比较'"  :identity-key="identityKey" variant="ai-analysis" @close="emit('close')">
     <div class="ai-toolbar">
-      <p class="ai-subtitle"><strong>{{ productLabel || product.toUpperCase() }}</strong> · 震荡与趋势策略<br>周线 / 日线 / 60 分钟 · 页面参考</p>
+      <p class="ai-subtitle"><strong>{{ productLabel || product.toUpperCase() }}</strong> · 震荡与趋势策略<br>周线 / 日线 / 60 分钟 · {{ chart ? '回测中心' : '页面参考' }}</p>
       <button type="button" class="ai-refresh" :disabled="loading || available === false" @click="run">重新比较</button>
     </div>
     <p v-if="chart && asOf" class="ai-subtitle">
       {{ chart.frequency }} 主图截至 {{ formatBeijingInstant(asOf) }} · 输入 {{ chart.revision.slice(0,12) }}
-      <br>趋势及四步法中的趋势触发按跳空规则取价，震荡沿用自身参考价。均为零成本页面估算。
+      <br>仅比较截至主图时点已结算的回测。净收益率包含回测手续费和期末估值，胜率只统计已平仓交易。
       <br v-if="historical"><strong v-if="historical">固定历史观察，仅比较，不跳转到最新行情。</strong>
     </p>
     <div v-if="loading" class="ai-loading" role="status"><span class="ai-spinner" />正在比较 2 策略 × 3 周期…</div>
     <p v-else-if="error" class="ai-error" role="alert">{{ error }}</p>
+    <template v-if="runs">
+      <p v-if="runBest" class="ai-banner">同口径评分首位 · {{ strategyName(runBest) }} · {{ periodName(runBest) }} · {{ runBest.score }}</p>
+      <p v-else class="ai-subtitle">同口径样本不足或回测条件不同，仅列结果。</p>
+      <div class="reference-comparison">
+        <table aria-label="六组策略与周期的回测结果">
+          <thead><tr><th>策略</th><th>周期</th><th>平仓</th><th>净收益率</th><th>最大回撤</th><th>胜率</th><th>评分</th><th>回测依据</th></tr></thead>
+          <tbody>
+            <tr v-for="row in runs.combos" :key="row.strategy + row.frequency">
+              <th scope="row">{{ strategyName(row) }}</th><td>{{ periodName(row) }}</td>
+              <template v-if="row.summary">
+                <td>{{ row.summary.trade_count }}</td><td>{{ percent(row.summary.net_return) }}</td>
+                <td>{{ percent(row.summary.max_drawdown) }}</td><td>{{ percent(row.summary.win_rate) }}</td>
+                <td>{{ row.score ?? '—' }}</td>
+              </template>
+              <td v-else colspan="5">{{ reason(row) }}</td>
+              <td><details v-if="row.run_id && row.reason !== 'unverified'"><summary>{{ row.through }}</summary>
+                {{ row.since }} 至 {{ row.through }} · {{ row.source }} · {{ row.run_id }}
+                <br>手续费倍率 {{ row.commission_multiplier }} · 滑点 {{ row.slippage_ticks }} 跳
+                <br>{{ row.formula_version }} · 结果 {{ row.result_digest?.slice(0,12) }}
+              </details></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="ai-subtitle">日线四步法尚无回测中心独立策略，暂无结果。双策略融合单独核算。</p>
+      <p class="ai-disclaimer">至少两组各有 3 笔平仓且窗口、合约、数据与成本口径一致才评分。净收益、收益回撤比和胜率权重为 40%、35%、25%，不足 10 笔乘 0.85。仅供历史比较，切换图表不执行交易。</p>
+    </template>
     <template v-if="result">
       <div v-if="best?.summary" class="ai-banner">
         <div class="ai-banner-title">综合评分推荐</div>
@@ -78,7 +116,7 @@ onBeforeUnmount(stop)
       </div>
       <p v-else class="ai-error" role="status">有效交易样本不足 3 次，暂不推荐策略。</p>
     </template>
-      <div class="reference-comparison">
+      <div v-if="!chart" class="reference-comparison">
         <table aria-label="六组策略与周期的页面参考结果">
           <thead><tr><th>策略</th><th>周期</th><th>参考交易数</th><th>累计参考收益</th><th>最大回撤</th><th>胜率</th><th>样本窗口 / 状态</th></tr></thead>
           <tbody>
@@ -97,7 +135,7 @@ onBeforeUnmount(stop)
           </tbody>
         </table>
       </div>
-      <section class="ai-group ai-four-step" aria-label="双策略四步法 · 日线参考">
+      <section v-if="!chart" class="ai-group ai-four-step" aria-label="双策略四步法 · 日线参考">
         <h3>双策略四步法 · 日线参考 <span>日线</span><span>底仓 50%</span></h3>
           <ol class="ai-four-step-flow">
             <li>震荡信号开半仓</li>
@@ -133,9 +171,9 @@ onBeforeUnmount(stop)
       </div>
       <details class="ai-method"><summary>评分与统计口径</summary><p>累计收益、收益回撤比、胜率分别归一化后按 40% / 35% / 25% 加权。至少 3 次交易参与排名；不足 10 次评分乘 0.85；推荐同分时交易数较多者优先。</p><p>按物理合约及质量段分别预热和回看，段末按收盘价参考估值；不跨合约配对，不代表清仓或换月成交。回撤为含浮动的累计收益峰值差（百分点），与下方仅已完成参考交易统计不同。六组合均使用同一历史截止快照。</p><p>截止快照 {{ result.as_of }}；期末参考估值也计入交易次数和胜率。{{ result.formula_version }}</p></details>
     </template>
-    <p class="ai-disclaimer">历史页面参考收益。费用、滑点和涨跌停限制未计入。采纳推荐仅切换图表策略与周期。</p>
+    <p v-if="!chart" class="ai-disclaimer">历史页面参考收益。费用、滑点和涨跌停限制未计入。采纳推荐仅切换图表策略与周期。</p>
     <template #footer>
-      <div class="ai-actions"><button type="button" class="ai-ghost" @click="emit('close')">知道了</button><button type="button" class="ai-primary" :disabled="historical || loading || !best" @click="adopt">采纳推荐</button></div>
+      <div class="ai-actions"><button type="button" class="ai-ghost" @click="emit('close')">知道了</button><button type="button" class="ai-primary" :disabled="historical || loading || !(best || runBest)" @click="adopt">采纳推荐</button></div>
     </template>
   </NewowDetailDialog>
 </template>

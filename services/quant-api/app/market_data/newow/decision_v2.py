@@ -38,6 +38,7 @@ def build_decision_v2(
     *,
     path_strategy=None,
     main_paths=None,
+    workstation_path=None,
 ):
     cutoff = read.as_of
     current_frames = [
@@ -355,7 +356,7 @@ def build_decision_v2(
         )
     paths = build_daily_weekly_path(
         as_of=cutoff,
-        current=path_current,
+        current=path_current, signals_only=workstation_path is not None,
         periods={
             freq.value: (
                 states["trend"][PERIODS[freq]],
@@ -407,7 +408,8 @@ def build_decision_v2(
                     if freq in channels and channels[freq][index] is not None), None)
         for index, kind in enumerate(("target", "cost"))
     }
-    paths["history"] = project_historical_path(
+    project_path = workstation_path.project if workstation_path is not None else project_historical_path
+    paths["history"] = project_path(
         replay=selected_replay,
         daily=valid_path_context(
             selected.get(ProductFrequency.DAILY), ProductFrequency.DAILY
@@ -436,7 +438,8 @@ def build_decision_v2(
     source = paths["history"].get("source")
     if source:
         source["destinations"] = {key: fact.wire() if fact else None for key, fact in destinations.items()}
-    paths["version"] = "guiyi_daily_weekly_path_v3"
+    if workstation_path is None:
+        paths["version"] = "guiyi_daily_weekly_path_v3"
     for row in paths["periods"]:
         if row["frequency"] == "60m":
             # The private batch field has no proved futures equivalent.

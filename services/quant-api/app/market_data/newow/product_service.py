@@ -17,7 +17,10 @@ from itertools import groupby
 import json
 from secrets import token_urlsafe
 from threading import Lock
-from typing import Literal, TypeVar
+from typing import TYPE_CHECKING, Literal, TypeVar
+
+if TYPE_CHECKING:
+    from .chart_study import WorkstationPath
 
 from guiyi_quant.newow.composite_explanation import calculate_composite_explanation
 from guiyi_quant.newow.context_alignment import ContextSnapshot
@@ -164,6 +167,7 @@ class ProductServiceQuery:
     decision_v2: bool = False
     path_strategy: str | None = None
     chart_reference_trades: bool = False
+    workstation_path: WorkstationPath | None = None
     chart_study: Literal["single", "fusion"] | None = None
     # Server-only proof from selected_close on the undated workstation route.
     workstation_calendar_identity: str | None = None
@@ -1445,6 +1449,7 @@ class NewowProductService:
             request.fusion_before,
             request.decision_v2, request.path_strategy,
             request.chart_reference_trades, request.chart_study,
+            request.workstation_path.cache_key if request.workstation_path else None,
         )
 
     def _page_identity(
@@ -1531,7 +1536,8 @@ class NewowProductService:
                 )
             )
         elif request.section is ProductSection.EXPLANATION:
-            deliveries[request.section] = self._explanation(read, identity, decision_v2=request.decision_v2, path_strategy=request.path_strategy, cancelled=cancelled)
+            deliveries[request.section] = self._explanation(read, identity, decision_v2=request.decision_v2, path_strategy=request.path_strategy,
+                                                               workstation_path=request.workstation_path, cancelled=cancelled)
         else:
             deliveries[request.section] = self._comparator(read, identity)
         self._check_cancelled(cancelled)
@@ -1677,9 +1683,8 @@ class NewowProductService:
         if request.chart_study and selected and status.status is FeatureRuntimeStatus.READY:
             from .chart_study import project_chart_study
             study = project_chart_study(
-                reference_replay, read, request_as_of, selected[-1],
-                fusion=request.chart_study == "fusion", replay_strategy=self._replay_strategy, reduce_ends=reduce_ends,
-                cancelled=cancelled,
+                reference_replay, request_as_of, selected[-1],
+                fusion=request.chart_study == "fusion", reduce_ends=reduce_ends,
             )
         from .breakout_events import project_breakout_events
         breakout_events = project_breakout_events(
@@ -1923,7 +1928,7 @@ class NewowProductService:
         return replace(value, items=items, next_before=next_before)
 
     def _explanation(
-        self, read: ProductReadSet, identity: ProductIdentity, *, decision_v2: bool = False, path_strategy: str | None = None,
+        self, read: ProductReadSet, identity: ProductIdentity, *, decision_v2: bool = False, path_strategy: str | None = None, workstation_path=None,
         cancelled: Callable[[], bool] | None = None,
     ) -> SectionDelivery:
         trend = {
@@ -1988,7 +1993,8 @@ class NewowProductService:
                             reference_price_policy=self._reference_price_policy,
                             input_quality_policy=read.input_quality_policies_by_frequency.get(freq, InputQualityPolicy.V1)), bars,
                             lifecycle_evidence=read.lifecycle_evidence_by_frequency.get(freq,()), data_interruptions=read.data_interruptions_by_frequency.get(freq,()), cancelled=cancelled)
-            addon = build_decision_v2(trend, oscillation, main, read, identity, path_strategy=path_strategy, main_paths=main_paths)
+            addon = build_decision_v2(trend, oscillation, main, read, identity, path_strategy=path_strategy,
+                                      main_paths=main_paths, workstation_path=workstation_path)
             for replays, strategy in ((trend, ProductStrategy.TREND), (oscillation, ProductStrategy.OSCILLATION)):
                 for frequency in LEGACY_PRODUCT_FREQUENCIES:
                     if frequency not in replays:

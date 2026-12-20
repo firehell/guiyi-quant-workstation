@@ -238,3 +238,27 @@ function weekCard(f: NewowPublicTradeFacts): TradeStateCard {
 export function newowPublicTradeCard(f: NewowPublicTradeFacts): TradeStateCard {
   return f.kind === 'osc' ? oscCard(f) : f.period === '1w' ? weekCard(f) : trendCard(f)
 }
+
+/** Workstation signal phases never establish a position or mark an account to market. */
+export function workstationTradeCard(f: NewowPublicTradeFacts): TradeStateCard {
+  const state = newowPublicTradeCard(f)
+  const id = state.id
+  if (id === 'OSC_REFERENCE_UNKNOWN') return card(id, '仓位未核验', '', '需要同周期、同合约且覆盖当前交易日的回测。')
+  if (id.startsWith('OSC_') && f.latestTrade !== undefined) {
+    const result = card(id, '震荡 · 回测' + (f.latestTrade?.holding ? '持多' : '空仓'),
+      state.cycle ?? '', '持仓与已平仓明细取自同一回测。通道价仅作观察。')
+    if (f.latestTrade?.holding && positive(f.target)) addPrice(result, '目标价', f.target, '通道观察')
+    return result
+  }
+  if (id === 'S1' || id === 'S7_HOLD' || id === 'S7_WAIT' || id === 'W2') {
+    const name = id === 'S7_WAIT' ? '日线等待' : id === 'W2' ? '周线持有信号' : '日线持有信号'
+    return { ...card(id, name, id === 'S1' ? '盘中预览' : '已完成周期', '策略信号与回测仓位分别展示。'),
+      volumeHint: state.volumeHint, prices: id === 'W2' ? state.prices : [] }
+  }
+  if (id === 'W4') state.detail = '策略触发与回测成交独立。'
+  if (id === 'PRE' || id === 'CLOSED' || id === 'BREAK') {
+    return card(id, state.badge, '回测仓位以已核验成交为准', '时段来自交易日历。')
+  }
+  if (state.scopeHint && !id.startsWith('W')) state.scopeHint = '日线信号独立于所选周期回测。'
+  return state
+}

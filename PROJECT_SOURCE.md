@@ -16,9 +16,9 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 - 市场首页提供行情列表、扫描和合约视图，品种目录、运行健康、分钟行情与研究数据各自读取。浏览器不推算策略状态。
 - 板块筛选与排序在浏览器完成。分钟报价由批量 WebSocket 更新，按物理合约区分昨收和当前价格。
 - 通用 Research Overlay 仅 `none | htdy`；Newow 使用自身 typed API 和 Workspace 图层，不注册为通用 Overlay。SuBing 的正式 `S↑/S↓` marker 只来自 Event；HTDY 与 SuBing 主图不展示参考交易或收益，也不加载历史参考回放。图表设置保留通用 EMA、MACD、Range Detector 与合约控制。
-- 正式 Market 详情提供自由看盘和牛哇指标；用户可选择趋势、震荡、双策略或主升浪的本地回测结果，选择只影响成交叠加。成交按品种、策略和周期精确匹配最近完成的回测，终笔平仓提示读取该回测已记录的每笔净盈亏。指标与回测成交独立加载。见[工作台合同](openspec/specs/workstation-ui/spec.md)。
+- 正式 Market 详情提供自由看盘和牛哇指标；用户可选择趋势、震荡、双策略或主升浪的本地回测结果，同一回测的成交、仓位、已平仓净盈亏及结算供主图、提醒、决策锚点与波段路径使用。策略和指标单独计算。成交按品种、策略和周期精确匹配最近完成的回测，终笔平仓提示读取该回测已记录的每笔净盈亏。指标与回测成交独立加载。见[工作台合同](openspec/specs/workstation-ui/spec.md)。
 - 盘中行情图层使用米筐已完成分钟 K 线，日线和周线从 Canonical 读取，四副图按需复算。实时详情只显示经确认的行情及其可用状态。
-- 策略详情不显示模糊的“全历史策略效果”，不把账户收益、持仓、订单或成交混入参考交易，也不恢复已退役策略事件。首页独立模拟交易监控可只读展示 TqKq 账户事实；Newow 的固定统计窗口 ReferenceTrade 摘要是只读研究投影，与该账户事实分离。
+- 策略详情不显示模糊的“全历史策略效果”，不把账户收益、持仓、订单或成交混入参考交易，也不恢复已退役策略事件。首页独立模拟交易监控可只读展示 TqKq 账户事实；历史 ReferenceTrade 仅供原资产与复盘读取，工作站无回测时不从策略动作推断仓位或收益。
 
 自由看盘和火天大有六周期（5m/15m/30m/60m/1d/1w）成交量采用 `subing_volume_tier_display_v1`：保留红绿柱，本根量相对同物理合约、同计算段的前一根已完成量，2≤倍数<3在柱顶显示蓝色圆点，倍数≥3显示紫色菱形；低档、无前根、零分母、质量中断及未确认输入不标记。不恢复成交量说明文字、按钮或弹窗。这是独立展示扩展，不修改仅30m分档的研究因子、预警规则或策略动作；牛哇保持现有成交量展示。
 
@@ -67,7 +67,7 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 - 日线收盘报价通过有界 `actual_dominant + 1d + limit=2` 独立读取并标记时间/非实时。参考记录随文档纵向滚动，首次可见读取一次、cursor 手动加载更多；解释和独立比较器按需读取。长身份/原始时间仍可在来源和详情中查询，缺失或不兼容证据不填示例值。
 - 主动作只有各策略自己的 `BUILD/CLEAR`；J、D1–D6、4/7/11、阶段、风险和结构信息是 `quantity_effect=none` 的 Hint。无主动作是有效策略结果，不能与 `EVIDENCE_REQUIRED`、`NOT_APPLICABLE` 或照妖镜重绘混写成“无信号”。
 - 主升浪完整物理 owner 生命周期从黄带开始、此前无真实或 warm-up BUILD、首次黄转蓝时，允许输出经 reader lifecycle evidence 证明的 `CLEAR + INITIAL_CLEAR_NO_ENTRY`。页面标为“清仓（无入场）”，不制造 BUILD、ReferenceTrade、零收益、订单或账户事实；裁剪窗口与分页不承担生命周期证明。
-- ReferenceTrade 是可从固定输入与版本重算的只读投影，不是 Position、Order、Account、Execution、Fill 或 AlertEvent。趋势使用慢线 B、主升浪使用 MA45 作阈值。工作站按需复算启用 `newow_gap_fill_price_v1`，建仓取阈值与有效 Open 的较高值，清仓取较低值。震荡沿用 BUILD Low/CLEAR High。价格与收益使用 Decimal，零手续费、零滑点，不推断手数、资金或真实可成交性。已保存的历史快照继续按原身份读取。
+- ReferenceTrade 是可从固定输入与版本重算的只读投影，不是 Position、Order、Account、Execution、Fill 或 AlertEvent。趋势使用慢线 B、主升浪使用 MA45 作阈值。工作站信号解释保留 `newow_gap_fill_price_v1`，建仓取阈值与有效 Open 的较高值，清仓取较低值。震荡沿用 BUILD Low/CLEAR High。价格与收益使用 Decimal，零手续费、零滑点，不推断手数、资金或真实可成交性。已保存的历史快照继续按原身份读取。
 - 未清仓记录保持 `OPEN`；主力区段结束但没有 CLEAR 时为 `ROLLOVER_INTERRUPTED`，只使用旧物理合约、旧区段、同周期最后 completed Close 单列参考浮动，不伪造 CLEAR、不跨合约或跨频补价、不计入 CLOSED 统计。
 - 多周期解释必须携带各输入周期 `bar_end` 与快照 `as_of`，不能用未来完成的周线回填历史 60m 决策。`display_window` 与显式 `performance_since/performance_through` 相互独立；缩放或分页不改变参考交易身份与统计。
 - 五窗口页面比较器保持独立页面身份；其同 Bar Close、样本末理论平仓或参数排名不能写入三策略 ReferenceTrade、主动作或正式图表参数。照妖镜保持 `repainting=true / formal_signal_eligible=false`，只供回看，不进入交易、收益或历史当时可知事实。

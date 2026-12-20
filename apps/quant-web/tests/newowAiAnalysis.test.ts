@@ -130,7 +130,15 @@ test('gap-fill ranking binds the new summary version and source to the gap-fill 
     assert.deepEqual(config.params, { product:'jm', strategy:'main_rise', frequency:'5m', trading_day:chart.trading_day, section:'comparison' })
     return { revision:chart.revision, trading_day:chart.trading_day, comparison:response }
   }
-  assert.equal(await getNewowAiAnalysis('jm', asOf, { request, chart }), response)
+  // The original formula remains verifiable, but cannot populate a workstation account comparison.
+  await assert.rejects(getNewowAiAnalysis('jm', asOf, { request, chart }))
+  const native = { schema_version:'newow_backtest_comparison_v1', product:'jm', as_of:asOf, executable:false,
+    four_step_reason:'NO_NATIVE_STRATEGY', combos:output().combos.map(({strategy,frequency}) =>
+      ({strategy,frequency,reason:'no_run',summary:null,score:null,is_best:false})) }
+  const current = async (path, config) => ({ ...await request(path,config), comparison:native })
+  assert.equal(await getNewowAiAnalysis('jm', asOf, {request:current,chart}), native)
+  native.combos[0].is_best = true
+  await assert.rejects(getNewowAiAnalysis('jm', asOf, {request:current,chart}))
   await assert.rejects(getNewowAiAnalysis('jm', asOf, { request, chart:{...chart, revision:'b'.repeat(64)} }))
   assert.equal(validateAiAnalysis({ ...response, formula_version: output().formula_version }, 'jm', asOf), false)
   assert.equal(validateAiAnalysis({ ...response, page_source_sha256: output().page_source_sha256 }, 'jm', asOf), false)

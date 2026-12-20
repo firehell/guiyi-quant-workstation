@@ -1253,8 +1253,9 @@ When the replay selects `newow_gap_fill_price_v1`, analysis uses `newow_ai_analy
 
 - **GIVEN** 工作站在 `historical-chart` 确定品种、周期、交易日、已完成截止和行情输入摘要
 - **WHEN** 用户查看 `status`、`fusion_status` 或按需打开 `comparison`
-- **THEN** 工作站新复算的趋势、主升浪采用 `newow_gap_fill_price_v1` 与 `newow_gap_fill_reference_zero_cost_v1`。融合使用 `newow_dual_fusion_gap_fill_reference_v1`。历史资产及研究中心保留原始身份。普通页面估算与真实配对清仓记录分列，段末估值不得新增 CLEAR。
-- **AND** `newow_chart_study_v1` 按合约、主力段和计算段匹配已完成末根。周、日、60 分钟使用各自最后动作与交易日，短分钟主图独立取价。解释 `newow_signal_guard_v3532_v1` 只将建仓改为等待，逃顶近六根优先，否则须同时满足小心近六根和 J 减仓近四根。禁止改变打分、Marker、配对及执行。
+- **THEN** 交易事实仅来自回测中心。信号价格保留 `newow_gap_fill_price_v1` 等原始身份。工作站不构造 ReferenceTrade、普通页面收益或按 BUILD 推算止损。历史资产及独立原式研究保留原始身份。
+- **AND** `newow_backtest_comparison_v1` 比较趋势、震荡各周、日、60 分钟回测。截止前未完整结算或未核验的结果不参与。仅至少两组各满三笔平仓且所有合格样本的交易日、合约、数据、资金、撮合与费用条件一致时，沿用公开评分权重，输入改为结算净收益率、最大回撤和已平仓胜率。四步法无独立回测策略时不替代估值。
+- **AND** `newow_chart_study_v2` 按合约、主力段和计算段匹配已完成末根。周、日、60 分钟使用各自最后动作与交易日，短分钟主图独立取价。解释 `newow_signal_guard_v3532_v1` 只将建仓改为等待，逃顶近六根优先，否则须同时满足小心近六根和 J 减仓近四根。禁止改变打分、Marker、配对及执行。
 - **AND** `newow_week_cross_futures_v1` 按交易周重建首次上穿。分钟依据不完整时 W0，未触发按已完成周线区分 W1/W2，触发且未收周 W3，收周 W4。同周已定稿且触发事实未变时保留 W4，禁止跨周、跨合约段及向历史回看继承。
 
 #### Scenario: Completed chart auxiliary references and decision evidence
@@ -1262,7 +1263,7 @@ When the replay selects `newow_gap_fill_price_v1`, analysis uses `newow_ai_analy
 - **GIVEN** 主图最新同合约、主力段和计算段的有效已完成前缀
 - **WHEN** 工作站加载辅助参考及综合决策
 - **THEN** `newow_aux_3544_v1` 使用十根 High／Low、末根 Close 和 38.2%、50%、61.8% 三档，等号归后一档，归一距离不超过 4% 提示接近。机械浪取 20 至 60 根 Close，按 5% 反转确认，只标前八段，独立保留可重绘末端及确认时间。两项仅供回看，不生成 Marker、持仓或交易。
-- **AND** 综合依据分五段，按参考持有选择共享目标或吸筹，分开披露主图、状态卡和路径来源。周状态卡仅在共享目标无效时回退到周目标，周吸筹独立取周 LLV10。主升浪保留自身事实与跨策略背景，不套用趋势建仓提示。固定历史比较不得切至最新行情。
+- **AND** 综合依据分五段，按同一回测在截止时的已核验仓位选择共享目标或吸筹，未知则留空，分开披露主图、状态卡和路径来源。周状态卡仅在共享目标无效时回退到周目标，周吸筹独立取周 LLV10。主升浪保留自身事实与跨策略背景，不套用趋势建仓提示。固定历史比较不得切至最新行情。
 
 #### Scenario: Presentation-mode switch retains analysis cutoff
 - **WHEN** the user switches between loaded single-trend and dual mode without changing market input identity
@@ -1886,7 +1887,7 @@ Fusion snapshot v2 adds complete CLOSED curve facts, summary, entry/exit trading
 
 `newow_cdv2_care_v3402_v1` 适配器从当前周期同 owner、同 calculation segment 的 completed 前缀取最多66个下标，caution===50 则 care=true；末根 fresh 不直接触发 care，tent 继续关闭。来源不足输出 unavailable/null，不能当作已验证 false。care 仅影响解释分数与参考强度上限，不改变策略动作、账户仓位或正式风控。
 
-`guiyi_daily_weekly_path_v3` 的工作站期货图为 `guiyi_futures_historical_path_v1` 历史买卖双线、预测区、周状态背景和 ETA，原 periods 只保留来源事实，不再渲染阶段示意。使用完整普通页面参考投影及物理/质量段内样本，forceClose 不生成真实卖点；缺样本、日历或周状态明确不可用，不跨段拼线。公开原式 ETA 的日期数组限幅不外推未来交易日。工作站独立适配 `futures_calendar_ceil_v1` 仅在已取得的权威日历与 Session 证明范围内展示估算，禁止把末日限幅当作预测。最新收盘复算由服务端同请求捕获并校验日历身份，指定日期的历史快照不得借用最新证明。缺证据或证明变化时不提供日期。路径终点采用日优先、周回退的原始通道。60 分钟止损缺证据时返回 null 与 EVIDENCE_REQUIRED。股票私有 target/cost 不反推；期货价格仍使用公开标识的 Canonical 通道。
+旧页面原式研究 `guiyi_daily_weekly_path_v3` 的期货图为 `guiyi_futures_historical_path_v1` 历史买卖双线、预测区、周状态背景和 ETA，原 periods 只保留来源事实，不再渲染阶段示意。使用完整普通页面参考投影及物理/质量段内样本，forceClose 不生成真实卖点；缺样本、日历或周状态明确不可用，不跨段拼线。公开原式 ETA 的日期数组限幅不外推未来交易日。工作站独立适配 `futures_calendar_ceil_v1` 仅在已取得的权威日历与 Session 证明范围内展示估算，禁止把末日限幅当作预测。最新收盘复算由服务端同请求捕获并校验日历身份，指定日期的历史快照不得借用最新证明。缺证据或证明变化时不提供日期。路径终点采用日优先、周回退的原始通道。60 分钟止损缺证据时返回 null 与 EVIDENCE_REQUIRED。股票私有 target/cost 不反推；期货价格仍使用公开标识的 Canonical 通道。
 
 现有 explanation GET 在 `decision_v2=true` 时可附 `path_strategy=trend|oscillation|main_rise|fusion|osc-test|osc-test2|osc-test3|osc-test4`，参数加入缓存身份。该参数只选择普通页面路径的交易来源，不改变 CDV2 背景公式；主升浪周背景使用自身信号，实验使用震荡背景，融合缺独立周背景时明确不可用。理论收益/范围页签与此普通路径独立，不能标成理论路径。所有历史日期采用上海日，instant 按真实时刻比较。
 

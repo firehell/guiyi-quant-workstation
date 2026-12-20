@@ -107,23 +107,16 @@ test('weekly markers anchor only to the exact bar of the same trading week and s
 })
 
 test('only registered products, periods and strategies may look up chart fills', () => {
-  for (const strategy of ['trend', 'oscillation'] as const) {
-    for (const frequency of ['15m', '30m', '60m'] as const) {
-      for (const product of ['si', 'ic', 'im']) {
+  for (const strategy of ['trend', 'oscillation', 'main_rise', 'dual_fusion'] as const) {
+    for (const frequency of ['5m', '15m', '30m', '60m', '1d', '1w'] as const) {
+      for (const product of ['a', 'eb', 'eg', 'jd', 'si', 'ic', 'im']) {
         assert.equal(isRegisteredNewowBacktest({ product, strategy, frequency }), true)
       }
-      for (const product of ['a', 'b', 'bz', 'eb', 'eg', 'jd']) {
+      for (const product of ['b', 'bz', 'xx', 'jm2701', '']) {
         assert.equal(isRegisteredNewowBacktest({ product, strategy, frequency }), false)
       }
     }
-  }
-  for (const frequency of ['1m', '5m', '1d', '1w'] as const) {
-    for (const product of ['si', 'ic', 'im']) {
-      assert.equal(isRegisteredNewowBacktest({ product, strategy: 'trend', frequency }), false)
-    }
-  }
-  for (const strategy of ['main_rise', 'dual_fusion'] as const) {
-    assert.equal(isRegisteredNewowBacktest({ product: 'si', strategy, frequency: '15m' }), false)
+    assert.equal(isRegisteredNewowBacktest({ product: 'si', strategy, frequency: '1m' }), false)
   }
 })
 
@@ -165,7 +158,7 @@ test('discovery waits for a viewport, refreshes without blanking markers and dro
     return nextResolve(specifier, context)
   } })
   const { useNewowBacktestFills } = await import(moduleUrl).finally(() => hook.deregister())
-  const chosen = ref<NewowFillSelection>({ ...selected, frequency: '1w' })
+  const chosen = ref<NewowFillSelection>({ ...selected, frequency: '1m' })
   const viewport = ref<KlineBarWindow | null>(null)
   const state = scope.run(() => useNewowBacktestFills(() => chosen.value, () => [anchor], () => viewport.value, () => 'proof'))!
   await flush()

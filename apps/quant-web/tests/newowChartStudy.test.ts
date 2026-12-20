@@ -78,14 +78,11 @@ test('cross-period levels use the trading day of the physical contract and rejec
   assert.equal(levels.week.date, '2026-12-14')
   decision.cdv2.facts[2].physical_contract = 'AG2701'
   assert.throws(() => verifyDecision(chart, decision), /来源冲突/)
-  const study = { ...owner, closed: [], risk_hits: [], guard_version:'newow_signal_guard_v3532_v1', version: 'newow_chart_study_v1', executable: false, strategy: 'dual_fusion',
-    frequency: '5m', since: '2026-12-01', through: '2026-12-14', bar_end: asOf, entry: null,
-    page_version: 'newow_unified_trueup_gap_fill_v1', reference_model_version: 'newow_dual_fusion_gap_fill_reference_v1',
-    ordinary: { tradeCount: 2, cumReturn: '5.5' } }
+  const study = { ...owner, account:null, risk_hits: [], guard_version:'newow_signal_guard_v3532_v1', version: 'newow_chart_study_v2', executable: false, strategy: 'dual_fusion',
+    frequency: '5m', since: '2026-12-01', through: '2026-12-14', bar_end: asOf, first_end: asOf }
   assert.equal(checkedStudy(study, chart, true), study)
   for (const patch of [{ executable:true }, { through:'2026-12-15' }, { calculation_segment_id:'old' },
-    { entry:{ entry_signal_id:'b', entry_source:'trend', entry_reference_price:'100', entry_bar_end:asOf,
-      mark_change_pct:'1', mark_bar_end:'2026-12-10T13:05:00Z' } }]) {
+    { first_end:'2027-01-01T12:00:00Z' },{account:{status:'ready'}}]) {
     assert.throws(() => checkedStudy({ ...study, ...patch }, chart, true))
   }
 })
@@ -162,14 +159,16 @@ test('weekly status uses guarded day target before weekly HHV, weekly support st
   const weekly = { ...absorb, frequency:'1w', display_value:'110.00', support_cap_applied:false }
   decision.prices = { as_of, current_price, shared:{ target, absorb }, status_card:{ target, absorb:weekly } }
   decision.daily_weekly_path = { as_of, periods:[{ status:'ready', frequency:'1w', target:{...weekly, raw:'170'} }] }
-  const study = { ...owner, frequency:'1w', entry:null }
+  const study = { ...owner, frequency:'1w', account:{ status:'ready', opened:null } }
   assert.equal(verifyDecision(chart, decision), decision)
   const facts = projectNewowPublicTradeFacts(chart, decision, 'osc', null, () => ({ holding:true, buyPrice:90 }))
   assert.equal(facts.weeklyTarget, 120.33)
   assert.equal(facts.weeklyCost, 110)
   assert.equal(decisionAnchor(study, decision).source.display_value, '100.00')
-  assert.equal(decisionAnchor({...study, entry:{}}, decision).label, '目标')
+  assert.equal(decisionAnchor({...study, account:{status:'ready',opened:{}}}, decision).label, '目标')
   assert.equal(decisionAnchor({...study, segment_id:'other'}, decision), null)
+  assert.equal(decisionAnchor({...study, account:{status:'outside_window'}}, decision), null)
+  assert.equal(decisionAnchor({...study, account:null}, decision), null)
   target.segment_id = 'old'
   assert.throws(() => verifyDecision(chart, decision), /参考价来源冲突/)
 })

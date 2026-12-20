@@ -51,7 +51,7 @@ export function archiveMatchesRecompute(
 
 export function projectMarketReferenceChart(
   frames: readonly MarketAfterCloseFrame[], bars: readonly BarData[],
-  product: string, strategy: string, frequency: string, sourceRevision: string | null = null,
+  product: string, strategy: string, frequency: string, sourceRevision: string | null = null, includeArchiveMarkers = true,
 ) {
   const byTime = new Map<number, MarketAfterCloseFrame>()
   const ambiguous = new Set<number>()
@@ -98,6 +98,7 @@ export function projectMarketReferenceChart(
       }
       line.points.push({ time: bar.time, value })
     }
+    if (!includeArchiveMarkers) continue
     for (const action of frame.actions) {
       if ((action.calculation_segment_id && action.calculation_segment_id !== frame.calculation_segment_id)
         || (action.segment_id && action.segment_id !== frame.segment_id)

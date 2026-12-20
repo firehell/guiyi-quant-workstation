@@ -1,18 +1,13 @@
-"""Read-only reference and ordinary page estimates for the requested chart prefix."""
+"""Completed chart signals. Execution and PnL belong to the pinned Backtest Run."""
 
-from guiyi_quant.newow.fusion_reference import fusion_reference_comparison
-from guiyi_quant.newow.product_adapters import build_product_identity
-from guiyi_quant.newow.product_contracts import ProductStrategy, FeatureRuntimeStatus
-from guiyi_quant.newow.product_identity import reference_model_version
-from guiyi_quant.newow.reference_statistics import PerformanceWindow
-from guiyi_quant.newow.reference_trades import ReferenceTradeProjector
+from dataclasses import dataclass
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
+from guiyi_quant.newow.historical_path import build_historical_path
 from guiyi_quant.newow.escape_d123 import calculate_escape_series
 from guiyi_quant.newow.profile import NEWOW_TREND_D1_PAGE_V2
 from guiyi_quant.newow.subplots import calculate_zhaoyao_mirror
-
-from .page_performance_adapter import project_page_performance
-from .product_reader import ResolvedPerformanceWindow
 
 
 def _risk_hits(frames, reduce_ends):
@@ -46,87 +41,104 @@ def _risk_hits(frames, reduce_ends):
     return list(hits.values())
 
 
-def project_chart_study(replay, read, cutoff, anchor, *, fusion, replay_strategy, cancelled, reduce_ends):
+def project_chart_study(replay, cutoff, anchor, *, fusion, reduce_ends):
     """Same owner and cutoff as the chart. Never infer a trade from the visible slice."""
     identity = replay.identity
     end = anchor.bar.bar
     if replay.frames[-1].bar != anchor.bar or not end.observation_eligible or end.bar_end > cutoff:
         return None
-    since, through = read.display_window.since, end.trading_day
-    versions = {identity.strategy: replay}
-    entry = None
-    if fusion:
-        peer = replay_strategy(
-            build_product_identity(identity.product, ProductStrategy.OSCILLATION, identity.frequency,
-                                   input_quality_policy=identity.input_quality_policy),
-            read.replay_bars, lifecycle_evidence=read.lifecycle_evidence,
-            data_interruptions=read.data_interruptions, cancelled=cancelled,
-        )
-        if not peer.frames or peer.frames[-1].availability.status is not FeatureRuntimeStatus.READY:
-            return None
-        versions[ProductStrategy.OSCILLATION] = peer
-        comparison = fusion_reference_comparison(
-            replay, peer, read.boundaries, read.data_interruptions, PerformanceWindow(since, through, cutoff),
-            selected_mode="closed", record_limit=1,
-        )
-        version = comparison["reference_model_version"]
-        rows = comparison["items"]
-        closed = [{key: row[key] for key in (
-            "reference_trade_id", "physical_contract", "segment_id", "calculation_segment_id",
-            "entry_source", "entry_bar_end", "entry_reference_price", "exit_source", "exit_bar_end",
-            "exit_reference_price", "reference_return_pct",
-        )} for row in reversed(comparison["curve"])]
-        if rows and rows[0]["status"] == "OPEN":
-            row = rows[0]
-            if (row["physical_contract"], row["segment_id"], row["calculation_segment_id"]) != (
-                end.physical_contract, end.segment_id, anchor.bar.calculation_segment_id
-            ):
-                return None
-            if row["mark_bar_end"] != end.bar_end.isoformat():
-                return None
-            entry = {k: row[k] for k in ("entry_signal_id", "entry_bar_end", "entry_reference_price",
-                                          "entry_source", "mark_bar_end", "mark_change_pct")}
-    else:
-        version = reference_model_version(identity)
-        projection = ReferenceTradeProjector().project(
-            replay, read.boundaries, cutoff, data_interruptions=read.data_interruptions,
-        )
-        closed = [
-            dict(reference_trade_id=t.reference_trade_id, physical_contract=t.physical_contract,
-                 segment_id=t.segment_id, calculation_segment_id=t.calculation_segment_id,
-                 entry_source=identity.strategy.value, entry_bar_end=t.entry_bar_end.isoformat(),
-                 entry_reference_price=format(t.entry_reference_price, "f"),
-                 exit_source=identity.strategy.value, exit_bar_end=t.exit_bar_end.isoformat(),
-                 exit_reference_price=format(t.exit_reference_price, "f"),
-                 reference_return_pct=format(t.reference_return_pct, "f"))
-            for t in reversed(projection.trades)
-            if t.status.value == "CLOSED" and since <= t.entry_trading_day <= through
-        ]
-        opened = [t for t in projection.trades if t.status.value == "OPEN"]
-        if len(opened) > 1:
-            return None
-        if opened:
-            trade = opened[0]
-            if (trade.physical_contract, trade.segment_id, trade.calculation_segment_id) != (
-                end.physical_contract, end.segment_id, anchor.bar.calculation_segment_id
-            ):
-                return None
-            if trade.mark_bar_end != end.bar_end or trade.mark_change_pct is None:
-                return None
-            entry = dict(mark_bar_end=trade.mark_bar_end.isoformat(), mark_change_pct=format(trade.mark_change_pct, "f"),
-                         entry_signal_id=trade.entry_signal_id, entry_bar_end=trade.entry_bar_end.isoformat(),
-                         entry_reference_price=str(trade.entry_reference_price), entry_source=identity.strategy.value)
-        if (anchor.main_state.value in ("BUILD", "HOLD")) != bool(entry):
-            return None
-    page = project_page_performance(
-        read, identity, ResolvedPerformanceWindow(since, through, through, cutoff),
-        fusion=fusion, replays=versions, selected_mode="ordinary",
-    )
-    ordinary = page["ordinary"]
-    return dict(version="newow_chart_study_v1", executable=False, reference_model_version=version,
+    first = anchor.bar
+    for frame in reversed(replay.frames):
+        item = frame.bar
+        if (not item.bar.observation_eligible or item.calculation_segment_id != anchor.bar.calculation_segment_id
+                or item.bar.physical_contract != end.physical_contract or item.bar.segment_id != end.segment_id):
+            break
+        first = item
+    return dict(version="newow_chart_study_v2", executable=False,
                 guard_version="newow_signal_guard_v3532_v1", risk_hits=_risk_hits(replay.frames, reduce_ends),
                 strategy="dual_fusion" if fusion else identity.strategy.value, frequency=identity.frequency.value,
                 physical_contract=end.physical_contract, segment_id=end.segment_id,
                 calculation_segment_id=anchor.bar.calculation_segment_id, bar_end=end.bar_end.isoformat(),
-                entry=entry, closed=closed, since=since.isoformat(), through=through.isoformat(), page_version=page["version"],
-                ordinary=ordinary["summary"] if ordinary else None)
+                since=first.bar.trading_day.isoformat(), first_end=first.bar.bar_end.isoformat(),
+                through=end.trading_day.isoformat())
+
+
+@dataclass(frozen=True, eq=False)
+class WorkstationPath:
+    """Request-local input. Never reuse a path across Run or chart snapshots."""
+    study: dict | None
+    bars: tuple
+    account: dict | None
+
+    @property
+    def cache_key(self):
+        study, account = self.study or {}, self.account or {}
+        return ("native_fills_v1", study.get("strategy"), study.get("frequency"), study.get("bar_end"),
+                study.get("physical_contract"), study.get("segment_id"), study.get("calculation_segment_id"),
+                study.get("first_end"), account.get("status"), account.get("source"),
+                account.get("run_id"), account.get("result_digest"))
+
+    def project(self, *, daily, weekly, cutoff, strategy, price_overrides, calendar_context, **_):
+        from .path_calendar import apply_path_date
+
+        account, study = self.account, self.study
+        empty = dict(version="guiyi_backtest_path_v1", reference_policy="native_fills", status="unavailable",
+                     reason="BACKTEST_SCOPE_UNAVAILABLE", buys=[], sells=[], background=[], eta=None, holding=False,
+                     current=None, target=None, cost=None, page_parity=False, executable=False)
+        if not account or account["status"] != "ready" or not study:
+            return empty
+        last = self.bars[-1]
+        contract, segment = last.bar.physical_contract, last.bar.segment_id
+        start = datetime.fromisoformat(study["first_end"])
+        if last.bar.bar_end != cutoff or not last.bar.observation_eligible:
+            return empty
+
+        def owned(other):
+            frames = [f for f in other.frames if f.bar.bar.observation_eligible and f.bar.bar.bar_end <= cutoff
+                      and (f.bar.bar.physical_contract, f.bar.bar.segment_id) == (contract, segment)] if other else []
+            return [f for f in frames if f.bar.calculation_segment_id == frames[-1].bar.calculation_segment_id]
+
+        def local(at):
+            return at.astimezone(ZoneInfo("Asia/Shanghai")).isoformat()
+
+        def sample(row):
+            if not row or row["contract"] != contract:
+                return None
+            entry, exit_leg = row["entry"], row["exit"]
+            opened = datetime.fromisoformat(entry["at"])
+            if opened < start:
+                return None
+            result = dict(buyDate=local(opened), buyTradingDay=entry["day"], buyPrice=entry["price"])
+            if exit_leg:
+                result.update(sellDate=local(datetime.fromisoformat(exit_leg["at"])),
+                              sellTradingDay=exit_leg["day"], sellPrice=exit_leg["price"])
+            return result
+
+        trades = [item for row in reversed(account["closed"]) if (item := sample(row))]
+        opened = sample(account["opened"])
+        if account["opened"] and not opened:
+            return empty
+        dates = [local(item.bar.bar_end) for item in self.bars if item.bar.bar_end >= start]
+        daily_dates = [f.bar.bar.trading_day.isoformat() for f in owned(daily)]
+        weekly_signals = [dict(date=local(a.bar_end), type="buy" if a.kind.value == "BUILD" else "sell")
+                          for f in owned(weekly) for a in f.actions if a.kind.value in ("BUILD", "CLEAR")
+                          and strategy != "fusion"]
+        path = build_historical_path(
+            trades=trades, open_reference=opened, unified_trueup=True, kline_dates=dates, daily_dates=daily_dates,
+            period=study["frequency"], today=local(cutoff)[:10], trading_day=study["through"],
+            current=str(last.bar.close), target=price_overrides["target"], cost=price_overrides["cost"],
+            weekly_signals=weekly_signals,
+        )
+        path.update(version=empty["version"], reference_policy=empty["reference_policy"])
+        if path["status"] == "ready":
+            apply_path_date(path, calendar_context, last.bar.trading_day)
+        path["source"] = dict(
+            run_id=account["run_id"], result_digest=account["result_digest"], source=account["source"],
+            physical_contract=contract, segment_id=segment, calculation_segment_id=last.calculation_segment_id,
+            frequency=study["frequency"], bar_end=local(cutoff), as_of=local(cutoff), strategy=strategy,
+            trading_day=study["through"], snapshot_trading_day=study["through"],
+            calendar_identity=(calendar_context or {}).get("identity"),
+            price_source="canonical_channel_not_private_batch",
+            background_status="ready" if path["background"] else "unavailable",
+        )
+        return path

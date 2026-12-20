@@ -17,10 +17,10 @@ export function changeCondition(r: BasisDecision) {
   }
 }
 
-// The anchor follows the selected strategy's reference position, never a broker position.
+// The anchor follows the selected strategy's pinned backtest position, never a broker position.
 export function decisionAnchor(study: ChartStudy | null | undefined, decision: NewowDecisionV2 | null) {
-  if (!study || !decision?.prices) return null
-  const target = !!study.entry
+  if (study?.account?.status !== 'ready' || !decision?.prices) return null
+  const target = !!study.account.opened
   const source = target ? decision.prices.shared.target : decision.prices.shared.absorb
   if (!source || !source.display_value || !(Number(source.display_value) > 0) ||
       source.physical_contract !== study.physical_contract || source.segment_id !== study.segment_id ||
