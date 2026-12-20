@@ -1,7 +1,7 @@
 # 苏冰 15 品种共享 Paper 模型
 
-新范围采用 15 品种共享资金组合。`/research/subing-decision` 显示持续模型和按登记结果原范围读取的历史回放。
-独立 JM、旧 14 品种与旧 16 品种的 run、不可变事件、研究结果、资金和持仓保留原归属。旧 16 品种仍在运行时，由原发布副本保留其仓位与退出义务。
+现役模型是 15 品种共享资金组合。`/research/subing-decision` 显示持续模型及按登记结果原范围读取的历史回放。
+独立 JM 开发模型及旧 14、16 品种组合的运行入口已退役。旧 run、不可变事件、研究结果、资金和持仓保留原归属。
 本模型只读取既有 completed ObservationStream，不新增 Market 订阅、Alert Scope、通知或 Broker 订单，始终 `auto_order=false`。
 快期历史证据按退役前身份保留。苏冰共享 Paper 使用独立账户、资金、仓位、成交与策略记录。
 
@@ -88,3 +88,15 @@ PYTHONPATH=.:services/quant-api:packages/quant-core services/quant-api/.venv/bin
 
 15 品种的 OOS、自然成交、跨日与长期运行各需对应的新证据。
 实际启动、自然信号/成交和待验事项只记录在 `STATUS.md`。
+
+## 15 品种组合历史回放
+
+在仓库根目录显式指定已冻结的 15 品种执行事实和新输出路径。命令经 MarketDataService
+只读核对同物理合约的行情、交易时段与证据，随后生成带输入和源码哈希的回放原件。
+
+```sh
+PYTHONPATH=.:services/quant-api:packages/quant-core services/quant-api/.venv/bin/python \
+  -m scripts.research.subing_portfolio_replay --facts-dir /absolute/frozen/facts --output /absolute/new/result.json
+```
+
+工作台读取独立登记的结果和 SHA。缺少任一品种的必要事实时保留缺口。

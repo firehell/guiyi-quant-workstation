@@ -1,0 +1,24 @@
+{
+  "version": "lms405-early-protection-holdout-july-sensitivity-v1",
+  "frozen_at": "2026-11-28T22:21:57+08:00",
+  "rule_sha256": "fec2f637ed661644c38ca3cb85706c3118ce7c6b2da97147d8081181d545c4b4",
+  "scope": "Two different physical-contract windows with archived explicit long protection for an original short, selected before reading their market outputs. The later archive provides endpoints but does not prove the endpoint content was available at the claimed pre-open plan timestamp. Both remain ineligible for author-action scoring.",
+  "cases": [
+    {
+      "contract": "FG2609",
+      "trading_day": "2026-07-08",
+      "start": "2026-07-07T21:00:00+08:00",
+      "band": ["957", "960"],
+      "source_id": "S5318448139471722",
+      "earlier_plan_url": "https://card.weibo.com/article/m/show/id/2309405318094196441094"
+    },
+    {
+      "contract": "SA2609",
+      "trading_day": "2026-07-10",
+      "start": "2026-07-09T21:00:00+08:00",
+      "band": ["1079", "1087"],
+      "source_id": "S5319173366613171",
+      "earlier_plan_url": "https://weibo.com/ttarticle/p/show?id=2309405318822717685898"
+    }
+  ]
+}

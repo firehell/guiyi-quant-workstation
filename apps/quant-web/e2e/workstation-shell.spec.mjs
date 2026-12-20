@@ -426,6 +426,28 @@ test('research links retain the selected run and case without starting a task', 
   expect(writes).toEqual([])
 })
 
+test('trade journal retains the selected week through reload and browser history', async ({ page }) => {
+  await mockSources(page)
+  await page.goto('/trade-journal?day=2026-11-26')
+  const reviews = page.getByRole('button', { name: '日周复盘', exact: true })
+  await reviews.click()
+  await expect(reviews).toHaveAttribute('aria-pressed', 'true')
+  const dayUrl = page.url()
+  await page.getByRole('button', { name: '交易周', exact: true }).click()
+  await expect(page).toHaveURL(url => url.searchParams.get('tab') === 'reviews'
+    && url.searchParams.get('day') === '2026-11-26' && url.searchParams.get('period') === 'week')
+  await page.reload()
+  await expect(reviews).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: '交易周', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByText('周起始 2026-11-23')).toBeVisible()
+  await expect(page.getByLabel('选择日期')).toHaveValue('2026-11-26')
+  await page.goBack()
+  await expect(page).toHaveURL(dayUrl)
+  await expect(reviews).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: '交易日', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByLabel('选择日期')).toHaveValue('2026-11-26')
+})
+
 test('operations keeps verified coverage and task links when other sources fail', async ({ page }) => {
   const bar = minute => `2026-11-27T14:${minute}:00+08:00`
   let backtestReads = 0

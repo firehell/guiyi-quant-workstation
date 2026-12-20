@@ -78,10 +78,10 @@ export default defineConfig(({ mode, command }) => {
       },
     },
     server: {
-      host: candidate ? '127.0.0.1' : '0.0.0.0',
-      port: candidate ? candidatePreviewWebPort(candidateOrigin) : 5173,
-      strictPort: candidate,
-      proxy: candidate ? candidatePreviewProxy(candidateOrigin) : {
+      host: candidate || useLocalMarket ? '127.0.0.1' : '0.0.0.0',
+      port: candidate ? candidatePreviewWebPort(candidateOrigin) : useLocalMarket ? 5175 : 5173,
+      strictPort: candidate || useLocalMarket,
+      proxy: candidate ? candidatePreviewProxy(candidateOrigin) : useLocalMarket ? {} : {
         '/api': {
           target: apiProxyTarget,
           changeOrigin: true,

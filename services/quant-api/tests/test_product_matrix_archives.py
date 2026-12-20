@@ -49,3 +49,25 @@ def test_actual_shared_and_paper(client):
     assert data["comparison"] and data["overlap"] and data["attribution"]
     paper = client.get(URL + "/paper")
     assert paper.status_code == 200 and paper.json()["days"]
+
+
+def test_stress_baseline_traceability():
+    from app.research_center.htdy_portfolios import project, NATIVE
+    from scripts.research.sprint_stress import positions, OUT, ROOT, plan
+    import re
+
+    keys = re.findall(
+        r"^DONE (A[123]) ([a-f0-9]{64})$",
+        (OUT / "stress.log").read_text().split("PLAN ")[-1],
+        re.M,
+    )
+    assert len(keys) >= 2
+    identities = set()
+    for i in range(2):
+        label, uid = keys[i]
+        report = project(ROOT / "output", label, uid, NATIVE)
+        assert report["config"] == plan()[i][1]
+        trades = positions(report, identities)
+        assert sum(trades.values()) == report["net"]
+        assert len(report["days"]) == 726
+    assert len(identities) == 1

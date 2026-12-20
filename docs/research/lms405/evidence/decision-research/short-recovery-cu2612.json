@@ -1,0 +1,56 @@
+{
+  "version": "lms405-short-recovery-input-v1",
+  "contract": "CU2612",
+  "trading_day": "2026-11-12",
+  "session": "DAY",
+  "start": "2026-11-12T13:30:00+08:00",
+  "cutoff_exclusive": "2026-11-12T14:05:00.000002+08:00",
+  "request_expires_at": "2026-11-12T14:05:00.000002+08:00",
+  "plans": [
+    {
+      "purpose": "RECOVER_ORIGINAL_SHORT",
+      "kind": "RESEARCH_ASSUMPTION",
+      "evidence": "独立条件计划，近沿采用前一交易日物理实月日线收盘。无作者计划或历史运行版本。",
+      "revision": {
+        "contract": "CU2612",
+        "id": "cu2612-20261112-short-recovery-assumption",
+        "published_at": "2026-11-11T18:00:00+08:00",
+        "known_at": "2026-11-11T18:00:00+08:00",
+        "source": "RQData Canonical MDS CU2612 2026-11-11 1d close; short-recovery-enrollment.json",
+        "operations": ["RECOVER_ORIGINAL"],
+        "expires_at": "2026-11-12T15:00:00+08:00"
+      },
+      "recovery": {
+        "endpoint": "NEAR",
+        "edge": "105820",
+        "price_policy": "FRESH_IN_SEGMENT",
+        "shape_minutes": [1, 5]
+      }
+    }
+  ],
+  "preimage": {
+    "kind": "RESEARCH_ASSUMPTION",
+    "evidence": "假设两单位原空、同目的保护多两单位以及另有归属的独立 M 多一单位均未变动，初始锁和前像在窗口前可知。",
+    "book": {
+      "contract": "CU2612",
+      "episode": "cu2612-20261112-conditional-short-lock",
+      "direction": "SHORT",
+      "known_at": "2026-11-11T18:00:00+08:00",
+      "original": "2",
+      "protection": "2",
+      "counter_m": "1",
+      "attempt": 1
+    }
+  },
+  "signal_rule": {
+    "version": "lms405-short-recovery-v1",
+    "source": "既有 LMS KeyBar 研究近似与 plan-driven RECOVER_ORIGINAL 的价位政策，见 short-recovery-enrollment.json",
+    "author_version": "UNVERIFIED"
+  },
+  "selection": {
+    "materialized_before_target_read": "2026-11-29T22:26:14+08:00",
+    "enrollment_sha256": "e9e55a9e64431e0e838ae2e2e228e892609c0553b971e6d31f7840f1f4877d80",
+    "anchor_request": {"contract": "CU2612", "frequency": "1d", "trading_day": "2026-11-11", "bar_end": "2026-11-11T15:00:00+08:00"},
+    "anchor_canonical_bar_sha256": "ef584fb628e0c48d93f37aed34ab7bc64e3397e316a5ec09f7db81c23304e42d"
+  }
+}

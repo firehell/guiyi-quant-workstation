@@ -1,0 +1,26 @@
+{
+  "version": "lms405-early-protection-holdout-v1",
+  "frozen_at": "2026-11-28T22:19:17+08:00",
+  "development": "JM2701 2026-10-22/23, SH2701 2026-10-27, V2609 2026-04-27 and the twelve P4 October opening pairs",
+  "holdout": {
+    "plan_publication_dates_shanghai": ["2026-11-26", "2026-11-27"],
+    "source_category": "01-VPLUS每日复盘",
+    "universe": "Every archived author VPLUS plan published on those dates, screen every explicitly named physical contract section before reading action outcomes",
+    "windows": "First 35 minutes of the next applicable night opening on the plan publication date, based on the verified physical-contract session calendar. Missing coverage stays missing."
+  },
+  "rule": {
+    "preimage": "Original short greater than zero, no existing protection or independent M. Requires same-version attributed preimage before admitting an author action comparison.",
+    "band": "An explicitly assigned long protective band for the original short, in the latest applicable pre-open plan. Generic resistance, bullish trial areas and retrospectively described revisions are excluded.",
+    "candidate": "Earliest contiguous completed long 1m->1m or 5m->1m strict confirmation, with confirmation close below the lower band endpoint and no prior completed overlap in the opening segment. Shape start must be after plan and preimage were knowable.",
+    "regular_only_control": "Earliest same confirmation whose close is inside the band, inclusive.",
+    "output": "Only a protection candidate while the event is fresh. Author-action admission requires a separate contemporaneous permission or action label, and missing evidence remains unknown.",
+    "tie_break": "Regular candidate first on equal availability."
+  },
+  "falsification": {
+    "early_sufficiency": "Author explicitly waited throughout the candidate interval with matched current 4.0.5 plan, clear unprotected original short, and no disclosed pause or different trigger period.",
+    "early_necessity": "Author explicitly established fresh protection before band contact in that window with matched plan and preimage, but neither frozen confirmation existed before action.",
+    "time_only": "A later protection report without event clock or leg lineage can constrain compatibility but cannot score either directional error."
+  },
+  "denominators": ["screened contract-plan rows", "admitted action comparisons", "scoreable approved/timestamped actions or explicit wait interval", "unknown author action rows"],
+  "baseline": "Near405 v1 remains frozen"
+}

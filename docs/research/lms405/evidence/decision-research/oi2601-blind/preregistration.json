@@ -1,0 +1,91 @@
+{
+  "registration_version": "oi2601-20251113-night-blind-v1",
+  "preregistered_at": "2026-12-01T10:43:25+08:00",
+  "baseline_git": "2d5356ab9d0e51d488c1108e4b8cdb1c7f78c228",
+  "selection": {
+    "contract": "OI2601",
+    "physical_exchange": "CZCE",
+    "source_alias": "OI601",
+    "sequence": "按已冻结研究语料的合约词匹配排重；本地 CJ2701 无可核同月仓图，CF2701 的策略版本无法连到 4.0.5 前像，11 月 26 日 4.0.5 持仓表的合约均已有研究引用。优先采用协调会话提供的首个未使用且同时获证的同版原腿及保护腿事前案例 OI2601。",
+    "dedup_scope": "基线及所有本地可见 Git 历史中 scripts/research、docs/research/lms405、packages/quant-core/guiyi_quant/lms405、services/quant-api/tests/lms405 对 OI2601/OI601 的独立词匹配。来源档案、实验输出和不可见研究不作为此排重结论的全面证明。",
+    "source_cutoff_exclusive": "2025-11-13T21:00:00+08:00",
+    "next_candidate_only_if": "缺事前原始证据或缺严格实月覆盖；揭盲后不得按结果换样。"
+  },
+  "sources": {
+    "plan": {
+      "id": "2309405232572552052849",
+      "url": "https://weibo.com/ttarticle/p/show?id=2309405232572552052849",
+      "publisher_post": "https://weibo.com/1885745060/QdFmmzJIe",
+      "published_at": "2025-11-13T17:26:15+08:00",
+      "original_extract_sha256": "31960ccc3112aa3b7348fe880520c5e1ca9750b14dd7eec24c41025790bcb90e",
+      "facts": "OI2601 多头趋势。收盘为防低开而锁；若不低开，计划继续解锁做多；高开可攻可守，原文没有自动解锁价或精确时间。9953–9973 是已完成的上一强侧节点，后用作弱侧抵抗边界。9995–10025 是新强侧预期节点，10032–10039 是特别强目标。",
+      "historical_edit_revision": "未独立证明"
+    },
+    "same_contract": {
+      "url": "https://weibo.com/1885745060/QdF7PaTu7",
+      "published_at": "2025-11-13T16:50:59+08:00",
+      "image": "prior-plan-figure.jpg",
+      "sha256": "18ef864b64d70894ebc91d83684985f010715233ca89bd6a05f1946bbde36de8",
+      "facts": "同一合约收盘前为防低开锁定原多，未见编辑标记。日期和版本由同日持仓日志交叉支持。"
+    },
+    "locked_position": {
+      "url": "https://weibo.com/1885745060/QdErboLe5",
+      "published_minute": "2025-11-13T15:05:00+08:00",
+      "image": "position-before.jpg",
+      "sha256": "a76ef195a15fc73a4b9304d7c5a34f415ca58da7aacc4767b185a27c3608693d",
+      "facts": "OI601 多30、今0、开均9557.4、持均9804；空30、今30、开均和持均9982。页面有已编辑标记。以16:50的独立回述保守确认前像，不凭编辑帖断言精确动作时点。"
+    },
+    "morning_version_link": {
+      "url": "https://weibo.com/1885745060/QdCtCiXKL",
+      "published_minute": "2025-11-13T10:05:00+08:00",
+      "image": "morning-position.jpg",
+      "sha256": "f80159b045d4a55d227bf451ece4dc8bf3291cb6db920d6eb7197b3227e276cd",
+      "facts": "明确 4.0.5 持仓。账户标识未见，后续须核持仓连续性。"
+    }
+  },
+  "window": {
+    "trading_day": "2025-11-14",
+    "day_close_reference_trading_day": "2025-11-13",
+    "start": "2025-11-13T21:00:00+08:00",
+    "split_exclusive": "2025-11-13T22:00:00.000002+08:00",
+    "cutoff_exclusive": "2025-11-13T23:00:00.000002+08:00",
+    "planned_checkpoints": ["21:05", "21:15", "21:30", "22:00", "22:30", "23:00"],
+    "definition": "一段连续夜盘逐分钟评估。按上一根已收 1m 的端点划分 21:01–22:00 与 22:01–23:00 两个等长时段，第二段延续条件前像；盘后若证实前像早已变动，从首次可证动作后右删失。",
+    "reveal_bounded_to": "允许读取所登记夜盘内作者原帖、图片及 23:30 前仅回述对应夜盘的收盘记录。任何次日行动均不纳入。"
+  },
+  "replay": {
+    "book": {
+      "contract": "OI2601",
+      "episode": "OI2601-20251113-defensive-lock",
+      "direction": "LONG",
+      "known_at": "2025-11-13T16:51:00+08:00",
+      "original": "30",
+      "protection": "30",
+      "counter_m": "0",
+      "attempt": 1
+    },
+    "revision": {
+      "contract": "OI2601",
+      "id": "A5232572552052849",
+      "published_at": "2025-11-13T17:26:15+08:00",
+      "known_at": "2025-11-13T17:27:00+08:00",
+      "source": "https://weibo.com/ttarticle/p/show?id=2309405232572552052849",
+      "operations": ["RECOVER_ORIGINAL"],
+      "expires_at": "2025-11-13T23:00:00.000002+08:00"
+    },
+    "quantity": "30",
+    "recovery_band_hypothesis": ["9953", "9973"],
+    "near_edge": "9953",
+    "band_role": "本研究用上一节点的近端作支撑/恢复代理，来源给出了价带但没有把 9953 或 9973 定义为解锁价。新强侧的 9995–10025 仅是目标，不能代入恢复规则。",
+    "profiles": {"primary": [1, 1], "sensitivity": [5, 1]},
+    "price_rule": "冻结 FRESH_IN_SEGMENT，形态须发生在同段新穿越之后，确认时仍在近端之外且有至少两个连续收盘。发布和前像都须在窗口前严格可知，只使用 bar.end+1微秒 严格早于判断截止的资料。",
+    "gap_diagnostic": "使用夜盘首根有效1m开价与上一个日盘最后1m收价比较。相等或以上标为未低开。它只说明开盘价方向，不定义作者所说 GAP 的显著大小，也不单独产生候选。",
+    "candidate_lifetime": "冻结短恢复研究的一分钟上限，形态仅为未签名候选，报告模型继续锁定，禁止外部许可和成交推定。"
+  },
+  "scoring": {
+    "unit": "预登记的两个小时各占一个判断单位；可评分以该时段前仍有相同防御锁仓或其连续性有证为前提。两种形态周期是同一时段的主规则和敏感性检查。",
+    "author_action": "需要作者明确归属该实月和该夜盘的恢复动作；独立列同原多保留、保护空消失的持仓图证；只有来源时间区间约束时记录区间，时间覆盖两小时且不能缩窄时不硬分配。",
+    "author_wait": "需要作者明确表示该实月这段继续等待或主动保持锁仓。无帖、图缺失或只有前后双仓均不计。",
+    "prediction": "主轮有有效分钟恢复候选则记候选；全段没有则记等待。已见作者动作后冻结的反事实余段不评分。只有同版/同作用绑定和时间可归属的标签进入分母。单分钟没有作者当时许可不允许改变仓位，也不计真实成交或收益。"
+  }
+}

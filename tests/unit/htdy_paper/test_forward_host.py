@@ -456,14 +456,13 @@ def test_original_profile_resumes_only_ab_and_preserves_archive(tmp_path, monkey
     monkeypatch.setattr(h, "utc", lambda: f.now)
     with monkeypatch.context() as old:
         old.setattr(store, "GROUPS", store.ORIGINAL_GROUPS)
-        old.setattr(h, "GROUPS", store.ORIGINAL_GROUPS)
         old.setattr(h, "PROFILE", store.ORIGINAL_PROFILE)
         original = h.setup(root)
         prior = h.Forward(root, f, f, lambda: f.now)
         f.event("zn", "5m")
         f.now = T + 5 * SEC
         prior.step()
-        assert prior.db.execute("SELECT count(*) FROM observations WHERE status='WAIT'").fetchone()[0] == 2
+        assert len(prior.waiting()) == 2
         prior.db.close()
     with pytest.raises(ValueError, match="INACTIVE_FORWARD_GROUP_PENDING"):
         h.Forward(root, f, f, lambda: f.now)
@@ -471,7 +470,6 @@ def test_original_profile_resumes_only_ab_and_preserves_archive(tmp_path, monkey
     f.now += ONE
     with monkeypatch.context() as old:
         old.setattr(store, "GROUPS", store.ORIGINAL_GROUPS)
-        old.setattr(h, "GROUPS", store.ORIGINAL_GROUPS)
         prior = h.Forward(root, f, f, lambda: f.now)
         prior.step()
         for i in (2, 3):
@@ -491,3 +489,9 @@ def test_original_profile_resumes_only_ab_and_preserves_archive(tmp_path, monkey
     assert after["active_groups"] == ["A", "B"] and after["day"]["settled"]
     assert after["accounts"]["B"]["fills"] == 1
     assert all(p.read_bytes() == raw for p, raw in saved.items())
+
+
+@pytest.mark.parametrize("cmd", ["shared-init", "shared-run"])
+def test_retired_shared_host_cannot_launch(cmd):
+    with pytest.raises(ValueError, match="SHARED_FORWARD_RETIRED"):
+        h.main(cmd)

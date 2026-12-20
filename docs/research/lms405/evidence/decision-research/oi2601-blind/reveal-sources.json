@@ -1,0 +1,119 @@
+{
+  "seal_commit": "127f66fd4b066bf85018272ef690294231a9c8aa",
+  "seal_commit_at": "2026-12-01T10:46:51+08:00",
+  "reveal_enabled_at": "2026-12-01T10:47:04+08:00",
+  "author_timeline_capture_file_time": "2026-12-01T10:49:12+08:00",
+  "author_timeline": {
+    "author": "https://weibo.com/u/1885745060",
+    "local_source_sha256": "2f70606bb5752930b06d19b09dd89771562d5cfe54ae8a4dfb38dc5cdaacfeac",
+    "scope": "2025-11-13 21:00–23:30 上海时间；23:00 后仅用于记录对当夜的回述。",
+    "limitation": "可见作者时间流、原帖与可见互动，不能排除未索引、删除、受限内容。",
+    "rows": [
+      {
+        "at": "2025-11-13T22:03:33+08:00",
+        "post": "QdHaVB80Q",
+        "url": "https://weibo.com/1885745060/QdHaVB80Q",
+        "attachment_count": 0,
+        "reported_comment_count": 0,
+        "outcome": "未出现菜油动作或明确等待，预告发持仓"
+      },
+      {
+        "at": "2025-11-13T22:05:50+08:00",
+        "post": "QdHbQCVrN",
+        "url": "https://weibo.com/1885745060/QdHbQCVrN",
+        "attachment_count": 1,
+        "reported_comment_count": 0,
+        "outcome": "作者明确写菜油解锁，4.0.5 持仓图，仅原多30"
+      },
+      {
+        "at": "2025-11-13T22:09:37+08:00",
+        "post": "QdHdo97eA",
+        "url": "https://weibo.com/1885745060/QdHdo97eA",
+        "attachment_count": 0,
+        "reported_comment_count": 1,
+        "outcome": "鸡蛋和碳酸锂"
+      },
+      {
+        "at": "2025-11-13T22:11:57+08:00",
+        "post": "QdHekDjUg",
+        "url": "https://weibo.com/1885745060/QdHekDjUg",
+        "attachment_count": 0,
+        "reported_comment_count": 0,
+        "outcome": "PVC"
+      },
+      {
+        "at": "2025-11-13T22:20:01+08:00",
+        "post": "QdHhBy0xe",
+        "url": "https://weibo.com/1885745060/QdHhBy0xe",
+        "attachment_count": 0,
+        "reported_comment_count": 1,
+        "outcome": "鸡蛋及跨品种定位，无菜油当段动作"
+      },
+      {
+        "at": "2025-11-13T22:21:19+08:00",
+        "post": "QdHi8ohd6",
+        "url": "https://weibo.com/1885745060/QdHi8ohd6",
+        "attachment_count": 0,
+        "reported_comment_count": 1,
+        "outcome": "5.0 非夜盘品种展望"
+      },
+      {
+        "at": "2025-11-13T22:45:02+08:00",
+        "post": "QdHrLfM4g",
+        "url": "https://weibo.com/1885745060/QdHrLfM4g",
+        "attachment_count": 1,
+        "reported_comment_count": 2,
+        "outcome": "LC2601"
+      },
+      {
+        "at": "2025-11-13T23:08:40+08:00",
+        "post": "QdHBmrlRA",
+        "url": "https://weibo.com/1885745060/QdHBmrlRA",
+        "attachment_count": 1,
+        "reported_comment_count": 0,
+        "outcome": "作者称菜油相较一小时时报再锁，持仓图多30空30"
+      },
+      {
+        "at": "2025-11-13T23:10:37+08:00",
+        "post": "QdHC98r0Y",
+        "url": "https://weibo.com/1885745060/QdHC98r0Y",
+        "attachment_count": 1,
+        "reported_comment_count": 0,
+        "outcome": "晚安及次日安排，无菜油动作或明确等待"
+      }
+    ]
+  },
+  "source_edit_history": {
+    "plan_history_url": "https://card.weibo.com/article/m/history/list#/id=2309405232572552052849",
+    "plan_revisions": [
+      "2025-11-13T17:26+08:00",
+      "2025-11-13T17:27+08:00"
+    ],
+    "oi_section_ignore_whitespace_sha256": "6033884660fb7bc5f76c479a4c205a1fee10ec035c7569d795b21428aa680ada",
+    "morning_position_revision_times": [
+      "10:05",
+      "10:13",
+      "10:13"
+    ],
+    "locked_position_revision_times": [
+      "15:05",
+      "15:13"
+    ],
+    "position_images_unchanged_across_visible_revisions": true,
+    "same_contract_post_exact_published_at": "2025-11-13T16:50:25+08:00",
+    "registration_timestamp_note": "封存写作16:50:59，按发布分钟末保守录入；精确平台时间为16:50:25，16:51可知值与窗口不变。"
+  },
+  "scoring": {
+    "registered_hours": 2,
+    "scorable_author_hourly_labels": 0,
+    "hourly_correct": null,
+    "night_scope_directional_labels": 1,
+    "night_scope_recovery_hits": 0,
+    "night_scope_recovery_misses": 1,
+    "explicit_wait_labels_in_scope": 0,
+    "reported_relocks": 1,
+    "relocks_scored_under_recovery_seed": 0,
+    "direct_fill_evidence_samples": 0,
+    "precise_author_action_at": null
+  }
+}
