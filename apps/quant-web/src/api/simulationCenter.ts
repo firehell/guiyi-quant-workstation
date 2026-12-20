@@ -196,8 +196,7 @@ export const readNativeFillSample = (account: string, fill: string, signal: Abor
 export const readPortfolioCommit = (run: string, sequence: number, signal: AbortSignal) =>
   request.get<unknown, PortfolioCommit>(`/subing-portfolio/runs/${encodeURIComponent(run)}/commits/${sequence}`, { signal })
 
-export const paperGroups = ['A', 'B'] as const
-export const forwardGroups = [...paperGroups, 'FOUR644'] as const
+export const forwardGroups = ['FOUR644'] as const
 export type PaperGroup = typeof forwardGroups[number]
 interface PaperReturn { equity: string; net: string; return_pct: string }
 interface PaperCosts {
@@ -290,7 +289,43 @@ export interface ComparisonDay {
   fills?: DayDiff
   positions?: DayDiff
 }
+interface FourRisk {
+  daily: string | null
+  intraday: string | null
+  gaps: { day: string; reason: string; at?: string | null; contract?: string | null }[]
+}
+interface FourReportSide {
+  paired: { endpoints: number; signals: number; blocked: number; fills: number; commission: string; slippage: string } | null
+  cutoff: DailySide | null
+  risk: FourRisk | null
+}
+export interface ForwardReport {
+  target: number
+  through: string
+  paired: number
+  actual_fills: number
+  actual_endpoints: number
+  endpoints_by_product: Record<string, number>
+  missing: string[]
+  invalid: string[]
+  excluded: string[]
+  different: string[]
+  pending: string[]
+  mismatches: Record<'signals' | 'fills' | 'positions', number>
+  pnl_days: number
+  delta?: ComparisonDay['delta']
+  paper: FourReportSide
+  native: FourReportSide
+  risk_delta?: { daily: string | null; intraday: string | null }
+}
+export interface ForwardProgress {
+  days: number
+  paired: number
+  different: number
+  excluded: number
+  reports: ForwardReport[]
+}
 export function readFourComparison(signal: AbortSignal) {
-  return request.get<unknown, {account: string; run_id: string; capital: string; days: ComparisonDay[]}>(
+  return request.get<unknown, {account: string; run_id: string; capital: string; days: ComparisonDay[]; progress: ForwardProgress}>(
     '/simulations/htdy-paper/FOUR644/comparison', { signal })
 }

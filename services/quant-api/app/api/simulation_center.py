@@ -50,7 +50,7 @@ def four_comparison():
 
 
 @router.get("/htdy-paper/{group}")
-def paper_account(group: Literal["A", "B", "FOUR644"], before: Annotated[int | None, Query(gt=0)] = None,
+def paper_account(group: Literal["FOUR644"], before: Annotated[int | None, Query(gt=0)] = None,
                   include_example: bool = False):
     try:
         return {"version": SIMULATION_CENTER_VERSION, **read_paper(group, before, include_example=include_example)}

@@ -14,6 +14,8 @@ from guiyi_quant.htdy_paper.local import _restore
 
 from .htdy_attribution import explain
 from .htdy_forward_store import books, identity, open_db, safe_file, stamp
+from .htdy_drawdown import gap, journal_days, paper_minutes
+from .htdy_stages import activity, stages
 from .htdy_paper import _fills, _returns
 
 
@@ -23,8 +25,9 @@ def report_path(profile, day):
     return runtime_directory() / "htdy-four-daily" / profile["id"] / (day + ".json")
 
 
-def paper_days(root, profile, *, trace=None):
-    state, entries = books(root, profile)[FOUR].audit()
+def paper_days(root, profile, *, trace=None, minutes=None):
+    book = books(root, profile)[FOUR]
+    state, entries = book.audit()
     fills = defaultdict(list)
     for f in _fills(entries):
         fills[f["trading_day"]].append([f[k] for k in (
@@ -55,9 +58,24 @@ def paper_days(root, profile, *, trace=None):
                               positions=[[x["contract"], x["signed"], str(x["basis"])] for x in lots], signals=[])
     with closing(open_db(root, profile, readonly=True)) as db:
         db.execute("BEGIN")
-        days = list(db.execute("SELECT day,settled,qualified,issues FROM days ORDER BY day"))
+        days = list(db.execute("SELECT day,settled,qualified,issues,scope FROM days ORDER BY day"))
         require([x["day"] for x in days if x["settled"]] == list(marks)
                 and (not marks or str(state.settled_day) == next(reversed(marks))), "COMPARISON_WINDOW")
+        if minutes is not None and sum(d["settled"] and d["qualified"] for d in days) >= 60:
+            with localcontext() as ctx:
+                ctx.prec = 38
+                history = journal_days(entries)
+                prior = CAPITAL
+                complete_count = 0
+                for d in days:
+                    if not d["settled"]:
+                        continue
+                    day = d["day"]
+                    minutes[day] = paper_minutes(db, day, json.loads(d["scope"]), book.initial, prior, history[day])
+                    prior = D(marks[day]["equity"])
+                    complete_count += int(d["qualified"] and not json.loads(d["issues"]))
+                    if complete_count >= 120:
+                        break
         for row in db.execute(
             "SELECT o.day,o.source,o.signal,o.status,b.endpoint,b.symbol FROM observations o "
             "LEFT JOIN bars b ON o.source=b.source AND o.day=b.day AND b.period='60m' "
@@ -124,6 +142,27 @@ def read_native(profile, day, paper):
     return obj
 
 
+def minute_file(profile, day):
+    return report_path(profile, day).with_suffix(".minute.json")
+
+
+def read_minutes(profile, day, record):
+    """A missing sidecar can be supplied later without replacing the signed-off daily record."""
+    try:
+        path = safe_file(minute_file(profile, day))
+        require(path.stat().st_size < 8192, "COMPARISON_MINUTE_SIZE")
+        envelope = json.loads(path.read_bytes())
+        proof = envelope["record"]
+        require(envelope["sha256"] == checksum(proof) and proof["daily"] == checksum(record)
+                and record.get("minute_sha", proof["minute"]["sha256"]) == proof["minute"]["sha256"]
+                and re.fullmatch("[a-f0-9]{64}", proof["minute"]["sha256"]), "COMPARISON_MINUTE_BINDING")
+        return proof["minute"]
+    except FileNotFoundError:
+        return record.get("gap") or gap("缺少回测分钟原件")
+    except (OSError, ArithmeticError, TypeError, ValueError, LookupError):
+        return gap("回测分钟证据核验失败")
+
+
 def _join(row, paper, record, previous, trace=None):
     native = record["native"]
     prior = D(record["previous"])
@@ -142,8 +181,8 @@ def _join(row, paper, record, previous, trace=None):
 def read_comparison():
     root = runtime_directory() / "htdy-four-forward/accounts"
     profile = identity(root, four=True)
-    trace = {}
-    days, marks = paper_days(root, profile, trace=trace)
+    trace, minutes = {}, {}
+    days, marks = paper_days(root, profile, trace=trace, minutes=minutes)
     rows = []
     with localcontext() as ctx:
         ctx.prec = 38
@@ -156,13 +195,20 @@ def read_comparison():
             if not item["settled"]:
                 continue
             paper = marks[day]
-            row.update(paper=_side(paper, previous), status="PENDING")
+            row.update(paper=_side(paper, previous), status="PENDING",
+                       paper_activity=activity(paper), paper_minute=minutes.get(day))
             previous = D(paper["equity"])
             try:
                 record = read_native(profile, day, paper)
                 if record:
-                    row.update(_join(row, paper, record, last_native, trace))
+                    row.update(_join(row, paper, record, last_native, trace),
+                               native_activity=activity(record["native"]), native_minute=read_minutes(profile, day, record))
             except (ValueError, OSError, ArithmeticError, TypeError, LookupError, AttributeError):
                 row["status"] = "INVALID"
             last_native = D(row["native"]["equity"]) if row["native"] else None
-    return dict(account=FOUR, run_id=profile["id"], capital=str(CAPITAL), days=rows)
+    progress = stages(rows)
+    for row in rows:
+        for side in ("paper", "native"):
+            row.pop(side + "_minute", None)
+            row.pop(side + "_activity", None)
+    return dict(account=FOUR, run_id=profile["id"], capital=str(CAPITAL), days=rows, progress=progress)

@@ -1209,6 +1209,7 @@ def run(root, revision, *, four=False):
 
 def main(cmd, *pins):
     os.umask(0o077)
+    require(cmd not in {"init", "run", "preview-execution"}, "LEGACY_FORWARD_RETIRED")
     four = cmd.startswith("four-")
     if four:
         cmd = cmd.removeprefix("four-")
@@ -1224,9 +1225,6 @@ def main(cmd, *pins):
     require(not pins or cmd == "run", "FORWARD_COMMAND_INVALID")
     if cmd == "status":
         print(json.dumps(report(root, shared=shared, four=four), ensure_ascii=False))
-        return
-    if cmd == "preview-execution":
-        print(json.dumps(dict(current=execution_boundary(ROOT, utc()), target=INDEPENDENT)))
         return
     if shared and cmd == "probe":
         from scripts.research.shared_forward import probe

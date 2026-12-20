@@ -97,6 +97,17 @@ def test_four_fresh_book_restart_and_settle(tmp_path, monkeypatch):
     assert result["accounts"][FOUR]["fills"] == 1
     assert D(result["accounts"][FOUR]["previous_settlement"]) == 199972
     assert view.read_paper(FOUR)["run_id"] == profile["id"]
+    from app.simulation_center.htdy_drawdown import journal_days, paper_minutes
+    from contextlib import closing
+    import json
+
+    book = h.books(root, profile)[FOUR]
+    days = journal_days(book.audit()[1])
+    with closing(h.open_db(root, profile, readonly=True)) as db:
+        sessions = json.loads(db.execute("SELECT scope FROM days").fetchone()[0])
+        proof = paper_minutes(db, str(fixture.DAY), sessions, book.initial, D(200000), days[str(fixture.DAY)])
+        assert "reason" not in proof, proof
+        assert D(proof["low"]) == D("199972")
     from scripts.research.htdy_four_compare import compare
 
     expected = dict(result=dict(daily=[dict(day=str(fixture.DAY), after=dict(equity="199972", margin="12000"))],
@@ -122,17 +133,24 @@ def test_four_fresh_book_restart_and_settle(tmp_path, monkeypatch):
                     inputs={p: digest(packet) for p, packet in inputs.items()}))
     expected["result"]["daily"][0]["after"].update(positions={"EB2701": 2}, prices={"eb": ["20000"]},
                                                   equity="199970")
-    assert publish(root, expected, inputs) == publish(root, expected, inputs)
+    assert publish(root, expected, inputs, tmp_path / "test.json.gz") == publish(root, expected, inputs, tmp_path / "test.json.gz")
     row = daily.read_comparison()["days"][0]
     assert row["status"] == "DIFFERENCE" and row["delta"]["net"] == "2"
     assert row["signals"]["native"] == 4 and row["signals"]["paper"] == 1
     assert row["positions"]["native_only"] and row["fills"]["paper_only"]
     assert row["analysis"]["pending"] and row["analysis"]["findings"]
+    immutable = daily.report_path(profile, day).read_bytes()
+    proof = dict(high="200000", low="199970", drop=".00015", sha256="e"*64)
+    monkeypatch.setattr("scripts.research.htdy_four_compare.native_minutes", lambda *_: proof)
+    assert publish(root, expected, inputs, tmp_path / "test.json.gz")["minute"] == proof
+    assert daily.report_path(profile, day).read_bytes() == immutable
+    assert "reason" in daily.read_minutes(profile, day, {"run_id": "foreign"})
+    assert publish(root, expected, inputs, tmp_path / "test.json.gz")["minute"] == proof
     expected["run_id"] = "b"*64
     with pytest.raises(ValueError, match="CONFLICT"):
-        publish(root, expected, inputs)
+        publish(root, expected, inputs, tmp_path / "test.json.gz")
     inputs["eb"]["signals"].clear()
     with pytest.raises(ValueError, match="SOURCE"):
-        publish(root, expected, inputs)
+        publish(root, expected, inputs, tmp_path / "test.json.gz")
     daily.report_path(profile, day).write_text("{}")
     assert daily.read_comparison()["days"][0]["status"] == "INVALID"

@@ -6,12 +6,13 @@ import gzip
 from hashlib import sha256
 import json
 from pathlib import Path
-import sys
 import argparse
 import os
 from tempfile import NamedTemporaryFile
 
-from app.simulation_center.htdy_daily import binding, checksum, paper_days, report_path, read_native, read_comparison
+from app.simulation_center.htdy_drawdown import native_minutes
+from app.simulation_center.htdy_daily import (binding, checksum, minute_file, paper_days, read_minutes,
+                                                   report_path, read_native, read_comparison)
 from guiyi_quant.htdy_paper.journal import canonical, private_parent
 
 from app.backtest_center.codec import digest
@@ -146,7 +147,18 @@ def native_day(raw, inputs, profile):
                 positions=[[c, qty, after["prices"][product(c)][0]] for c, qty in sorted(after["positions"].items())])
 
 
-def publish(root, raw, inputs):
+def _publish_once(path, record):
+    with NamedTemporaryFile(dir=path.parent) as temp:
+        temp.write(canonical(dict(record=record, sha256=checksum(record))).encode())
+        temp.flush()
+        os.fsync(temp.fileno())
+        try:
+            os.link(temp.name, path)
+        except FileExistsError:
+            pass
+
+
+def publish(root, raw, inputs, run_path):
     profile = identity(root, four=True)
     daily = raw["result"]["daily"]
     day = daily[-1]["day"]
@@ -157,20 +169,25 @@ def publish(root, raw, inputs):
     record = dict(binding=binding(profile, day, paper), run_id=raw["run_id"],
                   previous=daily[-2]["after"]["equity"] if len(daily) > 1 else str(CAPITAL),
                   native=native_day(raw, inputs, profile))
+    if "minute_sha" in raw["result"]:
+        record["minute_sha"] = raw["result"]["minute_sha"]
+    # The sibling stream belongs to this exact Run. Summaries are immutable with the daily record.
+    scope = json.loads(next(d["scope"] for d in days if d["day"] == day))
+    minute_path = run_path.with_suffix("").with_suffix(".minutes.gz")
+    minute = native_minutes(minute_path, raw["result"], scope, datetime.fromisoformat(profile["activated"]))
     path = report_path(profile, day)
     private_parent(path, create=True)
-    with NamedTemporaryFile(dir=path.parent) as temp:
-        temp.write(canonical(dict(record=record, sha256=checksum(record))).encode())
-        temp.flush()
-        os.fsync(temp.fileno())
-        try:
-            os.link(temp.name, path)
-        except FileExistsError:
-            pass
-    require(read_native(profile, day, paper) == record, "COMPARISON_CONFLICT")
+    first = dict(record, gap=minute) if "reason" in minute else record
+    _publish_once(path, first)
+    persisted = read_native(profile, day, paper)
+    require(persisted and {k: v for k, v in persisted.items() if k != "gap"} == record, "COMPARISON_CONFLICT")
+    if "reason" not in minute:
+        _publish_once(minute_file(profile, day), dict(daily=checksum(persisted), minute=minute))
+        require(read_minutes(profile, day, persisted) == minute, "COMPARISON_MINUTE_CONFLICT")
+    minute = read_minutes(profile, day, persisted)
     row = next(x for x in read_comparison()["days"] if x["day"] == day)
     require(row.get("run_id") == raw["run_id"], "COMPARISON_READBACK")
-    return dict(day=day, run=raw["run_id"], saved=True, status=row["status"], analysis=row["analysis"])
+    return dict(day=day, run=raw["run_id"], saved=True, minute=minute, status=row["status"], analysis=row["analysis"])
 
 
 if __name__ == "__main__":
@@ -189,5 +206,5 @@ if __name__ == "__main__":
         report["forward"] = compare(root, raw)
         if args.publish:
             with gzip.open(args.publish) as stream:
-                report["comparison"] = publish(root, raw, json.load(stream))
+                report["comparison"] = publish(root, raw, json.load(stream), path)
     print(json.dumps(report, default=str))

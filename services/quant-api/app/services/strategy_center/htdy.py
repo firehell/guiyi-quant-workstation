@@ -7,7 +7,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.runtime_handover import runtime_directory
-from app.runtime_htdy_identity import current_policies, running_owner_matches
+from guiyi_quant.htdy_paper import FOUR
+from guiyi_quant.htdy_paper.execution import INDEPENDENT
 from app.simulation_center.htdy_forward_store import identity, safe_file
 from app.simulation_center.htdy_paper import read_paper
 from guiyi_quant.htdy_execution import FORMULA_VERSION, POLICY_VERSION
@@ -35,12 +36,34 @@ def overview():
     }
 
 
+def running_owner_matches(directory, heartbeat):
+    from app.runtime_bindings import _git
+    from app.runtime_market_cohort_host import _pid_has_lock
+    from app.runtime_retention import (
+        FOUR_FORWARD_LABEL, _read_standalone_launchd, _simulation_paths, _standalone_loaded_definition,
+    )
+
+    output = _read_standalone_launchd(FOUR_FORWARD_LABEL, root=directory)
+    if not output:
+        return False
+    args, env, paths = _standalone_loaded_definition(FOUR_FORWARD_LABEL, output)
+    working = paths.get("working directory")
+    pids = re.findall(r"^\tpid = (\d+)$", output, re.M)
+    if not working or not Path(working).is_absolute() or len(pids) != 1 or len(args) != 5:
+        return False
+    _simulation_paths(FOUR_FORWARD_LABEL, args, working, env, Path.home())
+    pid = int(pids[0])
+    return (type(heartbeat.get("pid")) is int and heartbeat["pid"] == pid > 0
+            and heartbeat["revision"] == _git(Path(working), "rev-parse", "HEAD")
+            and _pid_has_lock(pid, directory / "htdy-four-forward/owner.lock"))
+
+
 def _account_evidence(*, include_ledger=False):
     directory = runtime_directory()
-    root = directory / "htdy-forward/accounts"
+    root = directory / "htdy-four-forward/accounts"
     if not root.exists():
         return projection(SOURCE, "NOT_CONFIGURED")
-    profile = identity(root)
+    profile = identity(root, four=True)
     hb = json.loads(safe_file(root / "heartbeat.json").read_bytes())
     at = datetime.fromisoformat(hb["at"])
     raw = hb.get("status")
@@ -48,9 +71,9 @@ def _account_evidence(*, include_ledger=False):
         raw = "UNKNOWN"
     facts = dict(source_as_of=at, source_status=raw)
     if (hb.get("id") != profile["id"] or hb.get("activated_revision") != profile["revision"]
-            or not current_policies(hb) or profile["policy"]["auto_order"] is not False):
+            or hb.get("revision") != profile["revision"] or hb.get("execution_policies") != {FOUR: INDEPENDENT} or profile["policy"]["auto_order"] is not False):
         return projection(SOURCE, "UNVERIFIED", diagnostic="HTDY_PAPER_IDENTITY_MISMATCH", **facts)
-    facts.update(paper_groups=["A", "B"], run_id=profile["id"])
+    facts.update(paper_groups=[FOUR], run_id=profile["id"])
     status = {"RUNNING": "AVAILABLE", "RUNNING_WAITING_DAY_SESSION": "WAITING_SESSION",
               "SETTLED": "WAITING_SESSION"}.get(raw)
     if at.utcoffset() is None or not timedelta(0) <= datetime.now(UTC) - at < timedelta(seconds=90):
@@ -65,14 +88,11 @@ def _account_evidence(*, include_ledger=False):
         return projection(SOURCE, "UNVERIFIED", diagnostic="HTDY_PAPER_OWNER_MISMATCH", **facts)
     facts.update(runtime_revision=hb["revision"], execution_policies=hb["execution_policies"])
     if include_ledger:
-        counts = {}
-        for group in ("A", "B"):
-            view = read_paper(group)
-            if (view["run_id"] != profile["id"] or view["account"] != group
-                    or view["execution_policy"] != hb["execution_policies"][group]):
-                return projection(SOURCE, "UNVERIFIED", diagnostic="HTDY_PAPER_LEDGER_MISMATCH", **facts)
-            counts[group] = view["fill_count"]
-        facts["ledger_fill_counts"] = counts
+        view = read_paper(FOUR)
+        if (view["run_id"] != profile["id"] or view["account"] != FOUR
+                or view["execution_policy"] != INDEPENDENT):
+            return projection(SOURCE, "UNVERIFIED", diagnostic="HTDY_PAPER_LEDGER_MISMATCH", **facts)
+        facts["ledger_fill_counts"] = {FOUR: view["fill_count"]}
     return projection(SOURCE, status, **facts)
 
 

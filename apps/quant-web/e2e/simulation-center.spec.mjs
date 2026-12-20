@@ -204,6 +204,7 @@ test('shared pilot shows current retry and then its resolved history', async ({ 
 
 test('HTDY Paper separates account, minute valuation, fills and settlement from the cabinet', async ({ page }) => {
   const reads = []
+  let missing = true, settled = true
   await page.route('**/api/v1/simulations**', route => {
     const url = new URL(route.request().url())
     reads.push(url.pathname)
@@ -214,34 +215,38 @@ test('HTDY Paper separates account, minute valuation, fills and settlement from 
         accounts: [], selected: null, fills: [], equity: [], readback: null } })
     }
     const account = url.pathname.split('/').at(-1)
+    if (account === 'comparison') return route.fulfill({ json: { account: 'FOUR644', run_id: 'fixture-run',
+      capital: '200000', days: [], progress: { days: 0, paired: 0, different: 0, excluded: 0, reports: [] } } })
+    expect(account).toBe('FOUR644')
     const earlier = url.searchParams.has('before')
-    const contract = account === 'A' ? 'OI2705' : 'ZN2701'
+    const contract = missing ? 'OI2705' : 'EB2701'
     const metrics = { equity: '199537', net: '-463', return_pct: '-0.2315', floating: '-855', margin: '19511.8' }
     return route.fulfill({ json: {
       source: 'HTDY_LOCAL_PAPER', account, run_id: 'fixture-run', activated: now, observed_at: now,
       runtime: account === 'FOUR644' ? { status: 'RUNNING_WAITING_DAY_SESSION', heartbeat_at: now, ready: 0 } : undefined,
       trading_day: '2026-11-30', partial_day: false, execution_transition_day: true, last_command_at: now, capital: '200000',
-      valuation: account === 'A' ? 'MISSING' : 'MINUTE', metrics: account === 'A' ? null : metrics,
+      valuation: missing ? 'MISSING' : 'MINUTE', metrics: missing ? null : metrics,
       fees: '33', commission: '8', execution_cost: '25', execution_policy: 'htdy_independent_cost_v2',
       fill_count: 2, closed: 1, next_before: earlier ? null : 4,
-      frequencies: { zn: account === 'A' ? '60m' : '5m' },
+      frequencies: { oi:'60m', pk:'60m', ur:'60m', eb:'60m' },
       positions: [{ contract, entered: '2026-11-30', signed_quantity: -1, basis: '23595',
-        mark: account === 'A' ? null : '23730', mark_at: account === 'A' ? null : now, floating: account === 'A' ? null : '-675' }],
+        mark: missing ? null : '23730', mark_at: missing ? null : now, floating: missing ? null : '-675' }],
       fills: [{ sequence: earlier ? 2 : 4, trading_day: '2026-11-30', contract, signed_quantity: earlier ? 1 : -1,
         effect: earlier ? 'open' : 'close_today', price: '23245', fee: earlier ? '4' : '29', commission: '4',
         execution_policy: earlier ? 'htdy_range_v1' : 'htdy_independent_cost_v2', execution_cost: earlier ? '0' : '25',
         fill_at: now, known_at: now }],
-      settlements: account === 'B' ? [{ day: '2026-11-27', equity: '200050', net: '50', return_pct: '0.025', qualified: false }] : [],
+      settlements: settled ? [{ day: '2026-11-27', equity: '200050', net: '50', return_pct: '0.025', qualified: false }] : [],
     } })
   })
-  await page.goto('/simulations?source=htdy-paper&account=A&view=positions')
+  await page.goto('/simulations?source=htdy-paper&view=positions')
   await expect(page.getByRole('status').filter({ hasText: '暂不计算当前权益与收益' })).toBeVisible()
   await expect(page.getByText(/撮合切换日，不计入配对样本/)).toBeVisible()
   const positions = page.getByRole('region', { name: 'Paper 持仓' })
   await expect(positions).toContainText('OI2705')
   const accounts = page.getByRole('navigation', { name: '本地 Paper 账户' })
-  await accounts.getByText('B', { exact: true }).click()
-  await expect(positions).toContainText('ZN2701')
+  missing = false
+  await page.getByRole('button', { name:'刷新', exact:true }).click()
+  await expect(positions).toContainText('EB2701')
   await expect(positions).not.toContainText('OI2705')
   await expect(page.getByText('-0.2315%')).toBeVisible()
   await page.getByRole('link', { name: '成交', exact: true }).click()
@@ -252,18 +257,20 @@ test('HTDY Paper separates account, minute valuation, fills and settlement from 
   await page.getByRole('button', { name: '更早成交' }).click()
   await expect(paperFills).toContainText('已计入成交价')
   await expect(page.getByText('买入 · 开仓')).toBeVisible()
-  await expect(accounts.getByRole('link')).toHaveText(['A', 'B', '四品种 6/4/4'])
-  await accounts.getByText('A', { exact: true }).click()
-  await accounts.getByText('B', { exact: true }).click()
-  await expect(page.getByText('卖出 · 平今')).toBeVisible()
+  await expect(accounts.getByRole('link')).toHaveText(['四品种 6/4/4'])
   await page.getByRole('link', { name: '绩效', exact: true }).click()
   await page.reload()
   await expect(page.getByText('未计入', { exact: true })).toBeVisible()
   await expect(page.getByText('¥ 50.00', { exact: true })).toBeVisible()
   await expect(page.getByText('¥ -463.00', { exact: true })).toBeVisible()
+  settled = false
   await accounts.getByText('四品种 6/4/4').click()
+  await expect(page.getByRole('region', { name: '前向验证' })).toContainText('距第 5 天还差 5 天')
+  await expect(page.getByRole('heading', { name: '每日差异' })).toHaveCount(0)
   await expect(page.getByText('等待日盘', { exact: true })).toBeVisible()
   await expect(page.getByText('最近心跳', { exact: true })).toBeVisible()
+  await page.getByRole("link", { name: "绩效", exact: true }).click()
+  await page.getByRole("button", { name: "刷新", exact: true }).click()
   await expect(page.getByText('尚无日结记录。')).toBeVisible()
   await expect(page.getByText('¥ 50.00', { exact: true })).toHaveCount(0)
   await page.reload()
@@ -278,13 +285,13 @@ test('HTDY Paper separates account, minute valuation, fills and settlement from 
 })
 
 test('HTDY Paper refuses unknown and mismatched accounts without falling back to SimNow', async ({ page }) => {
-  await page.route('**/api/v1/simulations/htdy-paper/B', route => route.fulfill({ json: {
+  await page.route('**/api/v1/simulations/htdy-paper/FOUR644', route => route.fulfill({ json: {
     source: 'HTDY_LOCAL_PAPER', account: 'A', run_id: 'other',
   } }))
   await page.goto('/simulations?source=htdy-paper&account=BAD')
   await expect(page.getByRole('alert')).toContainText('未知')
-  await page.getByRole('link', { name: 'B', exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText('B 账本无法读取或核验')
+  await page.getByRole('link', { name: '四品种 6/4/4', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('FOUR644 账本无法读取或核验')
   await expect(page.getByText('当前空仓。')).toHaveCount(0)
   await expect(page.getByText('SimNow 柜台 · VeighNa CTP')).toHaveCount(0)
 })
@@ -295,10 +302,10 @@ test('retired local Paper accounts cannot open a live view', async ({ page }) =>
     requests.push(route.request().url())
     return route.abort()
   })
-  for (const account of ['B_SECTOR', 'CAP30', 'UNCAPPED']) {
+  for (const account of ['A', 'B', 'B_SECTOR', 'CAP30', 'UNCAPPED']) {
     await page.goto('/simulations?source=htdy-paper&account=' + account)
-    await expect(page.getByRole('alert')).toContainText('未知的本地 Paper 账户')
-    await expect(page.getByRole('navigation', { name: '本地 Paper 账户' }).getByRole('link')).toHaveText(['A', 'B', '四品种 6/4/4'])
+    await expect(page.getByRole('alert')).toContainText('已封存')
+    await expect(page.getByRole('navigation', { name: '本地 Paper 账户' }).getByRole('link')).toHaveText(['四品种 6/4/4'])
   }
   expect(requests).toEqual([])
 })
@@ -316,6 +323,7 @@ test('FOUR644 compares both settlement paths, gaps and equal-count mismatches wi
     const first = { day: '2026-12-21', status: 'INCOMPLETE', qualified: false, issues: ['PARTIAL_ACTIVATION_DAY'],
       paper: side(0), native: side(0), delta: side(0), run_id: 'first', positions: stats, signals: stats, fills: stats }
     return route.fulfill({ json: { account: 'FOUR644', run_id: mismatch ? 'different' : 'run', capital: '200000',
+      progress: { days: 2, paired: 1, different: 1, excluded: 1, reports: [] },
       days: [first, { day: '2026-12-22', status: 'PENDING', paper: side(1), native: null, qualified: true, issues: [] },
         { ...first, day: '2026-12-23', qualified: true, issues: [], status: 'DIFFERENCE', paper: side(80),
           native: side(120), delta: side(-40), run_id: 'last',
@@ -326,6 +334,7 @@ test('FOUR644 compares both settlement paths, gaps and equal-count mismatches wi
   })
   await page.goto('/simulations?source=htdy-paper&account=FOUR644')
   await page.getByRole('link', { name: '同期对比' }).click()
+  await expect(page.getByRole('region', { name: '前向验证' })).toContainText('已对账 1/2 天 · 有差异 1 天 · 待补 1 天')
   const plot = page.getByRole('img', { name: '模拟与同期回测累计收益曲线' })
   await expect(plot.locator('path')).toHaveCount(2)
   await expect(plot.locator('path.native')).toHaveAttribute('d', /^M[^L]+ M/)
@@ -345,7 +354,44 @@ test('FOUR644 compares both settlement paths, gaps and equal-count mismatches wi
   mismatch = true
   await page.reload()
   await expect(page.getByText(/同期结果无法核验/)).toBeVisible()
-  await page.getByRole('link', { name: 'A', exact: true }).click()
-  await expect(page.getByRole('link', { name: '同期对比' })).toHaveCount(0)
-  await expect(page.getByText('当前空仓。')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'A', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: '前向验证' })).toHaveCount(0)
+})
+
+test('FOUR644 selects fixed checkpoints, lists missing evidence and drills into the original day', async ({ page }) => {
+  const cutoff = { net:'10000', return_pct:'5', equity:'210000', margin:'0', pnl:'0' }
+  const paired = { endpoints:96, signals:0, blocked:1, fills:0, commission:'0', slippage:'0' }
+  const risk = { daily:'0', intraday:'13.63636', gaps:[] }
+  const missing = '2026-12-24'
+  const reports = [5,20,60,120].map(target => ({
+    target, through:'2027-06-25', paired:target-1, actual_endpoints:100, endpoints_by_product:{oi:25,pk:25,ur:25,eb:25}, actual_fills:0, invalid:[], missing:[missing],
+    different:[], pending:[], excluded:[], mismatches:{signals:0, fills:0, positions:0}, pnl_days:0,
+    paper:{cutoff,paired,risk:target<60 ? null : risk}, delta:{net:'0',return_pct:'0'},
+    native:{cutoff,paired,risk:target<60 ? null : {daily:'0', intraday:null, gaps:[{day:missing, contract:'OI2705', reason:'旧仓分钟缺价'}]}},
+    risk_delta:target<60 ? undefined : {daily:'0',intraday:null},
+  }))
+  const data = {account:'FOUR644', run_id:'run', capital:'200000'}
+  await page.route('**/api/v1/simulations/htdy-paper/**', route => route.fulfill({json:route.request().url().endsWith('/comparison')
+    ? {...data, days:[{day:missing,paper:cutoff,native:null,status:'PENDING',qualified:true,issues:[]}],
+      progress:{days:121,paired:120,different:0,excluded:1,reports}}
+    : {...data,source:'HTDY_LOCAL_PAPER',activated:now,observed_at:now,frequencies:{},positions:[],fills:[],settlements:[],metrics:cutoff}}))
+  await page.goto('/simulations?source=htdy-paper&account=FOUR644&view=comparison')
+  const stage = page.getByRole('region', { name:'前向验证' })
+  await expect(stage).toContainText('交由人工评估')
+  await expect(stage).toContainText('苯乙烯 25')
+  await stage.getByRole('button',{name:/20 天 · 成交核验/}).click()
+  await expect(stage).toContainText('已对账 19/20 天')
+  await expect(stage).toContainText('成交样本不足')
+  await expect(stage.getByText('盘中最大回撤',{exact:true})).toHaveCount(0)
+  await stage.getByRole('button',{name:/60 天 · 收益与回撤/}).click()
+  await expect(stage).toContainText('13.6364%')
+  await expect(stage).toContainText('0.0000 个百分点')
+  await stage.getByText(/回测回撤证据不足/).click()
+  await expect(stage.getByText(/OI2705.*旧仓分钟缺价/)).toBeVisible()
+  await page.setViewportSize({width:390,height:844})
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await page.getByLabel('只看有差异').check()
+  await stage.getByRole('link',{name:missing}).click()
+  await expect(page.getByLabel('只看有差异')).not.toBeChecked()
+  await expect(page.locator('#four-day')).toContainText(missing)
 })

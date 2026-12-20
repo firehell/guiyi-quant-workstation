@@ -131,7 +131,7 @@ def test_shared_pair_restart_partial_and_full_exit(tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(router)
     client = TestClient(app, base_url="http://testserver/api/v1/simulations/htdy-paper/")
-    assert client.get("A").status_code == 404
+    assert client.get("A").status_code == 422
     assert client.post("CAP30").status_code == 405
     for retired in ("B_SECTOR", "CAP30", "UNCAPPED"):
         assert client.get(retired).status_code == 422

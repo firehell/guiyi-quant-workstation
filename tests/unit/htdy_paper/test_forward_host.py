@@ -212,34 +212,19 @@ def test_partial_setup_and_repeated_schedule_failure(sim):
     assert not (host.root / "A.sqlite").exists()
 
 
-def test_run_does_not_attach_before_binding_and_tree_checks(tmp_path, monkeypatch):
+def test_retired_host_refuses_all_writers_even_with_correct_pins(tmp_path, monkeypatch):
     root = tmp_path / "accounts"
-    tmp_path.chmod(0o700)
-    original, running = "1" * 40, "2" * 40
-    profile = h.setup(root, original)
-    pins = (profile["id"], original, running)
+    profile = h.setup(root, "1" * 40)
     monkeypatch.setattr(h, "ROOT", root)
     monkeypatch.setattr(h, "BASE", tmp_path)
     monkeypatch.setattr(h.os, "umask", lambda *_: 0o077)
-    started = []
-    monkeypatch.setattr(h, "run", lambda *args: started.append(args))
-    dirty = True
-
-    def git(command, **kwargs):
-        if "rev-parse" in command:
-            return running
-        assert "status" in command
-        return b" M sample" if dirty else b""
-
-    monkeypatch.setattr(h.subprocess, "check_output", git)
-    with pytest.raises(ValueError, match="FORWARD_REVISION_MISMATCH"):
-        h.main("run")
-    with pytest.raises(ValueError, match="FORWARD_TREE_DIRTY"):
-        h.main("run", *pins)
-    assert started == []
-    dirty = False
-    h.main("run", *pins)
-    assert started == [(root, running)]
+    monkeypatch.setattr(h, "run", lambda *_: pytest.fail("retired writer"))
+    before = {p: p.read_bytes() for p in root.iterdir()}
+    for cmd in [("run",), ("init",), ("preview-execution",), ("run", profile["id"], "1" * 40, "2" * 40)]:
+        with pytest.raises(ValueError, match="LEGACY_FORWARD_RETIRED"):
+            h.main(*cmd)
+    assert not (tmp_path / "owner.lock").exists()
+    assert before == {p: p.read_bytes() for p in root.iterdir()}
     assert h.identity(root) == profile
 
 
@@ -350,24 +335,28 @@ def paper_api(tmp_path, monkeypatch):
 
 def test_paper_api_does_not_create_or_repair_accounts(paper_api):
     client, root = paper_api
-    assert client.get("A").status_code == 404
-    assert client.get("unknown").status_code == 422
-    assert client.get("B?before=0").status_code == 422
-    assert client.post("A").status_code == 405
+    root = root.parent.with_name("htdy-four-forward") / "accounts"
+    for group in ("A", "B", "B_SECTOR", "CAP30", "UNCAPPED", "unknown"):
+        assert client.get(group).status_code == 422
+    assert client.get("FOUR644").status_code == 404
+    assert client.get("FOUR644?before=0").status_code == 422
+    assert client.post("FOUR644").status_code == 405
     assert not root.parent.exists()
     root.parent.mkdir()
-    h.setup(root)
-    assert client.get("A").json()["valuation"] == "INITIAL"
-    (root / "A.sqlite").write_bytes(b"broken")
-    assert client.get("A").status_code == 503
-    assert (root / "A.sqlite").read_bytes() == b"broken"
-    assert client.get("B").status_code == 200
-    (root / "B.sqlite").rename(root / "old.sqlite")
-    assert client.get("B").status_code == 404
-    assert not (root / "B.sqlite").exists()
+    h.setup(root, "a"*40, four=True)
+    assert client.get("FOUR644").json()["valuation"] == "INITIAL"
+    book = root / "FOUR644.sqlite"
+    book.write_bytes(b"broken")
+    assert client.get("FOUR644").status_code == 503
+    assert book.read_bytes() == b"broken"
+    book.rename(root / "old.sqlite")
+    assert client.get("FOUR644").status_code == 404
+    assert not book.exists()
 
 
-def test_paper_api_replays_exact_book_and_separates_minutes_from_settlement(paper_api, monkeypatch):
+def test_archived_replay_separates_minutes_from_settlement(paper_api, monkeypatch):
+    from app.simulation_center.htdy_paper import read_paper
+
     client, root = paper_api
     f = Fixture()
     monkeypatch.setattr(h, "utc", lambda: f.now)
@@ -384,9 +373,9 @@ def test_paper_api_replays_exact_book_and_separates_minutes_from_settlement(pape
         f.now = T + i * ONE + 5 * SEC
         host.step()
     files = {p: p.read_bytes() for p in root.iterdir()}
-    a, b = [client.get(g).json() for g in h.GROUPS]
+    a, b = [read_paper(g) for g in h.GROUPS]
     assert "example" not in b
-    assert client.get("B?include_example=true").json()["example"] is None
+    assert read_paper("B", include_example=True)["example"] is None
     assert [x["fill_count"] for x in (a, b)] == [1, 2]
     assert b["source"] == "HTDY_LOCAL_PAPER" and b["run_id"] == profile["id"]
     assert b["account"] == "B" and b["valuation"] == "MINUTE"
@@ -396,20 +385,22 @@ def test_paper_api_replays_exact_book_and_separates_minutes_from_settlement(pape
     assert D(b["metrics"]["floating"]) == -50 and D(b["fees"]) == 6
     assert len(b["fills"]) == 1 and b["fills"][0]["trading_day"] == str(DAY)
     assert b["fills"][0]["fill_at"] == h.stamp(T + 3 * ONE)
-    earlier = client.get("B", params={"before": b["next_before"]}).json()
+    earlier = read_paper("B", before=b["next_before"])
     assert earlier["next_before"] is None
     assert {b["fills"][0]["contract"], earlier["fills"][0]["contract"]} == {"AL2701", "ZN2701"}
     assert files == {p: p.read_bytes() for p in root.iterdir()}
     f.now = T + 7 * ONE
     host.step()
-    result = client.get("B").json()
+    result = read_paper("B")
     assert result["valuation"] == "SETTLEMENT"
     assert D(result["metrics"]["floating"]) == 0
     assert result["settlements"][0]["net"] == result["metrics"]["net"]
     assert not result["settlements"][0]["qualified"]
     host.db.close()
     (root / "B.sqlite").write_bytes(files[root / "B.sqlite"])
-    assert client.get("B").status_code == 503
+    assert client.get("B").status_code == 422
+    with pytest.raises(ValueError):
+        read_paper("B")
 
 
 @pytest.mark.parametrize("direction", [1, -1])
