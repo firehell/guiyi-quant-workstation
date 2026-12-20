@@ -1,6 +1,8 @@
 # Market Foundation 独立环境
 
-从专用、干净且未绑定正式服务的 checkout 运行
+正式联合发布在待用工作站发布树内运行 `bash scripts/ops/macos/build-market-foundation.sh --data-only`，与应用共享源码，独立锁定依赖和解释器。
+
+候选验证从干净且未绑定正式服务的 checkout 运行
 
 ```bash
 bash services/market-foundation/build-candidate.sh "$(git rev-parse HEAD)"

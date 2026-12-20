@@ -108,17 +108,18 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
         require({name: row.enabled for name, row in new.services.items()}
                 == {name: row.enabled for name, row in previous.services.items()}, _SCOPE)
         market_tag, market_commit = component
+        version = market_release_version(market_tag)
+        require(version is not None and market_commit == commit, "MINUTE_RELEASE_COMPONENT_DRIFT")
         if self.same_scope:
             old_version = market_release_version(previous.services["after-market"].tag)
-            require(old_version is not None and market_release_version(market_tag) > old_version
-                    and market_commit == commit, "MINUTE_RELEASE_COMPONENT_DRIFT")
-        market_root = root.parent.parent / f"release-{market_tag.replace('/', '-')}" / root.name
-        self.verify_release(market_root, market_tag, market_commit)
-        require(self.contracts(market_root) == contracts, "MINUTE_RETIREMENT_COMPONENT_DRIFT")
-        from app.runtime_market_environment import verify_market_environments
+            require(old_version is not None and version > old_version, "MINUTE_RELEASE_COMPONENT_DRIFT")
+        self.verify_release(root, market_tag, commit)
+        require(self.contracts(root) == contracts, "MINUTE_RETIREMENT_COMPONENT_DRIFT")
+        from app.runtime_market_environment import uses_market_environment, verify_market_environments
 
+        require(uses_market_environment(root, "market-feed"), "MARKET_RELEASE_ENVIRONMENT_UNPROVEN")
         result = BindingRegistry(1, {
-            name: replace(binding, root=str(market_root), tag=market_tag, commit=market_commit)
+            name: replace(binding, tag=market_tag)
             if name in MARKET_SERVICES else binding for name, binding in new.services.items()
         })
         verify_market_environments(result.services.values())

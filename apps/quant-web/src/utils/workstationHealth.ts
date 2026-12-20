@@ -1,6 +1,6 @@
 import type { RuntimeLiveMarketHealth, PreparationRow, RuntimeHealthResponse, RuntimeMarketCoverage } from '../api/runtime.ts'
 
-export const systemOperationsVersion = 'system-operations-center/v0.3.31'
+export const systemOperationsVersion = 'system-operations-center/v0.3.32'
 
 const labels: Record<string, string> = {
   ok: '正常', closed: '休市', pending: '等待', disabled: '已停用', failed: '失败', degraded: '降级',

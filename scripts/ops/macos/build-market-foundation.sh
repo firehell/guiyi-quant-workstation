@@ -13,13 +13,18 @@ import sys
 
 from app.market_release_identity import MARKET_TAG_PREFIX
 from app.market_version import MARKET_RELEASE_VERSION
+from app.version import APP_VERSION
 from app.runtime_bindings import _git, market_start_preimage, verify_release
 
 root = Path(sys.argv[1])
 tag = MARKET_TAG_PREFIX + MARKET_RELEASE_VERSION
-if root.name != "release-" + tag.replace("/", "-"):
+application_tag = "v" + APP_VERSION
+directory = root.parent if root.name == "guiyi-quant-workstation" else root
+if directory.name != "release-" + application_tag:
     raise SystemExit("MARKET_BUILD_RELEASE_DIRECTORY_REQUIRED")
-verify_release(root, tag, _git(root, "rev-parse", "HEAD"))
+commit = _git(root, "rev-parse", "HEAD")
+verify_release(root, application_tag, commit)
+verify_release(root, tag, commit)
 registry, _, _ = market_start_preimage()
 if registry and any(Path(binding.root) == root for binding in registry.services.values()):
     raise SystemExit("MARKET_BUILD_ACTIVE_RELEASE")
