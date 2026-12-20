@@ -267,7 +267,17 @@ interface DayDiff {
   paper_only: (number | string)[][]
   native_only: (number | string)[][]
 }
+export interface ComparisonAnalysis {
+  pending: boolean
+  carry: string
+  commission: string
+  slippage: string
+  price: string
+  residual: string
+  findings: { title: string; detail: string; at: string | null; contract: string | null; pending: boolean }[]
+}
 export interface ComparisonDay {
+  analysis?: ComparisonAnalysis | null
   day: string
   status: 'UNSETTLED' | 'PENDING' | 'INVALID' | 'DIFFERENCE' | 'MATCH' | 'INCOMPLETE'
   qualified: boolean

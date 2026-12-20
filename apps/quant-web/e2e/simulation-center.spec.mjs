@@ -318,7 +318,10 @@ test('FOUR644 compares both settlement paths, gaps and equal-count mismatches wi
     return route.fulfill({ json: { account: 'FOUR644', run_id: mismatch ? 'different' : 'run', capital: '200000',
       days: [first, { day: '2026-12-22', status: 'PENDING', paper: side(1), native: null, qualified: true, issues: [] },
         { ...first, day: '2026-12-23', qualified: true, issues: [], status: 'DIFFERENCE', paper: side(80),
-          native: side(120), delta: side(-40), run_id: 'last', signals: { ...stats,
+          native: side(120), delta: side(-40), run_id: 'last',
+          analysis: { pending: true, carry: '0', commission: '-3', slippage: '0', price: '0', residual: '-37',
+            findings: [{ title: '信号不同', detail: '模拟为买，回测为卖。', at: now, contract: 'EB2701', pending: true }] },
+          signals: { ...stats,
             paper_only: [[now, 'EB2701', 'buy']], native_only: [[now, 'EB2701', 'sell']] } }] } })
   })
   await page.goto('/simulations?source=htdy-paper&account=FOUR644')
@@ -328,9 +331,15 @@ test('FOUR644 compares both settlement paths, gaps and equal-count mismatches wi
   await expect(plot.locator('path.native')).toHaveAttribute('d', /^M[^L]+ M/)
   await expect(page.getByText(/累计差额 ¥ -40.00/)).toBeVisible()
   await expect(page.getByText(/仅模拟.*EB2701.*买/)).toBeVisible()
+  const analysis = page.getByRole('region', { name: '差异原因分析' })
+  await expect(analysis).toContainText('EB2701 信号不同')
+  await expect(analysis).toContainText('模拟为买，回测为卖。')
+  await expect(analysis).toContainText('当日待解释¥ -37.00')
+  await expect(analysis).toContainText('部分原因待核实')
   await page.getByLabel('累计收益口径').selectOption({ label: '净收益（元）' })
   await page.getByRole('button', { name: '2026-12-21' }).click()
   await expect(page.getByText(/回测 Run · first/)).toBeVisible()
+  await expect(analysis).toHaveCount(0)
   await page.getByLabel('只看有差异').check()
   await expect(page.getByRole('button', { name: '2026-12-22' })).toHaveCount(0)
   mismatch = true
