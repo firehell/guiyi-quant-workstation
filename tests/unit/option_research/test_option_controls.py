@@ -90,3 +90,17 @@ def test_close_conditions():
         "PREMIUM_ABOVE_10PCT",
     }
     assert r["auto_order"] is r["broker_enabled"] is False
+
+
+def test_silver_gap_separate_from_core():
+    check = dict(
+        day=DAY,
+        asof=AT.isoformat(),
+        quotes={C: BOOK},
+        errors={"AG2701P10100": "NO_TICKS"},
+    )
+    core = examine("A1", dict(逐笔=[], 成交=[]), [X], [F], check, AT, "100000")
+    silver = examine("AG1", dict(逐笔=[], 成交=[]), [X], [F], check, AT, "100000")
+    assert not core["hold_new"] and silver["hold_new"] == ["DATA_GAP"]
+    with pytest.raises(ValueError, match="FILTER_SET"):
+        examine("A1", dict(逐笔=[], 成交=[]), [X], [], check, AT, "100000")

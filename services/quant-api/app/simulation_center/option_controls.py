@@ -36,7 +36,7 @@ def examine(
         reasons.add("MANUAL_HALT")
     if not reconciled:
         reasons.add("UNRECONCILED")
-    if tape["errors"]:
+    if any((c.lower().startswith("ag")) == (group == "AG") for c in tape["errors"]):
         reasons.add("DATA_GAP")
     if local(now) < local(tape["asof"]):
         reasons.add("CLOCK_REGRESSION")
@@ -94,6 +94,10 @@ def examine(
     if mark is not None and mark < cost:
         warnings.add("OPEN_PREMIUM_LOSS")
     entries = {}
+    check(
+        {f["编号"] for f in filters} == set(lookup) and len(filters) == len(lookup),
+        "FILTER_SET",
+    )
     for f in filters:
         k = f["编号"]
         x = lookup[k]

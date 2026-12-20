@@ -28,10 +28,17 @@ ROOT = Path(__file__).resolve().parents[1] / "output" / "oeb-watch-20261220"
 
 
 def save(path, value):
+    publish_text(
+        path,
+        json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2, default=str),
+    )
+
+
+def publish_text(path, text):
     check(path.resolve() == path and path.is_relative_to(ROOT), "LOCAL_PATH")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
-        json.dump(value, f, ensure_ascii=False, allow_nan=False, indent=2, default=str)
+        f.write(text)
         f.flush()
         os.fsync(f.fileno())
     os.replace(f.name, path)
@@ -392,6 +399,7 @@ def controls_close(ledger):
     )
     status = close_checks(ledger, ledger["through"], halted())
     save(ROOT / "模拟账户" / "盘后风控.json", status)
+    render_close(ledger, status)
     return status["accounts"]
 
 
@@ -474,3 +482,49 @@ def controls_live(state, tape, plan, accounts, filters, stamp):
         if blocked:
             changed[key] = blocked
     return dict(账本匹配=ready, 暂停新仓=paused, 需核对=changed)
+
+
+def render_close(ledger, status):
+    """A short local statement, separate from the intraday indications and exercise."""
+    lines = [
+        "# 临期期权买方 · 盘后模拟账户",
+        "",
+        f"最后核对交易日 {ledger['through'] or '暂无'} · 冻结后已核对 {ledger['days']} 个完整交易日",
+        "",
+        "只做研究模拟，未接券商。每套从 100,000 元独立起算，金额单位为元。单边 1 跳计入首 30 组，2 跳单独列作对照，白银单列。各行不可相加。",
+        "",
+        "| 账户 | 单边跳数 | 已平组 | 持仓手数 | 权利金占用 | 现金 | 权益 | 已平净额 | 手续费 | 滑点 | 盘中最大回撤 |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    warnings = []
+    for key, r in ledger["accounts"].items():
+        qty = sum(p["lots"] for p in r["positions"].values())
+        fields = ["premium", "cash", "equity", "realized", "fees", "slippage"]
+        values = " | ".join(f"{D(r[k]):,.2f}" for k in fields)
+        name = {"AG": "白银"}.get(key[:-1], key[:-1])
+        lines.append(
+            f"| {name} | {key[-1]} | {r['closed_groups']} | {qty} | {values} | {D(r['intraday_drawdown_pct']):.2f}% |"
+        )
+        if status["accounts"][key]:
+            warnings.append(f"- {key}  {'、'.join(status['accounts'][key])}")
+        for cid, p in r["positions"].items():
+            warnings.append(
+                f"- {key}  {cid}  {p['contract']}  剩余 {p['lots']} 手，到期日 {p['expiry']}"
+            )
+    lines.extend(
+        [
+            "",
+            "## 持仓与风控",
+            "",
+            *(
+                warnings
+                or ["当前账本无未平仓或盘后告警。未收到新的完整交易日时不评价收益。"]
+            ),
+            "",
+            "盘中最大回撤取自第十批前瞻日结记录。现金、权益、未平持仓和完整组按账本重放核对。",
+            "",
+            "[账户明细](账户.json) · [盘后风控](盘后风控.json) · [观察口径](../运行说明.md)",
+            "",
+        ]
+    )
+    publish_text(ROOT / "模拟账户" / "账户总览.md", "\n".join(lines))
