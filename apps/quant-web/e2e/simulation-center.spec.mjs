@@ -195,7 +195,7 @@ test('shared pilot shows current retry and then its resolved history', async ({ 
   })
   await page.goto('/simulations')
   await expect(page.getByText(/当前故障.*柜台查询超时.*持仓.*请求 42.*8010 毫秒/)).toBeVisible()
-  await expect(page.getByLabel('共享仿真进度')).toContainText('仅行情观察')
+  await expect(page.getByLabel('共享仿真历史')).toContainText('仅行情观察')
   recovered = true
   await page.getByRole('button', { name: '刷新', exact: true }).click()
   await expect(page.getByText(/历史故障.*已恢复/)).toBeVisible()
@@ -219,6 +219,7 @@ test('HTDY Paper separates account, minute valuation, fills and settlement from 
     const metrics = { equity: '199537', net: '-463', return_pct: '-0.2315', floating: '-855', margin: '19511.8' }
     return route.fulfill({ json: {
       source: 'HTDY_LOCAL_PAPER', account, run_id: 'fixture-run', activated: now, observed_at: now,
+      runtime: account === 'FOUR644' ? { status: 'RUNNING_WAITING_DAY_SESSION', heartbeat_at: now, ready: 0 } : undefined,
       trading_day: '2026-11-30', partial_day: false, execution_transition_day: true, last_command_at: now, capital: '200000',
       valuation: account === 'A' ? 'MISSING' : 'MINUTE', metrics: account === 'A' ? null : metrics,
       fees: '33', commission: '8', execution_cost: '25', execution_policy: 'htdy_independent_cost_v2',
@@ -251,7 +252,7 @@ test('HTDY Paper separates account, minute valuation, fills and settlement from 
   await page.getByRole('button', { name: '更早成交' }).click()
   await expect(paperFills).toContainText('已计入成交价')
   await expect(page.getByText('买入 · 开仓')).toBeVisible()
-  await expect(accounts.getByRole('link')).toHaveText(['A', 'B'])
+  await expect(accounts.getByRole('link')).toHaveText(['A', 'B', '四品种 6/4/4'])
   await accounts.getByText('A', { exact: true }).click()
   await accounts.getByText('B', { exact: true }).click()
   await expect(page.getByText('卖出 · 平今')).toBeVisible()
@@ -260,6 +261,13 @@ test('HTDY Paper separates account, minute valuation, fills and settlement from 
   await expect(page.getByText('未计入', { exact: true })).toBeVisible()
   await expect(page.getByText('¥ 50.00', { exact: true })).toBeVisible()
   await expect(page.getByText('¥ -463.00', { exact: true })).toBeVisible()
+  await accounts.getByText('四品种 6/4/4').click()
+  await expect(page.getByText('等待日盘', { exact: true })).toBeVisible()
+  await expect(page.getByText('最近心跳', { exact: true })).toBeVisible()
+  await expect(page.getByText('尚无日结记录。')).toBeVisible()
+  await expect(page.getByText('¥ 50.00', { exact: true })).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByText('等待日盘', { exact: true })).toBeVisible()
   expect(reads.every(path => path.startsWith('/api/v1/simulations/htdy-paper/'))).toBe(true)
   await page.getByRole('link', { name: 'SimNow', exact: true }).click()
   await expect(page.getByText('尚未配置 SimNow 账户读回。')).toBeVisible()
@@ -290,7 +298,7 @@ test('retired local Paper accounts cannot open a live view', async ({ page }) =>
   for (const account of ['B_SECTOR', 'CAP30', 'UNCAPPED']) {
     await page.goto('/simulations?source=htdy-paper&account=' + account)
     await expect(page.getByRole('alert')).toContainText('未知的本地 Paper 账户')
-    await expect(page.getByRole('navigation', { name: '本地 Paper 账户' }).getByRole('link')).toHaveText(['A', 'B'])
+    await expect(page.getByRole('navigation', { name: '本地 Paper 账户' }).getByRole('link')).toHaveText(['A', 'B', '四品种 6/4/4'])
   }
   expect(requests).toEqual([])
 })
