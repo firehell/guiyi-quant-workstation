@@ -199,7 +199,7 @@ def compare_fixed(entries_by_profile, results):
 
 
 def result_summary(name, frequency, cost, row, reconciliation, decisions):
-    return dict(variant=name, frequency=frequency, cost=cost, status=row['status'],
+    return dict(variant=name, frequency=frequency, cost=cost, status=row['status'], replay_version=row['replay_version'],
                 evidence_status='CONSERVATIVE_ELIGIBILITY_REPLAY' if row['rejections'].get('ORDER_BOUNDS_UNPROVEN')
                 or any(d.get('THRESHOLD_UNAVAILABLE') or d.get('SOURCE_UNAVAILABLE') for d in decisions.values())
                 else 'RETROSPECTIVE_RESEARCH_REPLAY',

@@ -14,13 +14,14 @@ def test_no_local_matching(name):
         getattr(object.__new__(DecisionState), name)(None, None)
 
 
-@pytest.mark.parametrize("bounds,accepted,expected", [
-    ((5, 10, None), False, "DATED_ORDER_QUANTITY_LIMIT"),
-    ((1, 10, 5), False, "DATED_ORDER_QUANTITY_LIMIT"),
-    ((1, 10, 6), False, "NATIVE_ORDER_REJECTED"),
-    ((1, 10, 6), True, "NATIVE_UNFILLED"),
+@pytest.mark.parametrize("bounds,terminal,expected", [
+    ((5, 10, None), None, "DATED_ORDER_QUANTITY_LIMIT"),
+    ((1, 10, 5), None, "DATED_ORDER_QUANTITY_LIMIT"),
+    ((1, 10, 6), None, "NATIVE_ORDER_REJECTED"),
+    ((1, 10, 6), "REJECTED", "NATIVE_ORDER_REJECTED"),
+    ((1, 10, 6), "CANCELLED", "NATIVE_UNFILLED"),
 ])
-def test_next_minute_preserves_open_admission_outcome(monkeypatch, tmp_path, bounds, accepted, expected):
+def test_next_minute_preserves_open_admission_outcome(monkeypatch, tmp_path, bounds, terminal, expected):
     from contextlib import nullcontext
     import sys
 
@@ -43,14 +44,17 @@ def test_next_minute_preserves_open_admission_outcome(monkeypatch, tmp_path, bou
 
     def submit(contract, quantity):
         calls.append(quantity)
-        if accepted:
+        if terminal:
             return SimpleNamespace(order_id=7, datetime=at, order_book_id=contract, frozen_price=1295.0)
 
     monkeypatch.setitem(sys.modules, "rqalpha", SimpleNamespace(api=SimpleNamespace(buy_open=submit)))
     leg.queue(at - timedelta(minutes=1), Decimal("1295"), "OPEN", request)
     session = SimpleNamespace(end=at + timedelta(hours=1), day=at.date())
     leg.drive(SimpleNamespace(end=at, session=session), True, False)
-    assert leg.pending.get("submitted", False) is accepted
+    assert leg.pending.get("submitted", False) is bool(terminal)
+    if terminal:
+        # The engine reports final status on the next bar in SignedLeg.verify_bar.
+        leg.pending["orders"][-1]["status"] = terminal
     assert calls == ([] if expected == "DATED_ORDER_QUANTITY_LIMIT" else [4])
     # The following minute expires the pending open before the rollover branch.
     leg.drive(SimpleNamespace(end=at + timedelta(minutes=1), session=session), True, True)

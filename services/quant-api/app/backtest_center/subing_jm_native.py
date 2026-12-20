@@ -206,7 +206,11 @@ class SubingLeg(SignedLeg):
 
     def cancel_entry(self, at, reason):
         # A dated admission or portfolio rejection precedes cleanup/rollover.
-        reason = self.pending.get('reason') or reason
+        orders = self.pending.get('orders', ())
+        if self.pending.get('reason'):
+            reason = self.pending['reason']
+        elif orders and orders[-1].get('status') == 'REJECTED':
+            reason = 'NATIVE_ORDER_REJECTED'
         policy = self.manager.policy
         request = policy.book.pending_opens.pop(self.contract)
         policy.managers[self.contract].cancel(OrderEvent(request.decision_id, self.contract, at, 'CANCELLED', reason))

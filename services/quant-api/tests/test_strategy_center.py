@@ -237,13 +237,24 @@ def paper_heartbeat(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("state,age,expected", [
     ("RUNNING_WAITING_DAY_SESSION", 0, "WAITING_SESSION"), ("RUNNING", 0, "AVAILABLE"),
-    ("STOPPED", 0, "UNVERIFIED"), ("RUNNING", 100, "STALE"),
+    ("STOPPED", 0, "UNVERIFIED"), ("RUNNING", 100, "STALE"), ("SETTLED", 0, "WAITING_SESSION"),
+    ("BLOCKED:ROLL_BARRIER", 0, "UNVERIFIED"), ("RUNNING", -60, "STALE"),
 ])
 def test_htdy_runtime_uses_paper_only(paper_heartbeat, state, age, expected):
     at = datetime.now(UTC) - timedelta(seconds=age)
     paper_heartbeat(status=state, at=at.isoformat())
-    assert htdy.runtime()["status"] == expected
+    result = htdy.runtime()
+    assert result["status"] == expected and result["source_status"] == state and result["source_as_of"] == at
+    if expected == "UNVERIFIED":
+        assert result["diagnostic"] == state
     assert htdy.bindings()["paper_groups"] == ["A", "B"]
+
+
+def test_unexpected_heartbeat_text_is_not_exposed(paper_heartbeat):
+    paper_heartbeat(status="BLOCKED:/private/untrusted")
+    result = htdy.runtime()
+    assert result["source_status"] == result["diagnostic"] == "UNKNOWN"
+    assert result["status"] == "UNVERIFIED"
 
 
 @pytest.mark.parametrize("drift", [
@@ -256,7 +267,9 @@ def test_htdy_fresh_heartbeat_cannot_hide_drift(paper_heartbeat, drift, monkeypa
     paper_heartbeat(**drift)
     monkeypatch.setattr(htdy, "read_paper", lambda group: pytest.fail("unverified owner"))
     for read in (htdy.runtime, htdy.bindings, htdy.evidence):
-        assert read()["status"] == "UNVERIFIED"
+        value = read()
+        assert value["status"] == "UNVERIFIED" and value["source_as_of"] is not None
+        assert value["source_status"] == "RUNNING"
 
 
 def test_htdy_evidence_requires_both_bound_ledgers(paper_heartbeat, monkeypatch):

@@ -26,7 +26,7 @@ from scripts.research.subing_phase2_signal_study import (
 )
 
 
-VERSION = 'subing_phase2_single_product_entry_attribution_v1'
+VERSION = 'subing_phase2_single_product_entry_attribution_v2'
 PAIR_MIN_DAYS = 60
 PAIR_MIN_ROUNDS = 30
 
@@ -39,7 +39,8 @@ def comparison_pairs():
 
 
 def comparison_policy():
-    return dict(version=VERSION, variants=list(signals.VARIANTS), pairs=[list(pair) for pair in comparison_pairs()],
+    return dict(version=VERSION, replay_version=engine.REPLAY_VERSION,
+                variants=list(signals.VARIANTS), pairs=[list(pair) for pair in comparison_pairs()],
                 frequencies=list(signals.FREQUENCIES), cost_tiers=_wire([asdict(tier) for tier in engine.COST_TIERS]),
                 signal_horizons=list(HORIZONS), signal_nonoverlap_horizon=max(HORIZONS),
                 baseline_exits=sorted(BASELINE_RULES), full_exits=sorted(ALL_RULES), comparison='settlement_day_return',
@@ -140,6 +141,8 @@ def round_statistics(rounds):
 
 
 def execution_summary(result):
+    if result['replay_version'] != engine.REPLAY_VERSION:
+        raise ResearchInputError('SINGLE_PRODUCT_REPLAY_VERSION_MISMATCH')
     opens = {}
     for fill in result['fills']:
         if fill['action'] == 'OPEN':
@@ -156,6 +159,7 @@ def execution_summary(result):
                 valuation_days=len(daily), completed_rounds=round_statistics(rounds),
                 closed_by_direction={side: round_statistics([row for row in rounds if sides[row['id']] == side])
                                      for side in ('LONG', 'SHORT')},
+                replay_version=result['replay_version'], intraday_max_margin=result['intraday_max_margin'],
                 max_drawdown_in_minute_equity=result['max_drawdown'], max_margin=result['max_margin'],
                 fills=len(result['fills']), opened_intents=len(sides), remaining_positions=len(result['remaining']),
                 pending_intents=len(result['pending']), fees=result['fees'], slippage=result['slippage'],
@@ -237,7 +241,7 @@ def evaluate_product(tape, prepared, thresholds, persist_run):
                     rules = ALL_RULES if variant.startswith('G_') else BASELINE_RULES
                     key = (frequency, tier.name, tuple(sorted(rules)), event_ids)
                     if key not in cache:
-                        run_id = payload_hash([VERSION, product, source_hash, key])
+                        run_id = payload_hash([VERSION, engine.REPLAY_VERSION, product, source_hash, key])
                         result = engine.replay([prepared.rank1, prepared.outgoing], products=(product,), entries=entries,
                                                frames=exits, outgoing_covered=outgoing_covered, tier=tier,
                                                choose_exit=choose_exit, enabled=rules, schedules={product: prepared.schedule})

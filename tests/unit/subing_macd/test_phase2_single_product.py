@@ -2,6 +2,8 @@ from datetime import UTC, date, datetime
 from decimal import Decimal as D
 from types import SimpleNamespace
 
+import pytest
+
 from scripts.research import subing_phase2_signal_study as study
 from scripts.research import subing_phase2_signals as signals
 from scripts.research import subing_phase2_single_product as single
@@ -65,7 +67,8 @@ def test_replays_only_unique_entry_exit_cost_paths_and_preserves_registered_rows
         calls.append(kwargs)
         return dict(status='COMPLETE', interruption=None, entries=0, initial=D('1000000'),
                     fills=[], closed_rounds=[], daily={str(day): {'settlement_equity': D('1000000')}},
-                    max_drawdown=D(0), max_margin=D(0), remaining=[], pending=[], fees=D(0), slippage=D(0),
+                    max_drawdown=D(0), max_margin=D(104), intraday_max_margin=D(101),
+                    replay_version=single.engine.REPLAY_VERSION, remaining=[], pending=[], fees=D(0), slippage=D(0),
                     rejections={}, last_trusted_at=None)
 
     monkeypatch.setattr(single.engine, 'replay', replay)
@@ -77,3 +80,11 @@ def test_replays_only_unique_entry_exit_cost_paths_and_preserves_registered_rows
     assert by_variant['A']['run_id'] == by_variant['F_FIXED_4']['run_id']
     assert by_variant['A']['run_id'] != by_variant['G_FIXED_4']['run_id']
     assert by_variant['G_ATR_Q25']['status'] == 'SAMPLE_INSUFFICIENT'
+    assert by_variant['A']['replay_version'] == single.comparison_policy()['replay_version']
+    assert by_variant['A']['max_margin'] == 104 and by_variant['A']['intraday_max_margin'] == 101
+    monkeypatch.setattr(single.engine, 'REPLAY_VERSION', 'other-replay')
+    with pytest.raises(single.ResearchInputError, match='SINGLE_PRODUCT_REPLAY_VERSION_MISMATCH'):
+        single.execution_summary(runs[0]['result'])
+    other = []
+    single.evaluate_product(tape, prepared, {}, other.append)
+    assert {r['run_id'] for r in runs}.isdisjoint(r['run_id'] for r in other)

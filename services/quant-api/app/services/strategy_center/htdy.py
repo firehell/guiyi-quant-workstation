@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -14,6 +15,10 @@ from guiyi_quant.htdy_execution import FORMULA_VERSION, POLICY_VERSION
 from .reads import projection, version
 
 SOURCE = "HTDY local Paper"
+_SOURCE_STATUS = re.compile(
+    r"RUNNING(?:_WAITING_DAY_SESSION|_PARTIAL|_ROLL_PENDING)?|SETTLED|STOPPED|"
+    r"WAITING_SETTLEMENT|OBSERVING_TERMS_BLOCKED|BLOCKED:(?:[A-Z][A-Z0-9_]{2,100}|UNVERIFIED_[a-zA-Z0-9_]{1,80})"
+)
 
 
 def overview():
@@ -31,35 +36,44 @@ def overview():
 
 
 def _account_evidence(*, include_ledger=False):
-    root = runtime_directory() / "htdy-forward/accounts"
+    directory = runtime_directory()
+    root = directory / "htdy-forward/accounts"
     if not root.exists():
         return projection(SOURCE, "NOT_CONFIGURED")
     profile = identity(root)
     hb = json.loads(safe_file(root / "heartbeat.json").read_bytes())
     at = datetime.fromisoformat(hb["at"])
+    raw = hb.get("status")
+    if not isinstance(raw, str) or not _SOURCE_STATUS.fullmatch(raw):
+        raw = "UNKNOWN"
+    facts = dict(source_as_of=at, source_status=raw)
     if (hb.get("id") != profile["id"] or hb.get("activated_revision") != profile["revision"]
             or not current_policies(hb) or profile["policy"]["auto_order"] is not False):
-        return projection(SOURCE, "UNVERIFIED", diagnostic="HTDY_PAPER_IDENTITY_MISMATCH")
+        return projection(SOURCE, "UNVERIFIED", diagnostic="HTDY_PAPER_IDENTITY_MISMATCH", **facts)
+    facts.update(paper_groups=["A", "B"], run_id=profile["id"])
     status = {"RUNNING": "AVAILABLE", "RUNNING_WAITING_DAY_SESSION": "WAITING_SESSION",
-              "SETTLED": "WAITING_SESSION"}.get(hb["status"], "UNVERIFIED")
-    facts = {}
+              "SETTLED": "WAITING_SESSION"}.get(raw)
     if at.utcoffset() is None or not timedelta(0) <= datetime.now(UTC) - at < timedelta(seconds=90):
-        status = "STALE"
-    elif status != "UNVERIFIED":
-        if not running_owner_matches(root.parent.parent, hb):
-            return projection(SOURCE, "UNVERIFIED", diagnostic="HTDY_PAPER_OWNER_MISMATCH")
-        facts.update(runtime_revision=hb["revision"], execution_policies=hb["execution_policies"])
-        if include_ledger:
-            counts = {}
-            for group in ("A", "B"):
-                view = read_paper(group)
-                if (view["run_id"] != profile["id"] or view["account"] != group
-                        or view["execution_policy"] != hb["execution_policies"][group]):
-                    return projection(SOURCE, "UNVERIFIED", diagnostic="HTDY_PAPER_LEDGER_MISMATCH")
-                counts[group] = view["fill_count"]
-            facts["ledger_fill_counts"] = counts
-    return projection(SOURCE, status, source_as_of=at, paper_groups=["A", "B"],
-                      diagnostic=hb["status"] if status == "UNVERIFIED" else None, **facts)
+        return projection(SOURCE, "STALE", **facts)
+    if not status:
+        return projection(SOURCE, "UNVERIFIED", diagnostic=raw, **facts)
+    try:
+        verified = running_owner_matches(directory, hb)
+    except (OSError, ValueError):
+        return projection(SOURCE, "UNAVAILABLE", diagnostic="HTDY_PAPER_OWNER_UNAVAILABLE", **facts)
+    if not verified:
+        return projection(SOURCE, "UNVERIFIED", diagnostic="HTDY_PAPER_OWNER_MISMATCH", **facts)
+    facts.update(runtime_revision=hb["revision"], execution_policies=hb["execution_policies"])
+    if include_ledger:
+        counts = {}
+        for group in ("A", "B"):
+            view = read_paper(group)
+            if (view["run_id"] != profile["id"] or view["account"] != group
+                    or view["execution_policy"] != hb["execution_policies"][group]):
+                return projection(SOURCE, "UNVERIFIED", diagnostic="HTDY_PAPER_LEDGER_MISMATCH", **facts)
+            counts[group] = view["fill_count"]
+        facts["ledger_fill_counts"] = counts
+    return projection(SOURCE, status, **facts)
 
 
 def runtime():
