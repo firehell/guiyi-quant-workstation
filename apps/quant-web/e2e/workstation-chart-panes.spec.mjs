@@ -69,8 +69,8 @@ test('saved chart keeps one price canvas through pane selection, order, resizing
   await expect(panes).toHaveCount(2)
   await page.getByRole('button',{name:'震荡',exact:true}).click()
   await expect(page).toHaveURL(/strategy=oscillation/)
-  await expect(panes).toHaveCount(2)
-  await expect(panes.first()).toContainText('涨跌动能')
+  await expect(panes).toHaveCount(1)
+  await expect(panes.first()).toContainText('历史回看，会重绘')
   expect(await shell.locator('canvas').first().evaluate(canvas => window.workstationPriceCanvas === canvas)).toBe(true)
   const quick = page.getByRole('group',{name:'切换首个副图'})
   await quick.getByRole('button',{name:'主力控盘'}).click()
@@ -79,10 +79,12 @@ test('saved chart keeps one price canvas through pane selection, order, resizing
   await enlarge.click()
   await expect(panes.first().getByRole('button', { name: '还原主力控盘' })).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('button',{name:'趋势',exact:true}).click()
-  await expect(panes.first()).toContainText('主力控盘')
+  await expect(panes).toHaveCount(2)
+  await expect(panes.first()).toContainText('涨跌动能')
   await page.getByRole('button',{name:'震荡',exact:true}).click()
+  await expect(panes).toHaveCount(1)
   await expect(panes.first()).toContainText('主力控盘')
-  const persisted = await page.evaluate(() => JSON.parse(localStorage.getItem('guiyi.workstation.chart.indicators.v1')))
+  const persisted = await page.evaluate(() => JSON.parse(localStorage.getItem('guiyi.workstation.chart.layers.v1')))
   expect(persisted.strokes.ema_21).toEqual({color:'#308951', lineWidth:4})
   expect(persisted.logPrice).toBe(true)
   expect(errors).toEqual([])
@@ -103,7 +105,7 @@ test('the bare chart address reopens the last chart and malformed addresses rema
 test('a saved historical link keeps its selected day and recovers the same Canonical window', async ({ page }) => {
   await mockMarketDetail(page)
   const requested = []
-  await page.route('**/api/v1/market/newow/indicators?*', route => {
+  await page.route('**/api/v1/market/newow/historical-chart?*', route => {
     const query = new URL(route.request().url()).searchParams
     requested.push(query.get('trading_day'))
     return route.fulfill({ status: 409, json: { detail: { code: 'NEWOW_HISTORICAL_SNAPSHOT_UNAVAILABLE' } } })
@@ -113,9 +115,10 @@ test('a saved historical link keeps its selected day and recovers the same Canon
   await expect(page.getByRole('button', { name: '历史回看', exact: true })).toHaveCount(0)
   await expect(page.getByLabel('复算交易日')).toHaveCount(0)
   await expect(page.getByRole('checkbox', { name: '委托/成交', exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: '重新读取当前窗口' }).click()
+  await page.getByRole('button', { name: '重新读取当前交易日' }).click()
   await expect.poll(() => requested).toEqual(['2026-11-26', '2026-11-26'])
   await expect(page).toHaveURL(/trading_day=2026-11-26/)
+  expect(new URL(page.url()).searchParams.get('source_revision')).toBe('a'.repeat(64))
 })
 
 test('four periods use the same dark canvas under a light system preference', async ({ page }, testInfo) => {

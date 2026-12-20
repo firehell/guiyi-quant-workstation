@@ -77,7 +77,7 @@ def test_legacy_strategy_intake_is_retired():
     from app.market_data.newow import market_reference_after_close as archive
     assert not hasattr(archive, "consume_receipt")
     assert not hasattr(archive, "run_receipt")
-    assert callable(archive.serve_formal_receipts)
+    assert not hasattr(archive, "serve_formal_receipts")
 
 
 def test_web_selection_reads_only_the_latest_committed_historical_reference(monkeypatch):
@@ -281,7 +281,7 @@ def test_formal_reference_waits_for_current_scope_after_product_retirement():
     from types import SimpleNamespace
 
     import pytest
-    from app.market_data.newow.market_reference_after_close import _current_scope_receipt
+    from app.market_data.market_archive import current_scope_receipt
     from app.market_data.operational_universe import load_operational_products
     from app.market_data.product_retirement import predecessor_44_market_scope, predecessor_51_market_scope, predecessor_59_market_scope
 
@@ -295,14 +295,14 @@ def test_formal_reference_waits_for_current_scope_after_product_retirement():
     pre_index = SimpleNamespace(revisions=dict.fromkeys(set(predecessor) - {"ic", "im"}, "verified"))
     unexpected = SimpleNamespace(revisions={**current.revisions, "hc": "verified"})
 
-    assert _current_scope_receipt(current, products) is current
-    assert _current_scope_receipt(immediate, products) is None
-    assert _current_scope_receipt(prior, products) is None
-    assert _current_scope_receipt(former, products) is None
-    assert _current_scope_receipt(earlier, products) is None
-    assert _current_scope_receipt(pre_index, products) is None
+    assert current_scope_receipt(current, products) is current
+    assert current_scope_receipt(immediate, products) is None
+    assert current_scope_receipt(prior, products) is None
+    assert current_scope_receipt(former, products) is None
+    assert current_scope_receipt(earlier, products) is None
+    assert current_scope_receipt(pre_index, products) is None
     with pytest.raises(ValueError, match="MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID"):
-        _current_scope_receipt(unexpected, products)
+        current_scope_receipt(unexpected, products)
 
 
 
@@ -319,16 +319,14 @@ def test_formal_reference_waits_while_the_latest_receipt_is_the_51_product_prede
     monkeypatch.setattr(market_archive, "formal_archive_root", lambda: tmp_path)
     monkeypatch.setattr(market_archive, "current_retained_receipt", lambda *_args, **_kwargs: receipt)
     assert reference.latest_formal_reference("jm", "trend", "60m", session_factory=None) is None
-    from app.market_data.newow.indicator_archive import admit_indicator_receipt
 
-    assert admit_indicator_receipt(receipt, set(load_operational_products())) is None
 
 def test_formal_reference_waits_for_current_scope_after_ic_im_join():
     from types import SimpleNamespace
 
     import pytest
 
-    from app.market_data.newow.market_reference_after_close import _current_scope_receipt
+    from app.market_data.market_archive import current_scope_receipt
     from app.market_data.operational_universe import load_operational_products
     from app.market_data.product_retirement import predecessor_59_market_scope
 
@@ -336,10 +334,10 @@ def test_formal_reference_waits_for_current_scope_after_ic_im_join():
     current = SimpleNamespace(revisions=dict.fromkeys(products, "verified"))
     previous = SimpleNamespace(revisions=dict.fromkeys(products - {"ic", "im"}, "verified"))
     partial = SimpleNamespace(revisions=dict.fromkeys(products - {"im"}, "verified"))
-    assert _current_scope_receipt(current, products) is current
-    assert _current_scope_receipt(previous, products) is None
+    assert current_scope_receipt(current, products) is current
+    assert current_scope_receipt(previous, products) is None
     with pytest.raises(ValueError, match="MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID"):
-        _current_scope_receipt(partial, products)
+        current_scope_receipt(partial, products)
 
 
 def test_formal_feed_recognizes_cleaned_predecessor_day_after_ic_im_join(tmp_path, monkeypatch):

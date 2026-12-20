@@ -1,6 +1,6 @@
 import { DISPLAY_CATALOG, type ChartHost } from '@guiyi/quant-chart'
 import type { ISeriesApi, Time } from 'lightweight-charts'
-import type { ArchivePane, PaneId } from '../../../../utils/workstationChartPanes.ts'
+import type { WorkstationPane, PaneId } from '../../../../utils/workstationChartPanes.ts'
 import { newowPaneId } from '../../../../utils/newowAdditionalPanes.ts'
 import { alignNewowAuxiliaryChartModel, buildNewowProductChartModel } from './newowProductChartPrimitives.ts'
 import { newowAuxiliaryDiagnostics, paintNewowAuxiliaryPrimitive } from './newowAuxiliaryLayer.ts'
@@ -15,9 +15,9 @@ const constructors = {
 }
 export function createWorkstationPaneRenderer() {
   const anchors = new Map<PaneId, ISeriesApi<'Line'>>()
-  const painted = new Map<PaneId, ArchivePane>()
+  const painted = new Map<PaneId, WorkstationPane>()
   const cursorValues = new Map<PaneId, Map<string, string[]>>()
-  function render(host: ChartHost, panes: readonly ArchivePane[], times: Time[]) {
+  function render(host: ChartHost, panes: readonly WorkstationPane[], times: Time[]) {
     for (const id of anchors.keys()) if (!panes.some(pane => pane.id === id)) {
       host.removeAuxiliary(id)
       anchors.delete(id)
@@ -71,7 +71,7 @@ export function createWorkstationPaneRenderer() {
     }
     host.orderAuxiliaries(panes.filter(pane => anchors.has(pane.id)).map(pane => pane.id))
   }
-  function headers(host: ChartHost, panes: readonly ArchivePane[], container?: HTMLElement) {
+  function headers(host: ChartHost, panes: readonly WorkstationPane[], container?: HTMLElement) {
     const containerTop = container?.getBoundingClientRect().top
     const nativePanes = host.chart.panes()
     return panes.filter(pane => anchors.has(pane.id)).map(pane => {

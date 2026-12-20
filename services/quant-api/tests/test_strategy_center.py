@@ -1,7 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from threading import Barrier, Event
-from types import SimpleNamespace
 import asyncio
 
 from fastapi.testclient import TestClient
@@ -26,7 +25,7 @@ def client(monkeypatch, tmp_path):
 
 def test_active_directory_uses_existing_public_entrypoints(client):
     result = client.get(PREFIX).json()
-    assert result["version"] == "0.1.15"
+    assert result["version"] == "0.1.16"
     assert [row["strategy_id"] for row in result["items"]] == [
         "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
         "htdy_60m", "subing_v5",

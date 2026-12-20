@@ -838,7 +838,7 @@ HTDY 再读取 32 Bar 上下文；其测试适配器把历史夹具包装成完�
 
 ## Unified Reference Trading P9 工程准备
 
-牛哇指标归档仅由正式分钟服务托管。测试应确认旧的独立安装入口在写入前被拒绝。
+确认旧归档接口、服务注册和启动入口均已移除，四副图在当前与历史窗口均能按需复算。
 本地工程验证只运行临时 HOME、假 launchctl 和只读 manifest 测试，不加载真实服务。
 
 ```bash
@@ -1929,7 +1929,7 @@ PYTHONPATH=services/quant-api:packages/quant-core uv run --project services/quan
   services/quant-api/tests/reference_trading/test_refresh_priority.py \
   services/quant-api/tests/reference_trading/test_historical_refresh_priority.py \
   services/quant-api/tests/reference_trading/test_historical_service_read_interrupt.py \
-  services/quant-api/tests/reference_trading/test_worker_entry.py \
+  services/quant-api/tests/test_reference_worker_retired.py services/quant-api/tests/test_workstation_historical_chart.py \
   services/quant-api/tests/test_handover_consumers.py
 ```
 
@@ -2021,14 +2021,14 @@ V2追加 `tests/unit/new_subing_v2` 与 `services/quant-api/tests/research/test_
 核对V1已索引结果的输入和执行事实哈希；同一逐prefix指标准备复用于两本金、三成本和七个独立账户窗口。
 10万元为主账户，100万元是单独诊断，不合并本金/收益。新attempt只写任务结果，不下载provider或改Canonical。
 
-## 首页与牛哇指标归档
+## 首页与牛哇按需副图
 
 ```sh
-PYTHONPATH=services/quant-api:packages/quant-core services/quant-api/.venv/bin/python -m pytest -q services/quant-api/tests/test_market_home_api.py services/quant-api/tests/test_develop_preview.py services/quant-api/tests/reference_trading/test_worker_entry.py services/quant-api/tests/test_runtime_health.py
-pnpm --dir apps/quant-web exec playwright test -c playwright.config.mjs e2e/workstation-shell.spec.mjs -g '归档|archive'
+PYTHONPATH=services/quant-api:packages/quant-core services/quant-api/.venv/bin/python -m pytest -q services/quant-api/tests/test_market_home_api.py services/quant-api/tests/test_develop_preview.py services/quant-api/tests/test_reference_worker_retired.py services/quant-api/tests/test_workstation_historical_chart.py services/quant-api/tests/test_runtime_health.py
+pnpm --dir apps/quant-web exec playwright test -c playwright.config.mjs e2e/workstation-chart-panes.spec.mjs
 ```
 
-确认首页不请求旧投影，系统状态显示牛哇指标归档，缺少有效归档证据时保持待核验或降级。
+确认首页不请求旧投影，系统服务列表中没有旧归档项，四个副图按当前或回看窗口的行情版本复算。
 
 ## 已结束夜盘修复与 HTDY 输入准入
 

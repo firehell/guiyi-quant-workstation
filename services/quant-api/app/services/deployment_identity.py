@@ -14,7 +14,6 @@ from app.runtime_bindings import RuntimeBindingError, authorized_program_argumen
 SERVICE_LABELS = {
     "live_market": "live", "after_market": "after-market",
     "weekly_audit": "weekly-audit", "late_provider_recovery": "late-provider-recovery",
-    "indicator_archive": "reference-worker",
 }
 
 
@@ -70,7 +69,7 @@ def deployment_identity_health(*, root: Path, commit: str, home: Path | None = N
                 marker = {
                     "live": "market-runtime-enabled", "after-market": "market-runtime-enabled",
                     "late-provider-recovery": "market-runtime-enabled",
-                    "weekly-audit": "weekly-audit-enabled", "reference-worker": "reference-worker-enabled",
+                    "weekly-audit": "weekly-audit-enabled",
                 }[service]
                 output = reader(label, root=root)
                 if output is not None:

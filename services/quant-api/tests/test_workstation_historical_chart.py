@@ -45,7 +45,7 @@ def test_future_date_precedes_reader_access():
     ("product=rb&frequency=1d&receipt=wrong", "NEWOW_INVALID_QUERY"),
     ("product=rb&strategy=trend&frequency=1d", "NEWOW_INVALID_QUERY"),
 ])
-def test_invalid_or_retired_queries_do_not_compute(query, code):
+def test_invalid_or_retired_indicator_queries_do_not_compute(query, code):
     app = FastAPI()
     app.add_api_route("/indicators", workstation_indicators)
     app.state.develop_canonical_chart_readonly = True
@@ -87,11 +87,12 @@ def test_isolated_reference_mode_disallows_interactive_recompute(monkeypatch):
     assert response.json()["detail"]["code"] == "PREVIEW_ROUTE_FORBIDDEN"
 
 
-def test_workstation_registers_indicator_and_scoped_archive_routes():
+def test_workstation_registers_on_demand_indicators_without_background_archive():
     from app.main import app
 
     paths = set(app.openapi()["paths"])
-    assert {"/api/v1/market/newow/indicators", "/api/v1/market/newow/archived-indicators"} <= paths
+    assert "/api/v1/market/newow/indicators" in paths
+    assert "/api/v1/market/newow/archived-indicators" not in paths
     assert "/api/v1/market/newow/historical-chart" in paths
     assert "/api/v1/market/newow/archived-trade-endpoint" in paths
     assert not any(path.startswith("/api/v1/reference-trading/") for path in paths)
@@ -157,7 +158,7 @@ def test_archived_trade_query_checks_stream_scope_before_snapshot(monkeypatch, a
     ("product=rb&strategy=trend&frequency=1d&product=cu", "NEWOW_INVALID_QUERY"),
     ("product=rb&strategy=trend&frequency=1d&receipt=wrong", "NEWOW_INVALID_QUERY"),
 ])
-def test_invalid_or_retired_queries_do_not_compute(query, code, monkeypatch):
+def test_invalid_or_retired_historical_queries_do_not_compute(query, code, monkeypatch):
     monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_minute")
     app = FastAPI()
     app.add_api_route("/historical-chart", workstation_historical_chart)

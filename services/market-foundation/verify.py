@@ -41,14 +41,17 @@ def verify_source(commit: str) -> None:
 def prepare(commit: str, cache: str) -> None:
     verify_source(commit)
     sys.path.insert(0, str(API_SOURCE))
-    from app.runtime_bindings import read_bindings
+    from app.runtime_bindings import market_start_preimage
 
     authority_home = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve(strict=True)
     cache_root = (Path(cache) if cache else authority_home / ".cache/uv").resolve()
-    registry = read_bindings(home=authority_home)
+    # Include superseded service roots in the exclusion check during retirement.
+    registry, _, _ = market_start_preimage(home=authority_home)
     if registry is not None:
         for binding in registry.services.values():
             active = Path(binding.root)
+            if not active.is_dir() or active.resolve(strict=True) != active:
+                raise ValueError("MARKET_BUILD_BINDING_ROOT_INVALID")
             if ROOT.is_relative_to(active) or active.is_relative_to(ROOT):
                 raise ValueError("MARKET_BUILD_ACTIVE_RELEASE")
             if cache_root.is_relative_to(active) or active.is_relative_to(cache_root):

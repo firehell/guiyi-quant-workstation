@@ -48,10 +48,9 @@ PY
     "$api/tests/test_runtime_market_source_handover.py" \
     "$api/tests/test_strategy_center.py" \
     "$api/tests/reference_trading/test_reference_cli.py" \
-    "$root/tests/test_reference_retirement_ops.py" \
     "$api/tests/test_market_messages.py" \
     "$api/tests/data_foundation/test_minute_night_recovery.py" \
-    "$api/tests/test_newow_indicator_archive.py" \
+    "$api/tests/test_reference_worker_retired.py" \
     "$api/tests/test_subing_paper_formal_source.py" \
     "$api/tests/test_simnow_controlled_market.py" \
     "$api/tests/test_runtime_workstation_forward.py" \

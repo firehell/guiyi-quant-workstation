@@ -159,7 +159,6 @@ ACTIVE_MARKET_ROUTE_OWNERS = {
     ('GET', '/api/v1/market/indicators/chart-window', 'app.api.market:market_chart_window_studies'),
     ('GET', '/api/v1/market/indicators/dynamic-range', 'app.api.market:dynamic_range_indicator'),
     ('GET', '/api/v1/market/minute-session', 'app.api.market:market_minute_session'),
-    ('GET', '/api/v1/market/newow/archived-indicators', 'app.api.market_newow:archived_indicators'),
     ('GET', '/api/v1/market/newow/archived-trade-endpoint', 'app.api.reference_trading:retired_trade_endpoint'),
     ('GET', '/api/v1/market/newow/historical-chart', 'app.api.market_newow:workstation_historical_chart'),
     ('GET', '/api/v1/market/newow/indicators', 'app.api.market_newow:workstation_indicators'),

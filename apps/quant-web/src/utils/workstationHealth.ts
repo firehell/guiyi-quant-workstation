@@ -1,6 +1,6 @@
 import type { RuntimeLiveMarketHealth, PreparationRow, RuntimeHealthResponse, RuntimeMarketCoverage } from '../api/runtime.ts'
 
-export const systemOperationsVersion = 'system-operations-center/v0.3.30'
+export const systemOperationsVersion = 'system-operations-center/v0.3.31'
 
 const labels: Record<string, string> = {
   ok: '正常', closed: '休市', pending: '等待', disabled: '已停用', failed: '失败', degraded: '降级',
@@ -10,25 +10,18 @@ const labels: Record<string, string> = {
   invalid: '身份异常', skipped: '已跳过', skipped_busy: '资源占用已跳过',
   completed: '已完成', success: '成功', retained: '已留存', interrupted: '已中断',
 }
-const archiveLabels: Record<string, string> = {
-  waiting_archive: '等待归档凭证', calculating: '正在生成副图', current: '归档已更新',
-  partial: '部分归档不可用', unavailable: '归档不可用',
-}
 export function healthLabel(status?: string | null) {
   return status ? labels[status] ?? status : '暂无读回'
-}
-export function indicatorArchiveLabel(value?: RuntimeHealthResponse['components']['indicator_archive']) {
-  return value?.stage ? archiveLabels[value.stage] ?? healthLabel(value.status) : healthLabel(value?.status)
 }
 const components = [
   ['db', 'PostgreSQL Catalog'], ['redis', 'Redis'], ['live_market', '盘中行情'],
   ['after_market', '盘后归档'], ['weekly_audit', '历史质量审计'],
-  ['indicator_archive', '牛哇指标归档'], ['late_provider_recovery', '延迟行情恢复'],
+  ['late_provider_recovery', '延迟行情恢复'],
 ] as const
 
 export function componentRows(health?: RuntimeHealthResponse) {
   if (!health) return []
-  return components.filter(([key]) => key in health.components || !['late_provider_recovery', 'indicator_archive', 'weekly_audit'].includes(key)).map(([key, title]) => {
+  return components.filter(([key]) => key in health.components || !['late_provider_recovery', 'weekly_audit'].includes(key)).map(([key, title]) => {
     const fact = health.components[key]
     const diagnostic = fact && 'error_type' in fact ? fact.error_type : null
     return { key, title, status: fact?.status, diagnostic: diagnostic === 'minute_source_unbound' ? '分钟行情源待接入' : diagnostic }

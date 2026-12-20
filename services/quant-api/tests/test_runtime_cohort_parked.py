@@ -11,13 +11,13 @@ from tests.test_runtime_cohort_host import binding
 
 
 def setup(tmp_path, monkeypatch):
-    b = binding(tmp_path, 'reference-worker')
-    reg = BindingRegistry(1, {'reference-worker': b})
+    b = binding(tmp_path, 'live')
+    reg = BindingRegistry(1, {'live': b})
     host = object.__new__(CohortHost)
     host.directory = tmp_path
     control = dict(schema_version=1, service=b.service, generation=b.generation,
                    request_id='a'*32, phase='drain')
-    runtime_handover._write(tmp_path/'reference-worker.handover.json', control)
+    runtime_handover._write(tmp_path/'live.handover.json', control)
     plan = {'old':asdict(reg), 'new':asdict(reg), 'installed':{
         b.service:dict(parked_drain=deepcopy(control), loaded=True, loaded_pid=6228, plist_hex=b'old'.hex())}}
     host.bindings = lambda:reg
@@ -61,7 +61,7 @@ def test_changed_drain_rejects_before_any_restore_effect(tmp_path, monkeypatch, 
         host.restore_old(plan)
 
 
-@pytest.mark.parametrize('field,value', [('schema_version',True),('generation',True),('service','live'),('request_id','x'),('extra',1)])
+@pytest.mark.parametrize('field,value', [('schema_version',True),('generation',True),('service','api'),('request_id','x'),('extra',1)])
 def test_invalid_frozen_drain_rejected(tmp_path, monkeypatch, field, value):
     host, plan, b, control = setup(tmp_path, monkeypatch)
     plan['installed'][b.service]['parked_drain'][field] = value
@@ -86,12 +86,12 @@ def installed_host(tmp_path, monkeypatch):
 
 def test_installed_freezes_exact_parked_drain_without_rewriting_it(tmp_path, monkeypatch):
     host, reg, _, control = installed_host(tmp_path, monkeypatch)
-    path = tmp_path/'reference-worker.handover.json'
+    path = tmp_path/'live.handover.json'
     before = path.read_bytes()
     observed = host.installed(reg)
-    assert observed['reference-worker']['parked_drain'] == control
-    assert observed['reference-worker']['loaded_pid'] == 6228
-    assert observed['reference-worker']['loaded'] is True
+    assert observed['live']['parked_drain'] == control
+    assert observed['live']['loaded_pid'] == 6228
+    assert observed['live']['loaded'] is True
     assert path.read_bytes() == before
 
 
@@ -107,10 +107,10 @@ def test_installed_rejects_unproven_park_before_plan_effects(tmp_path, monkeypat
     elif fault == 'held_lock':
         monkeypatch.setattr(module, 'owner_lock_available', lambda *_args, **_kw: False)
     elif fault == 'missing_control':
-        (tmp_path/'reference-worker.handover.json').unlink()
+        (tmp_path/'live.handover.json').unlink()
     else:
         control['phase'] = 'cancelled'
-        runtime_handover._write(tmp_path/'reference-worker.handover.json', control)
+        runtime_handover._write(tmp_path/'live.handover.json', control)
     with pytest.raises(CohortError, match='COHORT_PARKED_'):
         host.installed(reg)
 
@@ -118,23 +118,22 @@ def test_installed_rejects_unproven_park_before_plan_effects(tmp_path, monkeypat
 def test_active_owner_with_old_drain_is_not_inferred_to_be_preserved(tmp_path, monkeypatch):
     host, reg, owner, _ = installed_host(tmp_path, monkeypatch)
     owner['phase'] = 'active'
-    assert 'parked_drain' not in host.installed(reg)['reference-worker']
+    assert 'parked_drain' not in host.installed(reg)['live']
 
 
 def test_complete_drain_adopts_parked_request_and_drains_other_owner(tmp_path, monkeypatch):
     import json
     from datetime import UTC, datetime
     from app import redis_connections
-    from app.db import session as database
 
-    host, plan, reference, control = setup(tmp_path, monkeypatch)
+    host, plan, consumer, control = setup(tmp_path, monkeypatch)
     feed = binding(tmp_path, 'market-feed')
-    plan['old'] = asdict(BindingRegistry(1, {reference.service: reference, feed.service: feed}))
+    plan['old'] = asdict(BindingRegistry(1, {consumer.service: consumer, feed.service: feed}))
     now = datetime(2026, 10, 28, tzinfo=UTC)
     host.now = lambda: now
     host.deadline = float('inf')
     host.session_proof = lambda: {'mode': 'closed_idle'}
-    host.loaded = lambda b, **_: 6228 if b.service == reference.service else 6339
+    host.loaded = lambda b, **_: 6228 if b.service == consumer.service else 6339
     requests = []
 
     def request(name, generation):
@@ -142,10 +141,10 @@ def test_complete_drain_adopts_parked_request_and_drains_other_owner(tmp_path, m
         return runtime_handover.request_drain(name, generation=generation, runtime_dir=tmp_path)
 
     host.request_drain = request
-    monkeypatch.setattr(module, 'CONTINUOUS', (feed.service, reference.service))
+    monkeypatch.setattr(module, 'CONTINUOUS', (feed.service, consumer.service))
     monkeypatch.setattr(module, 'read_service_state', lambda name: {
-        'phase': 'parked', 'generation': reference.generation,
-        'pid': 6228 if name == reference.service else 6339})
+        'phase': 'parked', 'generation': consumer.generation,
+        'pid': 6228 if name == consumer.service else 6339})
     monkeypatch.setattr(module, 'observation_progress', lambda _: {'day': {'cursor': '1-0', 'tail': '1-0'}})
 
     class Redis:
@@ -158,30 +157,15 @@ def test_complete_drain_adopts_parked_request_and_drains_other_owner(tmp_path, m
         def close(self):
             pass
 
-    class ReadSession:
-        def execute(self, query, parameters):
-            assert parameters["names"]
-            return []
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            pass
-
-        def scalar(self, query):
-            assert str(query).startswith('SELECT')
-            return 0
-
     monkeypatch.setattr(redis_connections, 'get_redis_connection', Redis)
-    monkeypatch.setattr(database, 'SessionLocal', ReadSession)
-    path = tmp_path/'reference-worker.handover.json'
+    path = tmp_path/'live.handover.json'
     before = path.read_bytes()
     proof = host.drain(plan)
+    assert set(proof['progress']) == {'market-feed', 'live'}
     assert requests == ['market-feed']
-    assert host.drains[reference.service] == control['request_id']
+    assert host.drains[consumer.service] == control['request_id']
     assert path.read_bytes() == before
-    assert proof['owners'][reference.service]['phase'] == 'parked'
+    assert proof['owners'][consumer.service]['phase'] == 'parked'
     assert runtime_handover._read(tmp_path/'market-feed.handover.json')['request_id'] == host.drains[feed.service]
 
 
@@ -189,50 +173,50 @@ def test_restore_preserves_plan_park_even_before_cohort_drain_was_called(tmp_pat
     host, plan, _, control = setup(tmp_path, monkeypatch)
     host.drains = {}
     host.restore_old(plan)
-    assert runtime_handover._read(tmp_path/'reference-worker.handover.json') == control
+    assert runtime_handover._read(tmp_path/'live.handover.json') == control
 
 
 def test_drain_rejects_replacement_pid_even_when_loaded_identity_matches(tmp_path, monkeypatch):
-    host, plan, reference, control = setup(tmp_path, monkeypatch)
+    host, plan, consumer, control = setup(tmp_path, monkeypatch)
     host.deadline = float('inf')
     host.loaded = lambda *_args, **_kwargs: 6229
     host.request_drain = lambda *_: pytest.fail('preserved request must not be replaced')
     monkeypatch.setattr(module, 'read_service_state', lambda _: {
-        'phase': 'parked', 'generation': reference.generation, 'pid': 6229})
+        'phase': 'parked', 'generation': consumer.generation, 'pid': 6229})
     ticks = iter((0, 0, 11))
     monkeypatch.setattr(module, 'monotonic', lambda: next(ticks))
     monkeypatch.setattr(module, 'sleep', lambda _: None)
     with pytest.raises(CohortError, match='COHORT_OLD_DRAIN_TIMEOUT'):
         host.drain(plan)
-    assert runtime_handover._read(tmp_path/'reference-worker.handover.json') == control
+    assert runtime_handover._read(tmp_path/'live.handover.json') == control
 
 
 def test_exited_preserved_owner_does_not_prevent_other_owner_safe_restore(tmp_path, monkeypatch):
-    host, plan, reference, control = setup(tmp_path, monkeypatch)
-    live = binding(tmp_path, 'live')
-    reg = BindingRegistry(1, {reference.service: reference, live.service: live})
+    host, plan, consumer, control = setup(tmp_path, monkeypatch)
+    other = binding(tmp_path, 'api')
+    reg = BindingRegistry(1, {consumer.service: consumer, other.service: other})
     plan['old'] = plan['new'] = asdict(reg)
-    plan['installed'][live.service] = dict(loaded=True, loaded_pid=7339, plist_hex=b'live'.hex())
+    plan['installed'][other.service] = dict(loaded=True, loaded_pid=7339, plist_hex=b'api'.hex())
     host.bindings = lambda: reg
-    host.drains[live.service] = 'b'*32
-    absent = {reference.service, live.service}
+    host.drains[other.service] = 'b'*32
+    absent = {consumer.service, other.service}
     host.definition_absent = lambda b: b.service in absent
     calls = []
     host.launch = lambda *args, **kwargs: calls.append(('launch', args))
 
     def start(b):
-        assert b.service == live.service
+        assert b.service == other.service
         calls.append(('start', b.service))
         absent.remove(b.service)
 
     host.start = start
-    monkeypatch.setattr(module, 'CONTINUOUS', (reference.service, live.service))
+    monkeypatch.setattr(module, 'CONTINUOUS', (consumer.service, other.service))
     monkeypatch.setattr(module, 'cancel_drain', lambda name, **_: calls.append(('cancel', name)))
     monkeypatch.setattr(module, 'read_service_state', lambda name: {
-        'phase': 'parked' if name == reference.service else 'active',
-        'generation': reference.generation, 'pid': 6228 if name == reference.service else 7339})
+        'phase': 'parked' if name == consumer.service else 'active',
+        'generation': consumer.generation, 'pid': 6228 if name == consumer.service else 7339})
     with pytest.raises(CohortError, match='PARKED_OWNER_FORWARD_RECOVERY_REQUIRED'):
         host.restore_old(plan)
-    assert ('cancel', live.service) in calls and ('start', live.service) in calls
-    assert not any(reference.label in str(call) or call == ('cancel', reference.service) for call in calls)
-    assert runtime_handover._read(tmp_path/'reference-worker.handover.json') == control
+    assert ('cancel', other.service) in calls and ('start', other.service) in calls
+    assert not any(consumer.label in str(call) or call == ('cancel', consumer.service) for call in calls)
+    assert runtime_handover._read(tmp_path/'live.handover.json') == control

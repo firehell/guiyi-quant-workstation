@@ -307,8 +307,6 @@ const runtimeFacts = computed(() => [
   ['领域状态', currentRuntime.value?.domain_status],
   ['部署版本', currentRuntime.value?.deployment],
   ['绑定授权', asFacts(currentRuntime.value?.authorization).status],
-  ['牛哇指标归档', asFacts(currentRuntime.value?.diagnostics).indicator_archive],
-  ['未归档窗口数', asFacts(currentRuntime.value?.diagnostics).indicator_archive_unavailable],
   ['Canonical 计算', asFacts(currentRuntime.value?.diagnostics).canonical_compute],
   ['心跳原始状态', currentRuntime.value?.heartbeat_status],
   ['最近心跳', currentRuntime.value?.heartbeat_at ? at(currentRuntime.value.heartbeat_at) : null],

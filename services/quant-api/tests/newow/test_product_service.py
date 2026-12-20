@@ -2396,9 +2396,11 @@ def test_indicator_window_keeps_legacy_auxiliary_proof_without_strategy_replay(p
                         lambda *args, **kwargs: pytest.fail("Strategy replay reached the indicator window"))
 
     result = history.indicator_window(None, "rb", ProductFrequency.DAILY, cutoff.date(),
-                                      now=cutoff, cancelled=lambda: False, include_bars=True)
+                                      now=cutoff, cancelled=lambda: False)
     assert len(reader.loads) == initial_reads + 1
     assert result["revision"] == original.meta.shared_input_proof.market_input_sha256
-    assert len(result["pane_data"]) == 4
+    assert set(result["pane_data"]) == {
+        "zhaoyao_mirror", "main_force_control", "up_down_energy", "trend_reversal",
+    }
     assert result["bars"][-1]["trading_day"] == cutoff.date().isoformat()
     assert {"frames", "closed_trades", "strategy"}.isdisjoint(result)

@@ -512,7 +512,7 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
                 sleep(0.2)
             require(False, "MINUTE_RELEASE_OWNERS_NOT_READY")
         bindings = registry(plan["new"])
-        names = ("api", "web", "reference-worker", "live") + (("market-feed",) if feed else ())
+        names = ("api", "web", "live") + (("market-feed",) if feed else ())
         window = {**plan["authority"], "registered_trading_day": plan["authority"]["prior_day"]}
         deadline = min(self.deadline, monotonic() + 90)
         with _redis(settings["REDIS_URL"]) as client:

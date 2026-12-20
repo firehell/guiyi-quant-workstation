@@ -33,7 +33,7 @@ def recovery_host(tmp_path, monkeypatch):
     (scripts / 'run-local-service.sh').write_bytes(launcher)
     (directory / 'run-local-service.sh').write_bytes(launcher)
     installed, loaded, disabled, pids = {}, {}, {}, {}
-    services = ('api', 'web', 'live', 'reference-worker', 'after-market', 'late-provider-recovery', 'weekly-audit')
+    services = ('api', 'web', 'live', 'after-market', 'late-provider-recovery', 'weekly-audit')
     for number, service in enumerate(services):
         label = 'com.guiyi.quant-' + service
         payload = {'Label': label, 'WorkingDirectory': str(root),
@@ -203,15 +203,4 @@ def test_legacy_recovery_never_reenables_retired_alert(recovery_host, service):
     with pytest.raises(BootstrapError, match="BOOTSTRAP_RETIRED_OWNER_PRESENT"):
         host.backend.read_legacy_recovery()
     assert path.read_bytes() == original
-    assert host.calls == []
-
-
-def test_legacy_recovery_blocks_notification_capable_reference(recovery_host):
-    host = recovery_host
-    old_sender = Path(host.installed["reference-worker"]["root"]) / "services/quant-api/app/notifications/newow.py"
-    old_sender.parent.mkdir(parents=True)
-    old_sender.touch()
-    with pytest.raises(BootstrapError, match="BOOTSTRAP_LEGACY_REFERENCE_SENDER_PRESENT"):
-        host.backend.read_legacy_recovery()
-    assert (host.directory / "topology-bootstrap.json").read_bytes() == host.raw
     assert host.calls == []

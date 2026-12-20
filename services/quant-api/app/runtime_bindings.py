@@ -65,7 +65,7 @@ class ServiceBinding:
                 raise ValueError
             path = Path(self.root)
             if (self.service not in SERVICES and not (
-                    self.service == RETIRED_ALERT_SERVICE and (historical or predecessor)
+                    (self.service in {RETIRED_ALERT_SERVICE, "reference-worker"} and historical) or predecessor
                 ) or not path.is_absolute()
                     or (self.launchd_label is not None and (not isinstance(self.launchd_label, str)
                         or re.fullmatch(rf"com\.guiyi\.quant-{re.escape(self.service)}-candidate-[0-9a-f]{{32}}", self.launchd_label) is None))
@@ -98,7 +98,7 @@ def historical_binding(value, *, directory=None, verifier=None):
     """
     try:
         if Path(value["root"]).is_dir():
-            capability = _HISTORY_CAPABILITY if value["service"] == RETIRED_ALERT_SERVICE else None
+            capability = _HISTORY_CAPABILITY if value["service"] in {RETIRED_ALERT_SERVICE, "reference-worker"} else None
             result = ServiceBinding(**value, _history=capability)
             if verifier is not None:
                 verifier(result.root, result.tag, result.commit, directory)
@@ -120,6 +120,8 @@ class BindingRegistry:
         allowed = SERVICES
         if _history in (_HISTORY_CAPABILITY, _ALERT_PREDECESSOR_CAPABILITY):
             allowed = allowed | {RETIRED_ALERT_SERVICE}
+            if _history is _HISTORY_CAPABILITY:
+                allowed = allowed | {"reference-worker"}
         if (type(self.schema_version) is not int or self.schema_version != 1
                 or not self.services or self.services.keys() - allowed
                 or any(key != value.service for key, value in self.services.items())):
@@ -264,6 +266,8 @@ def write_market_start_bindings(registry: BindingRegistry, *, home: Path | None 
     """Accept a superseded inventory only as the CAS preimage of a live, validated replacement."""
     def current_digest(*, home):
         inventory, digest, _raw = market_start_preimage(home=home)
+        if inventory and "reference-worker" in inventory.services:
+            raise RuntimeBindingError("REFERENCE_WORKER_RETIREMENT_REQUIRED")
         retired = inventory.services.get(RETIRED_ALERT_SERVICE) if inventory else None
         if retired is not None and retired.enabled:
             raise RuntimeBindingError("ALERT_RETIREMENT_COHORT_REQUIRED")
@@ -280,7 +284,7 @@ def write_workstation_pair(bindings: dict[str, ServiceBinding], *, expected_sha2
 
 
 MARKET_RECOVERY_SERVICES = frozenset({
-    "api", "web", "live", "market-feed", "after-market", "late-provider-recovery", "reference-worker"
+    "api", "web", "live", "market-feed", "after-market", "late-provider-recovery"
 })
 
 
@@ -432,7 +436,7 @@ def verify_release(root: Path, tag: str, commit: str) -> None:
 
 # Conservative file classification is frozen in this version. Unknown changes affect all services.
 ALL = SERVICES
-BUSINESS = frozenset({"api", "live", "market-feed", "reference-worker", "after-market", "weekly-audit", "late-provider-recovery"})
+BUSINESS = frozenset({"api", "live", "market-feed", "after-market", "weekly-audit", "late-provider-recovery"})
 MARKET_ENVIRONMENT_INPUTS = frozenset({
     "services/market-foundation/pyproject.toml",
     "services/market-foundation/uv.lock",
@@ -462,7 +466,7 @@ def _owners(path: str) -> frozenset[str]:
     if path.startswith("apps/") or path == "services/quant-api/app/version.py":
         return frozenset({"api", "web"})
     if path.startswith(("packages/quant-core/", "services/quant-api/app/reference_trading/", "services/quant-api/app/strategies/")):
-        return frozenset({"api", "reference-worker"})
+        return frozenset({"api"})
     if path.startswith(("services/quant-api/app/api/", "services/quant-api/app/routers/", "services/quant-api/app/services/")):
         return frozenset({"api"})
     if path.startswith("services/quant-api/app/market_data/"):
@@ -491,7 +495,7 @@ def contract_fingerprints(root: Path, *, revision: str = "HEAD") -> dict[str, st
                   "services/quant-api/app/market_data/observation_stream.py", "services/quant-api/app/runtime_identity.py", "services/quant-api/app/private_settings.py", "data/universe/"),
         "formula": ("packages/quant-core/", "services/quant-api/app/strategies/"),
         "reference": ("services/quant-api/app/reference_trading/",),
-        "launcher": ("services/quant-api/app/runtime_identity.py", "services/quant-api/app/private_settings.py", "scripts/ops/macos/run-local-service.sh", "scripts/ops/macos/runtime-service-dispatch.sh", "services/quant-api/app/runtime_bindings.py", "services/quant-api/app/runtime_contracts.py", "services/quant-api/app/runtime_entry", "services/quant-api/app/runtime_handover.py", "services/quant-api/app/runtime_deployment.py", "services/quant-api/app/runtime_optional_service.py", "services/quant-api/app/runtime_bootstrap.py", "services/quant-api/app/runtime_scheduled.py")}
+        "launcher": ("services/quant-api/app/runtime_identity.py", "services/quant-api/app/private_settings.py", "scripts/ops/macos/run-local-service.sh", "scripts/ops/macos/runtime-service-dispatch.sh", "services/quant-api/app/runtime_bindings.py", "services/quant-api/app/runtime_contracts.py", "services/quant-api/app/runtime_entry", "services/quant-api/app/runtime_handover.py", "services/quant-api/app/runtime_deployment.py", "services/quant-api/app/runtime_bootstrap.py", "services/quant-api/app/runtime_scheduled.py")}
     result = {}
     prefixes["launcher"] += (
         "services/quant-api/app/runtime_market_environment.py",

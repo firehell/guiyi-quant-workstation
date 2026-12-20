@@ -27,38 +27,11 @@ def test_retired_installer_cannot_bootstrap_a_legacy_worker(tmp_path, mode):
     assert not (home / "Library/Application Support/GuiyiQuant/run-local-service.sh").exists()
 
 
-def test_local_status_reads_reference_worker_identity_and_rejects_orphan_plist(tmp_path):
-    repo, home, fake_bin, calls = _status_fixture(tmp_path)
-    marker = repo / ".run/reference-worker-enabled"
-    marker.write_text("enabled\n")
-    marker.chmod(0o600)
-    agents = home / "Library/LaunchAgents"
-    api = plistlib.loads((agents / "com.guiyi.quant-api.plist").read_bytes())
-    (agents / "com.guiyi.quant-reference-worker.plist").write_bytes(plistlib.dumps({
-        "Label": "com.guiyi.quant-reference-worker",
-        "EnvironmentVariables": api["EnvironmentVariables"],
-    }))
-
-    active = _run_status(repo, home, fake_bin)
-    assert active.returncode == 0
-    assert "reference_worker_enabled=true" in active.stdout
-    assert "com.guiyi.quant-reference-worker loaded state=running" in active.stdout
-    assert "overall=passed" in active.stdout
-
-    marker.unlink()
-    orphan = _run_status(repo, home, fake_bin)
-    assert orphan.returncode != 0
-    assert "reference_worker_enabled=false" in orphan.stdout
-    assert "overall=failed" in orphan.stdout
-    assert not calls.exists()
-
-    worker_plist = agents / "com.guiyi.quant-reference-worker.plist"
-    worker_plist.unlink()
-    worker_plist.symlink_to(agents / "missing-reference-worker.plist")
-    dangling = _run_status(repo, home, fake_bin)
-    assert dangling.returncode != 0
-    assert "reference_worker_orphan_plist=true" in dangling.stdout
-    assert "overall=failed" in dangling.stdout
+def test_retired_reference_has_no_template_or_launcher(tmp_path):
+    repo = _copy_launchd_fixture(tmp_path / "repo")
+    assert not (repo / "deploy/launchd/com.guiyi.quant-reference-worker.plist.template").exists()
+    for name in ("install-local-services.sh", "run-local-service.sh", "local-services-status.sh"):
+        assert "reference-worker" not in (REPO_ROOT / "scripts/ops/macos" / name).read_text()
 
 
 def test_weekly_render_is_saturday_and_install_only_loads_weekly_without_shared_launcher_write(tmp_path):
