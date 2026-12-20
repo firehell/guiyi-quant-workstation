@@ -33,12 +33,53 @@ def trading_day(settings, sql, now):
     raise ValueError('PORTFOLIO_CALENDAR_INCOMPLETE')
 
 
-def refresh_facts(registry, day, contexts, now):
-    """Reuse the existing six-call adapter; no retry after an unknown attempt.
+def _known_failure(target):
+    """Exit code 2 alone cannot distinguish a rejected snapshot from a lost reply."""
+    result = target / 'result.json'
+    journal = target / 'capture' / 'journal.jsonl'
+    if not result.is_file() or not journal.is_file():
+        return False
+    if json.loads(result.read_bytes()).get('returncode') != 2:
+        return False
+    calls = [json.loads(line) for line in journal.read_bytes().splitlines()]
+    methods = ('init', 'quota', 'instruments', 'current_parameters', 'current_snapshot',
+               'previous_trading_day_fees')
+    if not calls or len(calls) % 2 or len(calls) > 2 * len(methods):
+        return False
+    return all((call.get('sequence'), call.get('method'), call.get('status')) ==
+               (i // 2 + 1, methods[i // 2], ('STARTED', 'COMPLETED')[i % 2])
+               for i, call in enumerate(calls))
 
-    The same three Session slots as the previous current-facts service apply per
-    product/day. Assets and intents survive checkout switches and restarts.
-    """
+
+def _startup_slot(attempts, day, product, context, now):
+    """Count actual attempts, even if readiness or a restart missed a window."""
+    from app.subing_portfolio_journal import stamp
+
+    if not any(stamp(start) <= now < stamp(end) for start, end in context['sessions']):
+        return None
+    # Persist the same 09:01 -> 09:05 -> 09:20 spacing for a timely start.
+    # A delayed first capture or restart must not forfeit an unused attempt.
+    for slot in (2, 1, 0):
+        target = attempts / f'{day}-{product}-{slot}'
+        if not target.exists():
+            continue
+        if (target / 'capture' / f'{product}.json').is_file():
+            return slot  # Recover a completed capture before considering another one.
+        intent = target / 'intent.json'
+        if slot == 2 or not intent.is_file() or not _known_failure(target):
+            return None
+        info = json.loads(intent.read_bytes())
+        if (info.get('contract') != context['contract'] or info.get('slot') != slot
+                or info.get('product') != product or info.get('day') != str(day)
+                or info.get('max_calls') != 6 or not info.get('attempted_at')):
+            return None  # Only a known collector failure can advance to a new slot.
+        delay = timedelta(minutes=(4, 15)[slot])
+        return slot + 1 if now >= stamp(info['attempted_at']) + delay else None
+    return 0
+
+
+def refresh_facts(registry, day, contexts, now, *, startup_clock=None):
+    """New portfolios share a readiness gate. Active runs follow per-product sessions."""
     from app.subing_portfolio_journal import stamp
     assert_not_retired(*contexts)
     registry.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -49,10 +90,14 @@ def refresh_facts(registry, day, contexts, now):
         if facts_for(index, day):
             continue
         context = contexts[product]
-        slot = capture_slot(now, stamp(context['first_open']), stamp(context['day_end']))
+        attempts = registry / 'attempts'
+        attempt_at = startup_clock() if startup_clock is not None else now
+        if startup_clock is not None:
+            slot = _startup_slot(attempts, day, product, context, attempt_at)
+        else:
+            slot = capture_slot(now, stamp(context['first_open']), stamp(context['day_end']))
         if slot is None:
             continue
-        attempts = registry / 'attempts'
         attempts.mkdir(mode=0o700, exist_ok=True)
         target = attempts / f'{day}-{product}-{slot}'
         asset = target / 'capture' / f'{product}.json'
@@ -60,10 +105,16 @@ def refresh_facts(registry, day, contexts, now):
             target.mkdir(mode=0o700)
             fsync_directory(attempts)
             atomic(target / 'intent.json', dict(day=str(day), product=product,
-                contract=context['contract'], slot=slot, max_calls=6))
-            result = subprocess.run([sys.executable, '-m', 'scripts.research.subing_model_facts',
-                '--contract', context['contract'], '--day', str(day), '--out', str(target / 'capture')],
-                capture_output=True, timeout=180, check=False)
+                contract=context['contract'], slot=slot, max_calls=6, attempted_at=attempt_at.isoformat()))
+            try:
+                result = subprocess.run([sys.executable, '-m', 'scripts.research.subing_model_facts',
+                    '--contract', context['contract'], '--day', str(day), '--out', str(target / 'capture')],
+                    capture_output=True, timeout=180, check=False)
+            except subprocess.TimeoutExpired:
+                if startup_clock is None:
+                    raise
+                # Keep the unresolved intent. Other products may still capture.
+                continue
             atomic(target / 'result.json', dict(returncode=result.returncode,
                 stdout_sha256=sha256(result.stdout).hexdigest()))
         if not asset.is_file() or asset.is_symlink():
