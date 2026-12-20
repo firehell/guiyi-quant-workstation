@@ -1,3 +1,9 @@
+## 2026-12-20 10:47｜工作站 v2.0.107 已上线
+
+- [v2.0.107](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.107) 经 [#818](https://github.com/firehell/guiyi-quant-workstation/pull/818) 合入 `c6fde53fd4`。八中心清单及 81 份线上 Web 文件已验证。API、Web 与行情基础 v0.2.39 的五项服务统一到第 183 代，四项常驻、三项定时，43 品种沿用原 Redis 和消费进度。
+- Reference Worker 已排空、禁用并卸载，移除绑定、监控和旧副图归档接口。保留历史记录。主力控盘、主力照妖镜、涨跌动能、趋势转折按需复算。12 月 18 日 RB 5m、AL 60m、AG 1d、CU 1w 的四副图、截止时点与行情修订逐值核对一致，RB 5m 历史回看同源一致。
+- 五组模拟账本、两份信号库、JM 账本及所核配置切换前后一致。苏冰 Paper、HTDY 和 JM 独立进程未切换。休市交接完成，新版自然开盘与盘后任务待观察。
+
 ## 2026-12-19 22:14｜工作站 v2.0.106 已上线
 
 - [v2.0.106](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.106) 经 [#817](https://github.com/firehell/guiyi-quant-workstation/pull/817) 合入 `f00cc07305`，统计与研究中心 v0.3.10。已读回八中心清单及正式接口，81 份线上 Web 文件与构建逐字节一致。API 和 Web 为第 182 代，六项未受影响的服务保持第 180 代。
