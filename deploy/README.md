@@ -53,7 +53,7 @@ PUBLIC_BASE_URL=https://<your_domain> ./scripts/ops/network/public-healthcheck.s
 ## 发布工作树存储
 
 发布与正式运行源码统一使用扩展盘的linked worktree，默认路径为
-`/Volumes/扩展盘/worktree/release-vX.Y.Z/guiyi-quant-workstation`，行情组件使用同级的 `release-market-foundation-vX.Y.Z` 目录。
+`/Volumes/扩展盘/worktree/release-vX.Y.Z/guiyi-quant-workstation`。行情与应用共用这一棵正式源码树，分别使用 `services/market-foundation/.venv` 和 `services/quant-api/.venv`。
 各服务使用其正式绑定的发布树，不另建Application Support中的runtime克隆；安全配置、共享launcher和日志保持Git外既有位置。
 数据服务的 launchd 标准流写入 `~/Library/Logs/guiyi-<service>.launchd.log`，结构化日志仍写入 `~/Library/Logs/GuiyiQuant/`。数据服务重新安装或交接后，即使结构化日志目录此前被移除，launchd 仍可启动任务，服务会在写日志时重建目录。本机不再安装定时日志轮转任务。现有日志保留，后续需留意磁盘占用。
 常驻正式服务使用普通Git发布工作树，不把可随聊天归档删除的宿主管理任务树作为运行根；定时任务绑定主项目会话。
@@ -514,15 +514,12 @@ Newow与SuBing forward共用MDS发布边界：Session完成不等于Canonical已
 
 正式绑定为 API、Web、Feed、Live、盘后归档、晚到恢复和周审计。牛哇四副图由看盘请求按需复算，无需独立进程或归档文件。历史记录保留。
 
-## Market Foundation 独立发布
+## Market Foundation 构建与按服务交接
 
-组件版本由 `services/quant-api/app/market_version.py` 声明，使用
-`market-foundation/v0.1.0` 形式的 annotated tag。发布树目录使用
-`release-market-foundation-v0.1.0`，与应用版本目录并列。切换沿用
-`--plan-release` 和 `--apply-release-plan`，按实际变更选择服务。
-对精确 tag 的待用发布树运行 `bash scripts/ops/macos/build-market-foundation.sh --data-only`，
-安装独立 Market 环境并校验分钟接入模块。采用新 launcher 的工作站发布树
-也要先构建该环境。制品位于 `services/market-foundation/.venv`，其中
+组件版本由 `services/quant-api/app/market_version.py` 声明，保留 `market-foundation/vX.Y.Z` 形式的 annotated tag。
+联合发布时在未启用的应用发布树内运行 `bash scripts/ops/macos/build-market-foundation.sh --data-only`。
+构建先核对应用与行情两个 tag 均指向该树的提交，再安装独立行情环境并校验分钟接入模块。
+不创建行情专用发布树，也不在运行中的树内覆盖环境。制品位于 `services/market-foundation/.venv`，其中
 `market-artifacts/build.json` 提供精确提交、Market 锁和 Core wheel 摘要。
 工作站清单引用实际候选构建输出。采用前对所有受影响且启用的 Market 服务检查环境，
 按适用的同源或协调交接流程执行。[构建和复验入口](../services/market-foundation/README.md)
@@ -532,7 +529,8 @@ Newow与SuBing forward共用MDS发布边界：Session完成不等于Canonical已
 仅为已明确归属的 Feed、Live、盘后实现改动生成候选绑定。Catalog、Bar、Session、
 Redis/journal、归档凭证和其他共享运行代码变更需要协调发布。盘后定时任务交接前保留旧版清理证明
 及迟到重试状态，迟到任务按现役盘后绑定读回状态。
-兼容的应用独立发布保留已采用 Market tag 的服务绑定。
+沿用 `--plan-release` 和 `--apply-release-plan` 按服务交接。兼容的应用独立发布保留已采用 Market tag 的服务绑定。
+分批交接期间保留仍被引用的旧树。待最后一项服务迁出，核对绑定、启动配置、进程、消费进度和本地状态后再清理旧树。
 
 Feed 独立切换使用权威 Session 静默窗口、旧 owner 心跳、source 尾部读回和现有 CAS。
 提交前失败按现有取消流程恢复原 owner，提交状态未知则先独立读回绑定和消费水位。
@@ -594,7 +592,7 @@ Feed 独立切换使用权威 Session 静默窗口、旧 owner 心跳、source �
 出现 `MINUTE_RELEASE_NEXT_DAY_RANK1_PENDING` 时保持原服务，等待 Feed 预备完成后重新生成计划。
 交接不预写目标日订阅，新旧 Live 和 Feed 均须读回上一日 `CLOSED_CLEANED`。若 CLOSED 所示日期非空且与已清理日不符，拒绝交接。
 已提交绑定但错过静默窗口时，禁止按原计划补启。read 只核对绑定与 Redis 身份，另查现场进程、订阅与实际消费进度。
-跨日和同日共用以下流程。两个新 tag 使用同一提交，Market 继续使用独立发布树与锁定环境。沿用上文同一 apply、read 和提交前取消入口。
+跨日和同日共用以下流程。两个新 tag 使用同一提交和应用发布树，Market 使用独立锁定环境。沿用上文同一 apply、read 和提交前取消入口。
 新 Feed 和 Live 必须在静默窗口内完成读回，开盘后仍可核查绑定和现场进程。归档继续按原日历自然执行。
 
 ### V2 直接首启

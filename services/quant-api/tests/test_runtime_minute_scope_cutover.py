@@ -374,3 +374,53 @@ def test_same_registered_day_across_nontrading_dates(monkeypatch, tmp_path, case
         assert proof["prior_day"] == day.isoformat()
         assert proof["subscriptions"] == {"ag": "AG2703", "pk": "PK2703"}
         assert datetime.fromisoformat(proof["first_session"]) == datetime.combine(day, time(9), cutover.SHANGHAI)
+
+
+@pytest.mark.parametrize("split", [True, False])
+def test_joint_release_shares_checkout_but_keeps_market_environment(tmp_path, monkeypatch, split):
+    from app import runtime_market_environment as environment
+    from app.runtime_bindings import CONTRACTS, ServiceBinding
+    from app.runtime_contracts import REQUIRED_SERVICES
+
+    root = tmp_path / "release-v2.0.2" / "guiyi-quant-workstation"
+    lock = root / environment.MARKET_PROJECT / "uv.lock"
+    lock.parent.mkdir(parents=True)
+    lock.touch()
+    old = tmp_path / "market" if split else tmp_path
+    old.mkdir(exist_ok=True)
+    contracts = {key: "b" * 64 for key in CONTRACTS}
+    previous = cutover.BindingRegistry(1, {
+        name: ServiceBinding(name, str(old if name in cutover.MARKET_SERVICES else tmp_path),
+                             "market-foundation/v0.1.1" if name in cutover.MARKET_SERVICES else "v2.0.1",
+                             "a" * 40, 7, True, contracts)
+        for name in REQUIRED_SERVICES
+    })
+    host = cutover.RetainedMinuteStartHost(same_scope=True)
+    monkeypatch.setattr(host, "_archive_owner", lambda bindings: None)
+    verified, commands = [], []
+    monkeypatch.setattr(host, "verify_release", lambda *args: verified.append(args))
+    monkeypatch.setattr(host, "contracts", lambda path: contracts if path == root else None)
+    monkeypatch.setattr(environment.subprocess, "run", lambda cmd, **kw: commands.append((cmd, kw)))
+    tag, commit = "market-foundation/v0.1.2", "c" * 40
+
+    def plan(component=(tag, commit)):
+        return host.retained_minute_bindings(previous, root, "v2.0.2", commit, contracts, component)
+
+    new = plan()
+    assert verified == [(root, tag, commit)]
+    assert len(commands) == 1
+    assert commands[0][1]["env"] == {"GUIYI_RUNTIME_COMMIT": commit}
+    assert commands[0][0] == environment.service_python_command(root, "market-feed", "verify")
+    for name, row in new.services.items():
+        assert (row.root, row.commit, row.generation, row.enabled) == (str(root), commit, 8, True)
+        market = name in cutover.MARKET_SERVICES
+        assert row.tag == (tag if market else "v2.0.2")
+        project = "market-foundation" if market else "quant-api"
+        assert environment.service_python_command(root, name, "module")[0] == str(
+            root / "services" / project / ".venv/bin/python")
+    for invalid in ((tag, "d" * 40), ("market-foundation/v0.1.1", commit), ("v2.0.2", commit)):
+        with pytest.raises(CohortError, match="MINUTE_RELEASE_COMPONENT_DRIFT"):
+            plan(invalid)
+    lock.unlink()
+    with pytest.raises(CohortError, match="MARKET_RELEASE_ENVIRONMENT_UNPROVEN"):
+        plan()
