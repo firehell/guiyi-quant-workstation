@@ -1,3 +1,8 @@
+## 2026-12-20 15:26｜工作站 v2.0.115 火天大有主图连续显示
+
+- [#825](https://github.com/firehell/guiyi-quant-workstation/pull/825) 随 v2.0.114 连接换月两侧相邻有效点并关闭各段末值水平线。[#826](https://github.com/firehell/guiyi-quant-workstation/pull/826) 合入 `1c3103717b`，发布 [v2.0.115](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.115) 和行情中心 v0.1.35。向前翻页使用行情层合并后的完整窗口。正式页面 PS 主连日线 480 根，ZK1、ZD1、ZD2 各连续绘制 479 段。保留分合约计算、换月价差和真实缺口。
+- API 与 Web 切至第 191 代，行情底座五项绑定沿用第 189 代。七项服务身份匹配，82 份 Web 文件逐一核验，三组 Paper 进程和账本摘要保持不变。清理无引用的 v2.0.114 发布树后已复核。
+
 ## 2026-12-20 15:13｜工作站 v2.0.113 火天大有四品种同期对比
 
 - [#824](https://github.com/firehell/guiyi-quant-workstation/pull/824) 合入 `80e504d966`，发布 [v2.0.113](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.113)。模拟中心 v0.1.29，行情基础 v0.2.45。第 189 代七项服务、82 份线上文件、四组历史窗口及两项托管 Paper 原账本已核验。原 Redis 和 43 品种进度保留，v2.0.112 旧发布树已清理。
