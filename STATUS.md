@@ -1,3 +1,8 @@
+## 2026-12-20 10:52｜苏冰共享 Paper 已切至 v2.0.107
+
+- 独立 Paper 进程已从 `c6fde53fd4` 接管，工作目录、启动参数、唯一账户锁和连续心跳已核验。新旧版本 43 份 Paper 源文件摘要一致，旧组合 776 条事件、链头、投影和重启证明均未改变。七项工作站服务绑定未变，v2.0.99 发布树已移除，保留标签。
+- 15 品种组合仍为 `WAITING_EXECUTION_FACTS`，未新建账户，`auto_order=false`。北京时间 12 月 21 日 09:01 起可检查初始化条件，仍需正式完成线与当日执行事实。
+
 ## 2026-12-20 10:47｜工作站 v2.0.107 已上线
 
 - [v2.0.107](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.107) 经 [#818](https://github.com/firehell/guiyi-quant-workstation/pull/818) 合入 `c6fde53fd4`。八中心清单及 81 份线上 Web 文件已验证。API、Web 与行情基础 v0.2.39 的五项服务统一到第 183 代，四项常驻、三项定时，43 品种沿用原 Redis 和消费进度。
