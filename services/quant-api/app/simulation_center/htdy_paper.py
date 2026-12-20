@@ -1,7 +1,7 @@
 """Read-only simulation views over the existing local HTDY forward accounts."""
 
 from contextlib import closing
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, localcontext
 import json
 
@@ -12,7 +12,7 @@ from guiyi_quant.htdy_paper.journal import journal
 from guiyi_quant.htdy_paper.local import _restore
 from guiyi_quant.htdy_paper.session import ROLL_EVIDENCE
 
-from .htdy_forward_store import GROUPS, books, identity, minute_account, open_db, stamp, summary
+from .htdy_forward_store import GROUPS, books, identity, minute_account, open_db, safe_file, stamp, summary
 
 PAGE_SIZE = 50
 
@@ -113,6 +113,38 @@ def _intraday_example(db, entries, fills):
     return dict(entry=entry, exit=exit_fill, net=str(net), points=points)
 
 
+def four_runtime(root, profile, day, now):
+    """A stale or unrelated heartbeat cannot establish liveness for this journal."""
+    unknown = dict(status="UNKNOWN", heartbeat_at=None, ready=None)
+    try:
+        heartbeat = json.loads(safe_file(root / "heartbeat.json").read_bytes())
+        if (heartbeat["id"] != profile["id"] or heartbeat["revision"] != profile["revision"]
+                or heartbeat["activated_revision"] != profile["revision"]):
+            return unknown
+        at = datetime.fromisoformat(heartbeat["at"])
+        if not datetime.fromisoformat(profile["activated"]) <= at <= now:
+            return unknown
+        status = heartbeat["status"]
+        ready = None
+        if now - at >= timedelta(seconds=90):
+            status = "STALE"
+        elif status.startswith("BLOCKED:"):
+            status = "BLOCKED"
+        elif status != "STOPPED":
+            if not day or heartbeat["day"] != day["day"]:
+                return unknown
+            terms = heartbeat["terms"]
+            if terms.keys() == frequencies(FOUR).keys():
+                ready = sum(value == "READY" for value in terms.values())
+            if status not in {"RUNNING", "RUNNING_WAITING_DAY_SESSION", "RUNNING_PARTIAL",
+                              "OBSERVING_TERMS_BLOCKED", "WAITING_SETTLEMENT", "SETTLED",
+                              "RUNNING_ROLL_PENDING"} or (status == "RUNNING" and ready != 4):
+                status = "UNKNOWN"
+        return dict(status=status, heartbeat_at=stamp(at), ready=ready)
+    except (OSError, KeyError, ValueError, AttributeError, TypeError, OverflowError):
+        return unknown
+
+
 def read_paper(group: str, before: int | None = None, *, include_example: bool = False):
     shared = group in SHARED_LIMITS
     four = group == FOUR
@@ -158,7 +190,9 @@ def read_paper(group: str, before: int | None = None, *, include_example: bool =
         # The HTDY example requires one opening and one full closing fill.
         # JM may scale out across multiple closing fills.
         extra = {"example": None if shared else _intraday_example(db, entries, fills)} if include_example else {}
-        if shared:
+        if four:
+            extra["runtime"] = four_runtime(root, profile, day, datetime.now(UTC))
+        if shared or four:
             extra.update(
                 margin_cap=str(state.margin_limit) if state.margin_limit < 1 else None,
                 margin_rejections=totals["margin_rejections"], rejected=totals["rejected"],

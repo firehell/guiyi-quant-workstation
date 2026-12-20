@@ -10,6 +10,12 @@ const props = defineProps<{ view: string }>()
 const route = useRoute()
 const tabs = [['overview', '账户概览'], ['positions', '持仓'], ['fills', '成交'], ['performance', '绩效']] as const
 const labels = { INITIAL: '初始资金', SETTLEMENT: '账本日结', LEDGER: '账本余额', MINUTE: '分钟估算', MISSING: '估值待核验' }
+const runtimeLabels: Record<string, string> = {
+  RUNNING: '运行中', RUNNING_WAITING_DAY_SESSION: '等待日盘', RUNNING_PARTIAL: '部分品种就绪',
+  OBSERVING_TERMS_BLOCKED: '交易参数未就绪', WAITING_SETTLEMENT: '等待结算', SETTLED: '当日已结算',
+  RUNNING_ROLL_PENDING: '等待换月', STOPPED: '已停止', BLOCKED: '运行受阻', STALE: '心跳已超时',
+  UNKNOWN: '运行状态待核验',
+}
 const effects = { open: '开仓', close_today: '平今', close: '平昨' }
 const group = computed(() => forwardGroups.find(g => g === (route.query.account ?? 'A')))
 const snapshot = shallowRef<HtdyPaperAccount>()
@@ -78,6 +84,12 @@ const curve = computed(() => returnCurveLayout(performance.value.map(row => ({
         <template v-if="marks.length === 1"> · {{ formatBeijingInstant(marks[0]) }}</template>
         <template v-else-if="marks.length > 1"> · 各合约时点见持仓</template>
       </dd></div>
+      <template v-if="group === 'FOUR644'">
+        <div><dt>运行状态</dt><dd>{{ runtimeLabels[snapshot.runtime?.status ?? 'UNKNOWN'] ?? runtimeLabels.UNKNOWN }}</dd></div>
+        <div><dt>最近心跳</dt><dd>{{ snapshot.runtime?.heartbeat_at ? formatBeijingInstant(snapshot.runtime.heartbeat_at, true) : '—' }}</dd></div>
+        <div><dt>交易参数就绪</dt><dd>{{ snapshot.runtime?.ready == null ? '—' : snapshot.runtime.ready + ' / 4' }}</dd></div>
+        <div><dt>有效日结</dt><dd>{{ snapshot.paired_days ?? '—' }} 天</dd></div>
+      </template>
       <div><dt>读取时间</dt><dd>{{ formatBeijingInstant(snapshot.observed_at, true) }}</dd></div>
     </dl>
   </section>

@@ -210,6 +210,7 @@ export interface HtdyPaperAccount extends PaperCosts {
   margin_cap?: string | null
   margin_rejections?: number
   rejected?: number
+  runtime?: { status: string; heartbeat_at: string | null; ready: number | null }
   paired_days?: number
   pending?: number
   frozen?: string
