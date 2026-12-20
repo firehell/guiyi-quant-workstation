@@ -99,7 +99,8 @@ test('opens the strategy directory and preserves domain evidence during partial 
   await expect(detail.getByText(/原始公式有重绘/)).toBeVisible()
   await detail.getByRole('link', { name: '运行状态' }).click()
   await expect(detail.getByText('原生读回', { exact: true })).toBeVisible()
-  await expect(detail.getByText(/SimNow · shared.*已停止.*JM2701/)).toBeVisible()
+  await expect(detail.getByRole("link", { name: "核对四品种 6/4/4 账户" })).toBeVisible()
+  await expect(detail.getByText(/SimNow · shared|JM2701/)).toHaveCount(0)
   await detail.getByRole('link', { name: '策略介绍' }).click()
   await detail.getByRole('combobox', { name: '策略', exact: true }).selectOption('subing_v5')
   await detail.getByRole('link', { name: '查看分品种回测' }).click()
@@ -333,7 +334,7 @@ test('strategy cards link to audited Paper, separate incomplete accounts and kee
     const entry = { contract:'ZN2701', price:'100', signed_quantity:1, trading_day:'2026-12-17', fill_at:'2026-12-17T01:05:00Z', fee:'3' }
     const exit = { ...entry, price:'110', signed_quantity:-1, fill_at:'2026-12-17T01:06:00Z' }
     return route.fulfill({ json:{
-      account:id === 'A' && !mismatch ? 'invalid' : id, source:'HTDY_LOCAL_PAPER', run_id:mismatch && id === 'B' ? 'other' : 'first',
+      account:mismatch ? 'A' : id, source:'HTDY_LOCAL_PAPER', run_id:'first',
       trading_day:'2026-12-17', capital:'200000', frequencies:{zn:'5m'}, valuation:'SETTLEMENT', fill_count:2,
       positions:[], metrics:{ equity:'200044', net:'44', return_pct:'0.022' },
       example:url.searchParams.get('include_example') ? { entry, exit, net:'44', points:[entry,exit].map(f=>({at:f.fill_at,close:f.price})) } : null,
@@ -341,7 +342,7 @@ test('strategy cards link to audited Paper, separate incomplete accounts and kee
   })
   await page.goto('/strategies')
   await page.getByRole('link', { name:'火天大有', exact:true }).click()
-  await expect(page.getByText('A 和 B 有什么区别？')).toBeVisible()
+  await expect(page.getByText('四品种如何分配仓位？')).toBeVisible()
   await page.getByRole('link',{ name:'图解交易' }).click()
   await expect(page.getByRole('img',{ name:/ZN2701/ })).toBeVisible()
   await page.setViewportSize({ width: 390, height: 844 })
@@ -353,15 +354,15 @@ test('strategy cards link to audited Paper, separate incomplete accounts and kee
   await page.getByRole('button',{ name:/单边 2 跳/ }).click()
   await expect(page.getByText('-73.00')).toBeVisible()
   await page.getByRole('link',{ name:'模拟表现' }).click()
-  await expect(page.getByText('账本读取或核验失败')).toBeVisible()
+  await expect(page.getByText('账本读取或核验失败')).toHaveCount(0)
   await expect(page.getByRole('button',{ name:'B_SECTOR' })).toHaveCount(0)
-  await page.getByRole('button',{ name:'B', exact:true }).click()
-  await expect(page.getByRole('link',{ name:/成交 ↗/ })).toHaveAttribute('href',/source=htdy-paper&account=B&view=fills/)
+  await expect(page.getByRole('button',{ name:'B', exact:true })).toHaveCount(0)
+  await expect(page.getByRole('link',{ name:/成交 ↗/ })).toHaveAttribute('href',/source=htdy-paper&account=FOUR644&view=fills/)
   await expect(page.getByText('+44.00')).toHaveCount(1)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
   mismatch = true
   await page.getByRole('button',{ name:'刷新', exact:true }).click()
-  await expect(page.getByText(/暂停对照/)).toBeVisible()
+  await expect(page.getByText(/账本读取或核验失败/)).toBeVisible()
   await expect(page.getByText('+44.00')).toHaveCount(0)
 })
 

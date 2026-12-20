@@ -18,7 +18,7 @@ const runtimeLabels: Record<string, string> = {
   UNKNOWN: '运行状态待核验',
 }
 const effects = { open: '开仓', close_today: '平今', close: '平昨' }
-const group = computed(() => forwardGroups.find(g => g === (route.query.account ?? 'A')))
+const group = computed(() => forwardGroups.find(g => g === (route.query.account ?? 'FOUR644')))
 const snapshot = shallowRef<HtdyPaperAccount>()
 const loading = ref(false)
 const failed = ref(false)
@@ -71,12 +71,10 @@ const curve = computed(() => returnCurveLayout(performance.value.map(row => ({
     <div class="sim-line">
       <strong>火天大有</strong>
       <nav class="sim-segments" aria-label="本地 Paper 账户">
-        <RouterLink v-for="id in forwardGroups" :key="id" :to="{ query: { ...route.query, account: id, view: view === 'comparison' && id !== 'FOUR644' ? undefined : route.query.view } }"
-          :aria-current="group === id ? 'page' : undefined">{{ id === 'FOUR644' ? '四品种 6/4/4' : id }}</RouterLink>
+        <RouterLink :to="{ query: { source: 'htdy-paper', account: 'FOUR644' } }"
+          :aria-current="group ? 'page' : undefined">四品种 6/4/4</RouterLink>
       </nav>
-      <small v-if="group === 'FOUR644'">菜油、花生、尿素动态上限 6/4/4 手，苯乙烯按合约最低量。全部 60 分钟，独立前向验证。</small>
-      <small v-else-if="snapshot">{{ snapshot.frequencies.zn === '5m' ? '沪锌 5 分钟，其余 60 分钟' : '全部 60 分钟' }}</small>
-      <RouterLink to="/research/statistics?view=product-matrix&amp;tab=paper">五组模拟复盘</RouterLink>
+      <small>菜油、花生、尿素动态上限 6、4、4 手，苯乙烯按合约最低量。全部 60 分钟，独立前向验证。</small>
       <span class="sim-spacer"></span>
       <button type="button" :disabled="loading || !group" @click="refresh++">刷新</button>
     </div>
@@ -96,7 +94,7 @@ const curve = computed(() => returnCurveLayout(performance.value.map(row => ({
       <div><dt>读取时间</dt><dd>{{ formatBeijingInstant(snapshot.observed_at, true) }}</dd></div>
     </dl>
   </section>
-  <p v-if="!group" class="sim-warning" role="alert">未知的本地 Paper 账户，请选择上方账户。</p>
+  <p v-if="!group" class="sim-warning" role="alert">{{ ['A', 'B', 'B_SECTOR', 'CAP30', 'UNCAPPED'].includes(String(route.query.account)) ? '该本地 Paper 账户已封存。' : '未知的本地 Paper 账户。' }} 请选择四品种 6/4/4 查看当前账户。</p>
   <p v-else-if="failed" class="sim-warning" role="alert">火天大有 {{ group }} 账本无法读取或核验，请刷新重试。</p>
   <p v-else-if="loading" role="status">正在核验 {{ group }} 账本…</p>
   <template v-else-if="snapshot">
@@ -111,6 +109,7 @@ const curve = computed(() => returnCurveLayout(performance.value.map(row => ({
       <div><dt>累计手续费</dt><dd>{{ money(snapshot.commission ?? snapshot.fees) }}</dd><small>成交 {{ snapshot.fill_count }} 笔 · 平仓 {{ snapshot.closed }} 笔</small></div>
       <div v-if="snapshot.execution_policy === 'htdy_independent_cost_v2'"><dt>累计独立滑点</dt><dd>{{ money(snapshot.execution_cost ?? null) }}</dd><small>历史价内滑点不重复扣费</small></div>
     </dl>
+    <FourComparison v-if="view === 'overview'" :key="refresh" :account="snapshot" compact />
     <section v-if="view === 'overview' || view === 'positions'" class="sim-panel">
       <div class="sim-panel-head"><h2>当前持仓</h2><span>保证金占用 {{ money(metrics?.margin) }}</span></div>
       <p v-if="!snapshot.positions.length">当前空仓。</p>

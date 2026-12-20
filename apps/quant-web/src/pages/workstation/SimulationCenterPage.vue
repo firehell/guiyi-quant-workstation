@@ -273,12 +273,12 @@ onScopeDispose(() => evidenceRequest?.abort())
       <h1>模拟交易中心</h1>
       <nav class="sim-segments" aria-label="模拟来源">
         <RouterLink :to="{ query: { view: sharedView } }" :aria-current="!paper ? 'page' : undefined">SimNow</RouterLink>
-        <RouterLink :to="{ query: { source: 'htdy-paper', account: 'A', view: sharedView } }"
+        <RouterLink :to="{ query: { source: 'htdy-paper', account: 'FOUR644', view: sharedView } }"
           :aria-current="paper ? 'page' : undefined">本地 Paper</RouterLink>
       </nav>
     </header>
 
-    <HtdyPaperWorkspace v-if="paper" :view="account === 'FOUR644' && route.query.view === 'comparison' ? 'comparison' : sharedView ?? 'overview'" />
+    <HtdyPaperWorkspace v-if="paper" :view="route.query.view === 'comparison' ? 'comparison' : sharedView ?? 'overview'" />
     <template v-else>
     <nav class="sim-tabs" aria-label="模拟交易中心导航">
       <RouterLink v-for="[key, label] in tabs" :key="key"
