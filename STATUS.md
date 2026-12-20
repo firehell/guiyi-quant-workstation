@@ -1,3 +1,9 @@
+## 2026-12-20 14:21｜工作站 v2.0.112 火天大有四品种独立 Paper 接入模拟中心
+
+- [#822](https://github.com/firehell/guiyi-quant-workstation/pull/822) 在 v2.0.111 引入模拟中心 v0.1.28 的四品种只读账户与收益展示。[#823](https://github.com/firehell/guiyi-quant-workstation/pull/823) 合入 `8cd3d62959`，发布 [v2.0.112](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.112)，旧版本清理时核对独立前向进程依赖。首次交接中 API 安装路径导致 API 与 Web 短暂不可用，修正后核对了应用根目录及线上文件。
+- 第 188 代七项服务身份、81 份线上 Web 文件和四组历史窗口通过核验。43 品种保留原 Redis 和进度，原两项托管 Paper 接续原账本。v2.0.111、v2.0.110 旧发布树已清理，服务复核通过。
+- 模拟交易 → 本地 Paper → 四品种 6/4/4 读取 `FOUR644` 原账户。独立进程沿用 `ebc6e2e3fc`，启动身份、账本和游标不变。菜油、花生、尿素动态上限分别为 6、4、4 手，苯乙烯按合约最低量，全部 60 分钟。初始资金和当前权益均为 20 万元，空仓、零成交，`auto_order=false`。12 月 21 日启动交易日未覆盖全天，等待日盘执行参数、自然成交及结算后与回测核对。
+
 ## 2026-12-20 13:40｜工作站 v2.0.110 苏冰 Paper 首次建账采集重试
 
 - [v2.0.110](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.110) 经 [#821](https://github.com/firehell/guiyi-quant-workstation/pull/821) 合入 `1c07a46d42`。模拟中心 v0.1.27、行情基础 v0.2.42。第 186 代七项服务与两项 Paper 已切换，仍用原 Redis 和 43 品种进度，验证后已自动清理 v2.0.109。
