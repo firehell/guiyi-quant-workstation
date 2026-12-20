@@ -1,5 +1,4 @@
 from dataclasses import asdict, replace
-from datetime import datetime
 import json
 import os
 import sqlite3
@@ -413,8 +412,7 @@ def test_completed_api_can_finish_web_without_restarting_api(tmp_path, monkeypat
         return "switched"
 
     monkeypatch.setattr(release, "validate", validate)
-    def protected(_, registry, __, *, prepared_port=None, reference_drain=None):
-        assert reference_drain is None
+    def protected(_, registry, __, *, prepared_port=None):
         if prepared_port is not None:
             assert registry.services["web"] == web
             assert prepared_port.generation == 2 and prepared_port.label != web.label
@@ -432,60 +430,6 @@ def test_completed_api_can_finish_web_without_restarting_api(tmp_path, monkeypat
     assert host.inventory()[0].services["api"] == api
     assert release.run(host, "apply", target, api.tag, api.commit)["status"] == "switched"
     assert calls == ["web"]
-
-
-@pytest.mark.parametrize("failure", [
-    None, "changed_request", "busy", "different_pid", "newer_process", "drift", "missing", "bool_schema",
-])
-def test_parked_reference_proves_original_drain_and_unowned_lock(tmp_path, monkeypatch, failure):
-    from app import workstation_port_release as release
-
-    directory = tmp_path.resolve() / "runtime"
-    item = service("reference-worker", tmp_path.resolve())
-    request = "a" * 32
-    control = {"schema_version": 1, "service": item.service, "generation": item.generation,
-               "phase": "drain", "request_id": request}
-    owner = {"schema_version": 1, "service": item.service, "generation": item.generation, "pid": 123,
-             "phase": "parked", "ready": False, "at": datetime(2026, 12, 2, 19, 30).astimezone().isoformat()}
-    control_path = write(directory / "reference-worker.handover.json", control)
-    write(directory / "reference-worker.owner.json", owner)
-
-    class Host:
-        now = staticmethod(lambda: datetime(2026, 12, 2, 20).astimezone())
-
-        def verify_loaded(self, binding, output):
-            assert binding == item and output == "loaded"
-
-    host = Host()
-    host.directory = directory
-    monkeypatch.setattr(release, "read_launchd_service", lambda *_, **__: "loaded")
-    monkeypatch.setattr(release, "verify_loaded_service", lambda *_, **__: {
-        "pid": "124" if failure == "different_pid" else "123",
-    })
-    monkeypatch.setattr(release, "read_command", lambda *_, **__: (
-        "Wed Dec  2 19:45:00 2026" if failure == "newer_process" else "Wed Dec  2 19:15:00 2026"
-    ))
-
-    def free(name, *, runtime_dir):
-        assert name == item.service and runtime_dir == directory
-        if failure == "drift":
-            write(control_path, {**control, "phase": "cancelled"})
-        return failure != "busy"
-
-    monkeypatch.setattr(release, "owner_lock_available", free)
-    if failure == "changed_request":
-        write(control_path, {**control, "request_id": "b" * 32})
-    if failure == "missing":
-        control_path.unlink()
-    if failure == "bool_schema":
-        write(control_path, {**control, "schema_version": True})
-    if failure:
-        with pytest.raises(ValueError, match="WORKSTATION_REFERENCE_PARK_UNPROVEN"):
-            release.parked_reference(host, item, request)
-    else:
-        proof = release.parked_reference(host, item, request)
-        assert proof["pid"] == 123 and proof["phase"] == "parked"
-        assert proof == release.parked_reference(host, item, request)
 
 
 def test_v2_retirement_accepts_only_verified_consumers_and_exact_contracts(tmp_path, monkeypatch):

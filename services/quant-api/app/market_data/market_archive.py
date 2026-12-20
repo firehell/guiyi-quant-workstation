@@ -315,6 +315,22 @@ def _open_formal_receipt(root: Path, pointer: dict, *, now: datetime) -> MarketA
     return read_archive_receipt(root / RECEIPT_DIRECTORY / f"{identity}.json", now=now)
 
 
+def current_scope_receipt(receipt: MarketArchiveReceipt | None, products: set[str]) -> MarketArchiveReceipt | None:
+    """Only a receipt for the entire current Market scope can prove publication."""
+    from app.market_data.product_retirement import (
+        INDEX_FUTURES_SCOPE_ADDITIONS, retained_predecessor_market_scopes,
+    )
+
+    if receipt is None or set(receipt.revisions) == products:
+        return receipt
+    if set(receipt.revisions) in retained_predecessor_market_scopes(products):
+        return None
+    if (len(products) == 59 and INDEX_FUTURES_SCOPE_ADDITIONS <= products
+            and set(receipt.revisions) == products - INDEX_FUTURES_SCOPE_ADDITIONS):
+        return None
+    raise ValueError("MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID")
+
+
 def current_retained_receipt(root: Path, *, now: datetime) -> MarketArchiveReceipt | None:
     from app.runtime_handover import _read
 

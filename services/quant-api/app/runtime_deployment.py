@@ -22,14 +22,13 @@ import signal
 from time import monotonic, sleep
 from uuid import uuid4
 
-from app.runtime_optional_service import OptionalServiceError
 from app.runtime_bindings import (BindingRegistry, ServiceBinding,
     bindings_sha256, build_release_plan, read_bindings, resolve_service_binding, write_bindings)
 from app.runtime_market_environment import uses_market_environment, verify_market_environments
 from app.runtime_handover import (_read, _write, runtime_directory,
     request_drain, cancel_drain, read_service_state, owner_lock_available, deployment_lock)
 
-CONTINUOUS = frozenset({'api', 'web', 'market-feed', 'live', 'reference-worker'})
+CONTINUOUS = frozenset({'api', 'web', 'market-feed', 'live'})
 
 
 class DeploymentError(RuntimeError):
@@ -38,6 +37,8 @@ class DeploymentError(RuntimeError):
 
 def execute_handover(service, previous, candidate, *, backend, commit_binding):
     """Never move the authority before readiness and cooperative drain are proven."""
+    if service not in CONTINUOUS:
+        raise DeploymentError('CANDIDATE_IDENTITY_INVALID')
     request = uuid4().hex
     try:
         if not backend.prepare(service, candidate, request):
@@ -92,12 +93,12 @@ def _stream_id(identifier):
 
 
 def observation_progress(service):
-    if service not in {'market-feed', 'live', 'reference-worker'}:
+    if service not in {'market-feed', 'live'}:
         return {}
     from app.redis_connections import get_redis_connection
     from app.market_data.observation_stream import ObservationStream
-    kind = 'source' if service in {'market-feed', 'live'} else 'completed'
-    consumer = {'market-feed': 'live', 'live': 'live', 'reference-worker': 'reference'}[service]
+    kind = 'source'
+    consumer = 'live'
     stream = ObservationStream(get_redis_connection(), kind=kind)
     day = stream.registered_day(consumer)
     days = stream.days()
@@ -234,9 +235,6 @@ def owner_process_matches(state, binding):
 
 def warmup_service(service):
     """Read-only candidate work; no runtime loop or sender is started."""
-    if service == 'reference-worker':
-        from app.reference_trading.worker_entry import warmup_reference_worker
-        return warmup_reference_worker()
     if service in {'market-feed', 'live'}:
         from app.db.session import SessionLocal
         from app.market_data.composition import build_market_data_service
@@ -409,9 +407,6 @@ def run_candidate(service, request, generation):
         sleep(0.1)
     if service in {'api', 'web'}:
         _run_port_service(service)
-    elif service == 'reference-worker':
-        from app.reference_trading.worker_entry import main
-        main()
     else:
         from app.runtime_entry import entrypoint
         sys.argv = [sys.argv[0], service]
@@ -615,25 +610,19 @@ class LaunchdBackend:
         deadline = monotonic() + 10
         while monotonic() < deadline:
             state = read_service_state(service)
-            operational_mode = None
             candidate_active = bool(state and state.get('phase') == 'active' and state.get('generation') == candidate.generation)
             ready = candidate_active and state.get('ready') is True
-            if candidate_active and service == 'reference-worker' and 'receiving' in state.get('proof', {}):
-                from app.reference_trading.operational_readiness import reference_waiting_history_mode
-                operational_mode = reference_waiting_history_mode(state)
-                ready = operational_mode is not None and monotonic() < deadline
             if ready:
                 from app.services.deployment_identity import deployment_identity_health
                 identity = deployment_identity_health(root=Path(candidate.root), commit=candidate.commit)
                 rows = identity.get('services', {})
-                mapping = {'live': 'live_market', 'reference-worker': 'indicator_archive', 'market-feed': 'market-feed'}
+                mapping = {'live': 'live_market', 'market-feed': 'market-feed'}
                 if (rows.get(mapping.get(service, service), {}).get('status') == 'matched'
                         and owner_process_matches(state, candidate)
                         and progress_reached(observation_progress(service), self.boundaries[service],
                                              service=service, proof=state.get('proof'))
                         and (service not in {'api', 'web'} or port_is_ready(candidate, state.get('pid')))):
-                    if operational_mode is None or monotonic() < deadline:
-                        return True
+                    return monotonic() < deadline
             sleep(0.1)
         return False
 
@@ -671,7 +660,7 @@ class LaunchdBackend:
             'schema_version': 1, 'phase': 'cancelled', 'service': service, 'request_id': request})
 
 
-def assert_no_unknown_deployment(*, cohort_plan_sha256=None, allow_optional=False, workstation_plan_sha256=None, market_recovery_sha256=None):
+def assert_no_unknown_deployment(*, cohort_plan_sha256=None, workstation_plan_sha256=None, market_recovery_sha256=None):
     from app.runtime_cohort import terminal_cohort_state
 
     directory = runtime_directory()
@@ -683,7 +672,7 @@ def assert_no_unknown_deployment(*, cohort_plan_sha256=None, allow_optional=Fals
     if journal is not None and journal.get('phase') not in {'switched', 'cancelled'}:
         raise DeploymentError('RUNTIME_HANDOVER_RECOVERY_READBACK_REQUIRED')
     optional = _read(runtime_directory() / 'optional-service-operation.json')
-    if not allow_optional and optional is not None and optional.get('phase') not in {'switched', 'rolled_back'}:
+    if optional is not None and optional.get('phase') not in {'switched', 'rolled_back'}:
         raise DeploymentError('OPTIONAL_SERVICE_OUTCOME_UNKNOWN')
     from app.runtime_scheduled import SCHEDULED
     for service in SCHEDULED:
@@ -746,7 +735,7 @@ def apply_plan(payload):
     from app.services.deployment_identity import deployment_identity_health
     authority = registry.services.get('api') or next(iter(registry.services.values()))
     identity_rows = deployment_identity_health(root=Path(authority.root), commit=authority.commit).get('services', {})
-    names = {'live': 'live_market', 'reference-worker': 'indicator_archive', 'after-market': 'after_market',
+    names = {'live': 'live_market', 'after-market': 'after_market',
              'late-provider-recovery': 'late_provider_recovery', 'weekly-audit': 'weekly_audit'}
     if any(registry.services[s].enabled and identity_rows.get(names.get(s, s), {}).get('status') != 'matched'
            for s in (*affected, *fresh['completed_ports'])):
@@ -844,7 +833,7 @@ def main(argv=None):
             return 0
         print(json.dumps(result, sort_keys=True))
         return 1 if result.get('status') in {'blocked', 'cancelled'} else 0
-    except (DeploymentError, OptionalServiceError) as exc:
+    except DeploymentError as exc:
         code = str(exc) if re.fullmatch(r'[A-Z0-9_]+', str(exc)) else 'RUNTIME_DEPLOYMENT_BLOCKED'
         print(json.dumps({'status': 'blocked', 'code': code}))
         return 1

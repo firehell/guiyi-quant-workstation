@@ -23,7 +23,7 @@ class Backend:
     def installed(self):
         return {service: {'root': str(self.root), 'tag': 'v1.14.5', 'commit': 'a' * 40,
                          'enabled': True, 'label': 'com.guiyi.quant-' + service,
-                         'plist_sha256': 'b' * 64} for service in ('live', 'reference-worker')}
+                         'plist_sha256': 'b' * 64} for service in ('live',)}
     def schema_revision(self):
         return self.revision
     def prove_safe_boundary(self, _plan):
@@ -126,13 +126,13 @@ def test_real_redis_bootstrap_establishes_only_empty_cutoff(monkeypatch):
     monkeypatch.setattr(app.redis_connections, 'get_redis_connection', lambda: redis)
     backend = BootstrapBackend()
     monkeypatch.setattr(backend, '_assert_rest_still_open', lambda: None)
-    plan = {'bindings': {'reference-worker': {'enabled': True}}}
+    plan = {'bindings': {'live': {'enabled': True}}}
     proof = {'trading_day': '2026-10-09'}
     try:
         backend.initialize_cutoffs(plan, proof)
         assert ObservationStream(redis, kind='source').cursor('live', date(2026, 10, 9)) == '0-0'
         completed = ObservationStream(redis, kind='completed')
-        assert completed.cursor('reference', date(2026, 10, 9)) == '0-0'
+        assert redis.get(completed.registration_key('reference')) is None
         with pytest.raises(BootstrapError, match='JOURNAL_NOT_EMPTY'):
             backend.initialize_cutoffs(plan, proof)
     finally:
@@ -180,7 +180,7 @@ def test_readback_failure_parks_new_generation_without_retry_or_old_resume(tmp_p
     with pytest.raises(BootstrapError, match='OUTCOME_UNKNOWN'):
         apply_bootstrap_plan(plan_for(backend), backend=backend)
     assert backend.events.count('start') == 1
-    assert set(stopped) == {'live', 'reference-worker', 'market-feed'}
+    assert set(stopped) == {'live', 'market-feed'}
     assert backend.events[-1][1] == 'outcome_unknown'
 
 

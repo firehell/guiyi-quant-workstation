@@ -4,7 +4,7 @@
 
 ## 正式牛哇副图
 
-看盘从同一 Canonical 读事务返回已完成 K 线、行情指纹和四副图。盘后延用 `reference-worker` 服务身份，按行情归档凭证只发布主力控盘、主力照妖镜、涨跌动能和趋势转折。旧 Reference 策略与共享接收箱退出运行，独立回测、Paper 账本及已冻结的手工复盘按各自来源读取。
+看盘从同一 Canonical 读事务返回已完成 K 线、行情指纹和四副图。按需复算主力控盘、主力照妖镜、涨跌动能和趋势转折。旧 Reference 策略与共享接收箱退出运行，独立回测、Paper 账本及已冻结的手工复盘按各自来源读取。
 
 ## 模块职责与唯一入口
 
@@ -12,7 +12,7 @@
 |---|---|---|
 | 行情事实 | HistoricalDataManager 维护；MarketDataService 读取 Canonical/Catalog/rank1 | 策略、参考交易、账户 |
 | 策略计算 | quant-core 纯内核；Newow/SuBing/HTDY adapter 绑定输入身份 | Web 状态、DB/Redis、通知 |
-| 牛哇副图 | Canonical 已完成行情与四个显示指标，盘后用独立归档凭证和文件 | 旧 Reference 策略续算、事件、交易与账本 |
+| 牛哇副图 | Canonical 已完成行情与四个显示指标，按请求窗口复算 | 旧 Reference 策略续算、事件、交易与账本 |
 | API/Web | app.main 的注册路由；Market 两条页面路由和统一详情控制器 | 重新算公式、配对交易或自选行情事实 |
 | 策略中心 | `app.services.strategy_center` 读取 VeighNa SimNow、苏冰 V5 回测核验结果与独立研究记录 | 策略计算、账户、调度、配置写入 |
 | 交易日志与复盘中心 | `app.trade_journal` 保存计划、案例与复盘，读取各领域已有证据 | 交易账户、行情、策略与回测执行 |
@@ -69,13 +69,9 @@ flowchart LR
 
   MDS --> RBUILD[ReferenceTrading historical build/rebuild]
   RBUILD --> RSTORE[Reference repository<br/>immutable revisions + checkpoints]
-  LIVE --> RWORKER[Reference forward worker<br/>explicit activation]
-  RWORKER --> RSTORE
   RSTORE --> RQUERY[Reference query + persisted adapters]
   RQUERY --> RAPI[read-only ReferenceTrading API]
   RAPI --> WEB
-  RSTORE --> MSG[Newow reference actions]
-  MSG --> WEB
 
   DCLI -. apply invalidates .-> PROJ
 
@@ -100,7 +96,7 @@ flowchart LR
 - 看盘只消费 typed Market 和四副图 API。Marker 和交易状态由各自的独立回测、账户或复盘业务读取。
 - Market WebSocket 先订阅再读快照；快照、state 更新和单连接定时恢复读取在同一有界后台入口执行，每次在 worker 内新建、使用并关闭 Session 与同步 Redis。每进程最多四项读取，满额立即失败，无无界队列；调用取消后仍待实际 worker 结束才释放额度。内部 Bar Pub/Sub 携带物理合约，详情连接只转发与当前交易日/owner 一致的 Bar，并在 owner 变化后先 reset；定时恢复保留 `realtime/post_close` 来源，盘后延迟完成 Bar 保留原来源。Pub/Sub 与发送继续在事件循环执行。
 - `chart.vue` 挂载 `MarketDetailPage`，统一承载普通 K 线、四副图与历史日期回看。旧策略地址迁移到行情或副图视图，保留可用的合约、周期和时间定位。
-- `GET /api/v1/market/newow/indicators` 在同一只读事务中读取 Canonical K 线和四副图，提供物理合约、行情指纹和固定截止时间。Web 在行情与副图读数精确对齐后显示，盘后归档用同一份行情身份核对。
+- `GET /api/v1/market/newow/indicators` 在同一只读事务中读取 Canonical K 线和四副图，提供物理合约、行情指纹和固定截止时间。Web 在行情与副图读数精确对齐后显示，历史回看沿用同一校验。
 
 - `au-calendar-correction` 只组合已捕获来源文件、共享 Session 规范化与 Catalog 事务；默认只读规划，显式 apply 仅更正一个已确认 Calendar 字段并独立读回。不依赖维护执行器、provider、Canonical writer 或 Runtime；固定身份与失败边界见 `DATA_CENTER.md`。
 - `ReferenceTradeProjector` 是无网络、无 DB、无 Redis 的纯 Decimal 投影，只按同策略、周期、物理合约、区段及版本精确配对主动作。它输出 OPEN/CLOSED/ROLLOVER_INTERRUPTED、明确统计窗口和乐观摘要，不创建或代表 Position、Order、Account、Execution、Fill、AlertEvent、PnL 或 Ledger。
@@ -127,7 +123,7 @@ flowchart LR
 `app.reference_trading` 已有历史 build/resume/rebuild、前向 capture/recovery、revision/checkpoint 仓储、
 查询 API 与 Web 消费路径。`historical_replay` 和 `forward_observation` 身份、输入及起点不同；
 纯 Newow/SuBing 页面投影与持久化 stream 也不能仅因都显示“参考交易”就合并事实。
-牛哇指标归档复用现役 `reference-worker` 服务身份，仅处理正式分钟盘后凭证。四副图归档与历史参考交易独立。
+牛哇四副图仅在看盘请求时计算。历史回看按固定截止时间和行情版本核验，不读取旧副图文件，不启动后台策略或参考交易计算。
 旧前向策略计算和自动刷新已退役。历史证据、HTDY 图表指标和苏冰账户事实保持独立。
 
 Reference 的事务来源与恢复 receipt 校验由 `transaction_guards` 提供，仍在 repository 原事务和锁内执行；

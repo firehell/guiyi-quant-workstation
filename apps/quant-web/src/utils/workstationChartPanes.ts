@@ -75,7 +75,7 @@ export function paneAvailability(chart: NewowProductSectionResponse<'chart'>, au
   return labels[status] + code
 }
 
-export interface ArchivePane extends PaneSpec {
+export interface WorkstationPane extends PaneSpec {
   chart: NewowProductSectionResponse<'chart'> | null
   auxiliary: NewowProductSectionResponse<'auxiliary'> | null
   message: string | null

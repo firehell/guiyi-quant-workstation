@@ -67,8 +67,8 @@ const labels: Record<string, string> = {
   SESSION_CLOSED: '休市等待', STALE_OR_STOPPED: '过期或已停止', INTERRUPTED: '观察中断',
   NOT_STARTED: '尚未启动', NOT_REGISTERED: '尚未登记', WAITING_OBSERVATIONS: '等待完整行情',
   WAITING_EXECUTION_FACTS: '等待执行事实', WAITING_MARKET_METADATA: '等待交易日历或主力合约',
-  WARMING_UP: '模型准备中', waiting_archive: '等待盘后归档', calculating: '计算中',
-  current: '归档已更新', not_due: '未到时点', ok: '已到齐', pending: '等待到齐',
+  WARMING_UP: '模型准备中',
+  not_due: '未到时点', ok: '已到齐', pending: '等待到齐',
   lagging: '行情落后', unverified: '待核验', QUEUED: '排队中', SUCCEEDED: '已完成',
   FAILED: '失败', CANCELED: '已取消', CANCELING: '取消中',
 }
@@ -159,9 +159,7 @@ const issues = computed<Issue[]>(() => {
   for (const row of componentRows(health.value).filter(row => needsAttention(row.status))) {
     if (row.key === 'live_market' && result.length && !row.diagnostic) continue
     const hash = row.key === 'after_market' ? '#maintenance' : row.key === 'weekly_audit' ? '#logs' : '#runtime'
-    const indicatorCount = row.key === 'indicator_archive' ? health.value?.components.indicator_archive?.indicator_archive_unavailable : undefined
-    const diagnostic = indicatorCount && indicatorCount > 0 ? `${indicatorCount} 个品种与周期组合未归档` : row.diagnostic
-    result.push({ id: row.key, title: row.title, detail: [healthLabel(row.status), diagnostic].filter(Boolean).join(' · '),
+    result.push({ id: row.key, title: row.title, detail: [healthLabel(row.status), row.diagnostic].filter(Boolean).join(' · '),
       to: { name: 'system', hash }, fields: [['健康快照', time(health.value?.generated_at)],
         ...(row.key === 'after_market' ? [['应归档交易日', archive.value?.expected_trading_day ?? '—'],
           ['最近成功交易日', archive.value?.last_successful_trading_day ?? '—'],

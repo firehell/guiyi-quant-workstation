@@ -32,7 +32,6 @@ class Host:
                     "web",
                     "live",
                     "market-feed",
-                    "reference-worker",
                     "after-market",
                     "late-provider-recovery",
                     "weekly-audit",
@@ -413,27 +412,14 @@ def test_warmup_reports_real_app_file_for_namespace_package(monkeypatch, capsys)
 
 
 
-def test_cohort_retains_per_stream_warming_in_attempt_before_any_stop(tmp_path):
+def test_cohort_retains_market_prewarm_without_retired_owner_before_any_stop(tmp_path):
     import json
 
     h = Host(tmp_path)
     p = plan(h)
-    proof = {
-        "reference-worker": {
-            "calculated": 53,
-            "total": 54,
-            "warming": [
-                {
-                    "strategy_code": "newow_trend",
-                    "symbol": "bz",
-                    "frequency": "1w",
-                    "contract": "BZ2611",
-                    "bar_count": 26,
-                }
-            ],
-            "reference_ready": False,
-        }
-    }
+    proof = {"market-feed": {"ready": True}, "live": {"ready": True}}
+    assert "reference-worker" not in p["new"]["services"]
+    assert "reference_receiving_handover" not in p
     h.prewarm = lambda _: proof
     check = h.check_plan
 

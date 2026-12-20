@@ -38,12 +38,6 @@ class RuntimeServiceHealthSummary(BaseModel):
     error_type: str | None = None
 
 
-class RuntimeIndicatorArchiveHealth(RuntimeServiceHealthSummary):
-    stage: str | None = Field(default=None, exclude_if=lambda value: value is None)
-    reference_retired: bool | None = Field(default=None, exclude_if=lambda value: value is None)
-    indicator_archive_unavailable: int | None = Field(default=None, exclude_if=lambda value: value is None)
-
-
 class RuntimeLiveMarketHealth(BaseModel):
     """Live V1 的短 TTL Redis heartbeat 快照。"""
 
@@ -215,7 +209,6 @@ class RuntimeHealthComponents(BaseModel):
     live_market: RuntimeLiveMarketHealth
     after_market: RuntimeAfterMarketHealth
     weekly_audit: RuntimeWeeklyAuditHealth | None = None
-    indicator_archive: RuntimeIndicatorArchiveHealth | None = None
     late_provider_recovery: RuntimeServiceHealthSummary | None = None
     market_feed: RuntimeServiceHealthSummary | None = None
 

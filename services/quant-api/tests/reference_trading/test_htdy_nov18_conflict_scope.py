@@ -1,8 +1,5 @@
 """Owner-approved JD interruption preserves the entry and every original batch."""
 
-import importlib.util
-import json
-from pathlib import Path
 
 import pytest
 from sqlalchemy import select
@@ -67,25 +64,3 @@ def test_jd_rejects_each_stale_preimage_component(monkeypatch, index):
         freeze(recovery, ids)
     with factory() as db:
         assert not any(domain.KEY in b.source_evidence for b in db.scalars(select(domain.ReferenceBatch)))
-
-
-def test_cli_inventory_hash_and_scope_are_exact(tmp_path):
-    root = Path(__file__).resolve().parents[4]
-    spec = importlib.util.spec_from_file_location("nov18_conflict_cli", root / "scripts/reference_htdy_conflict_recovery.py")
-    cli = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(cli)
-    sid, (revision, capture, generation, checkpoint, trade) = next(iter(NOV18_BINDINGS.items()))
-    row = dict(stream_id=sid, revision_id=revision, capture_id=capture,
-               activation_generation=generation, checkpoint_batch_id=checkpoint,
-               reference_trade_id=trade, code="OBSERVATION_GAP", endpoint_shift_equal=True,
-               reference_open=True)
-    path = tmp_path / "inventory.json"
-    path.write_text(json.dumps({"pending": [row]}, sort_keys=True, separators=(",", ":")))
-    path.chmod(0o600)
-    assert cli.frozen_scope(path, incident=NOV18_VERSION) == (sid,)
-    with pytest.raises(ValueError, match="FROZEN_SCOPE_REQUIRED"):
-        cli.checked_scope([sid, htdy_identity("rb").stream_id], incident=NOV18_VERSION)
-    row["reference_trade_id"] = "foreign"
-    path.write_text(json.dumps({"pending": [row]}, sort_keys=True, separators=(",", ":")))
-    with pytest.raises(ValueError, match="INVENTORY_DRIFT"):
-        cli.frozen_scope(path, incident=NOV18_VERSION)

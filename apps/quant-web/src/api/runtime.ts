@@ -149,11 +149,6 @@ export interface RuntimeHealthResponse {
   would_start_services: boolean
   would_enqueue_jobs: boolean
   components: {
-    indicator_archive?: RuntimeServiceHealthSummary & {
-      stage?: 'waiting_archive' | 'calculating' | 'current' | 'partial' | 'unavailable' | null
-      reference_retired?: boolean
-      indicator_archive_unavailable?: number | null
-    } | null
     late_provider_recovery?: RuntimeServiceHealthSummary | null
     market_feed?: RuntimeServiceHealthSummary | null
     db: RuntimeComponentHealth

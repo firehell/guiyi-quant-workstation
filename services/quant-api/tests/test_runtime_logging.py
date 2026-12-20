@@ -8,14 +8,14 @@ import pytest
 
 
 
-def test_reference_worker_installs_safe_diagnostic_handler(tmp_path, monkeypatch):
+def test_live_installs_safe_diagnostic_handler(tmp_path, monkeypatch):
     from app.runtime_logging import install_runtime_diagnostics
     monkeypatch.setenv('GUIYI_LOG_DIR', str(tmp_path))
     logger = logging.getLogger('app')
     previous_level, previous_propagate = logger.level, logger.propagate
-    handler = install_runtime_diagnostics('reference-worker')
+    handler = install_runtime_diagnostics('live')
     try:
-        assert handler.baseFilename == str(tmp_path / 'reference-worker.log')
+        assert handler.baseFilename == str(tmp_path / 'live-market.log')
     finally:
         logger.removeHandler(handler)
         handler.close()

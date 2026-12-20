@@ -51,7 +51,7 @@ INDICATOR_BAR_LIMIT = 500
 
 
 def indicator_window(session, product: str, frequency: ProductFrequency, trading_day: date | None, *,
-                     now, cancelled, include_bars: bool = False) -> dict:
+                     now, cancelled) -> dict:
     """Project the four display layers from one read, without running a strategy."""
     composition = _composition(session, product, frequency, now, cancelled)
     reader = composition.reader(cancelled=cancelled)
@@ -85,11 +85,10 @@ def indicator_window(session, product: str, frequency: ProductFrequency, trading
                                       "value": _json_value(auxiliary_layer_value(layer))}
         result = {"trading_day": day.isoformat(), "cutoff": cutoff.isoformat(),
                   "revision": revision, "pane_data": panes}
-        if include_bars:
-            result["bars"] = [
-                _json_value({**_bar(item), "source_bar_sha256": item.source_bar_sha256, "turnover": None})
-                for item in visible
-            ]
+        result["bars"] = [
+            _json_value({**_bar(item), "source_bar_sha256": item.source_bar_sha256, "turnover": None})
+            for item in visible
+        ]
         return result
     finally:
         read.close()

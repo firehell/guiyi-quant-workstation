@@ -27,7 +27,6 @@ from app.market_data.market_data_service import MarketDataService
 from app.market_data.market_foundation_scope import (
     formal_minute_fingerprint, formal_minute_initial_day, require_formal_minute_binding,
 )
-from app.market_data.newow.market_reference_after_close import REFERENCE_CALCULATION_PAUSED
 from app.market_data.market_phase import MarketPhase, MarketPhaseResolver
 from app.market_data.observation_stream import ObservationStream
 from app.market_data.operational_universe import load_operational_products
@@ -49,13 +48,12 @@ from app.runtime_market_source_handover import (
 )
 from app.reference_trading.recovery_campaign import digest
 
-_CORE = frozenset({"api", "web", "market-feed", "live", "reference-worker", "after-market"})
+_CORE = frozenset({"api", "web", "market-feed", "live", "after-market"})
 _MARKERS = {
     "live": "market-runtime-enabled",
-    "reference-worker": "reference-worker-enabled",
     "weekly-audit": "weekly-audit-enabled",
 }
-_RUNTIME_SERVICES = REQUIRED_SERVICES | {"home-projection", "log-rotate"}
+_RUNTIME_SERVICES = REQUIRED_SERVICES | {"home-projection", "log-rotate", "reference-worker"}
 _KIND = "market_direct_start_v1"
 _ACTIVE_SESSION = "active_session"
 INDEX_ADMISSION = "ic-im-admission"
@@ -736,7 +734,7 @@ class MarketDirectStartHost(MarketCohortHost):
                 self.verify_calendar(old.services[name])
 
     def restored_service_order(self, old):
-        return tuple(name for name in ("api", "web", "live", "reference-worker",
+        return tuple(name for name in ("api", "web", "live",
                                        "market-feed", *CALENDARS) if name in old.services)
 
     def start_restored_service(self, binding, plan):
@@ -839,7 +837,7 @@ class MarketDirectStartHost(MarketCohortHost):
             "old_day": authority.get("prior_day"), "target_instance": plan["target_instance"]}}
         args = self._target_arguments(plan, settings)
         require(self.read_target(plan, bound=True) == "bound", "MARKET_DIRECT_START_BASELINE_MISSING")
-        consumers = ("api", "web", "live", "reference-worker")
+        consumers = ("api", "web", "live")
         for name in consumers:
             start(name, only_verify=verify_running_only)
         if not verify_running_only:
@@ -911,7 +909,7 @@ class MarketDirectStartHost(MarketCohortHost):
         now = self.now()
         require(now < datetime.fromisoformat(plan["authority"]["window_end"]),
                 "MARKET_DIRECT_START_ACTIVE_SESSION_EXPIRED")
-        names = ("api", "web", "reference-worker", "live") + (("market-feed",) if feed else ())
+        names = ("api", "web", "live") + (("market-feed",) if feed else ())
         with _redis(settings["REDIS_URL"]) as client:
             require(redis_instance(client) == args["expected_instance"], "MARKET_DIRECT_START_TARGET_DRIFT")
             require_formal_minute_binding(client, args["database"], args["canonical"])
@@ -927,10 +925,6 @@ class MarketDirectStartHost(MarketCohortHost):
                         and owner_process_matches(state, binding)
                         and not owner_lock_available(name, runtime_dir=self.directory)
                         and 0 <= (now - datetime.fromisoformat(state["at"])).total_seconds() <= 30):
-                    return False
-                if name == "reference-worker" and state.get("proof", {}).get("reference_receipts") not in {
-                    "waiting_archive", "current", REFERENCE_CALCULATION_PAUSED,
-                }:
                     return False
                 key = {"live": "live:heartbeat", "market-feed": "live:feed:heartbeat"}.get(name)
                 if key:

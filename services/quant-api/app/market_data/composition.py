@@ -464,16 +464,12 @@ def build_closed_cleanup_evidence(store, products, *, formal_minute=False):
                 from app.market_data.market_archive import (
                     current_retained_receipt, formal_archive_root, verified_retained_cleanup,
                 )
-                from app.market_data.product_retirement import INDEX_FUTURES_SCOPE_ADDITIONS, RS_RETIREMENT_SCOPE_DELTA
+                from app.market_data.product_retirement import INDEX_FUTURES_SCOPE_ADDITIONS
 
                 archive_root = formal_archive_root()
                 evidence = verified_retained_cleanup(store, archive_root, day=day, products=products, now=now)
-                reference = resolve_service_binding("reference-worker")
-                receipt_only = reference is not None and reference.enabled
-                if receipt_only and resolve_service_binding("reference-worker") != reference:
-                    return None
                 scope = set(products)
-                if evidence is None and receipt_only and len(scope) == 59 and INDEX_FUTURES_SCOPE_ADDITIONS <= scope:
+                if evidence is None and len(scope) == 59 and INDEX_FUTURES_SCOPE_ADDITIONS <= scope:
                     previous = tuple(sorted(scope - INDEX_FUTURES_SCOPE_ADDITIONS))
                     receipt = current_retained_receipt(archive_root, now=now)
                     if receipt is not None and receipt.trading_day == day and set(receipt.revisions) == set(previous):
@@ -481,7 +477,7 @@ def build_closed_cleanup_evidence(store, products, *, formal_minute=False):
                         if (candidate is not None and candidate["canonical_readback"] == receipt.revisions
                                 and current_retained_receipt(archive_root, now=now) == receipt):
                             evidence = candidate
-                if evidence is None and receipt_only:
+                if evidence is None:
                     from app.market_data.product_retirement import predecessor_44_market_scope, predecessor_51_market_scope, predecessor_59_market_scope
 
                     # An already-clean predecessor may establish the closed-day
@@ -492,10 +488,12 @@ def build_closed_cleanup_evidence(store, products, *, formal_minute=False):
                             break
                 if evidence is None or evidence["code_commit"] is None or resolve_service_binding('after-market') != binding:
                     return None
+                # Formal minute cleanup is proved by the retained Market receipt.
+                # Feed still checks the day and cursor of every registered consumer.
                 return dict(trading_day=day.isoformat(), cleanup_verified=True,
                             cleanup_checked_at=evidence['cleanup_checked_at'], source_commit=evidence['code_commit'],
                             evidence_kind='retained', after_market_generation=binding.generation,
-                            completed_receipt_only=receipt_only, remaining_bar_keys=0, subscription_present=False)
+                            completed_receipt_only=True, remaining_bar_keys=0, subscription_present=False)
             path = Path(binding.root) / '.run/after-market-status.json'
             current = os.path.lexists(path)
             if current:

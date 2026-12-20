@@ -27,7 +27,7 @@ from app.runtime_handover import _read, _write, deployment_lock
 from app.reference_trading.recovery_campaign import digest
 from app.runtime_cohort_errors import CohortError
 
-CONTINUOUS = ("market-feed", "live", "reference-worker", "api", "web")
+CONTINUOUS = ("market-feed", "live", "api", "web")
 
 
 def continuous_services(bindings):
@@ -93,11 +93,6 @@ WARMUP_SAFE_CODES = frozenset(
     {
         "COHORT_OPERATION_BLOCKED",
         "COHORT_CANDIDATE_SOURCE_IDENTITY_UNPROVEN",
-        "REFERENCE_WARMUP_TIMEOUT",
-        "REFERENCE_WARMUP_PREIMAGE_UNAVAILABLE",
-        "REFERENCE_WARMUP_INITIAL_SEED_INVALID",
-        "REFERENCE_WARMUP_SCOPE_EMPTY",
-        "SUBING_REFERENCE_DATA_UNAVAILABLE",
         "CANONICAL_PUBLICATION_LAGGING",
         "CANONICAL_PUBLICATION_ENDPOINT_INVALID",
     }
@@ -307,15 +302,10 @@ def freeze_cohort(
         verifier = getattr(host, "schema_compatibility", None)
         require(callable(verifier), "COHORT_SCHEMA_CHANGE_UNSUPPORTED")
         result["schema_compatibility"] = verifier(previous, new)
-    freeze_reference = getattr(host, "freeze_reference_receiving_handover", None)
     if market_source:
         intent = host.freeze_market_source_handover(previous, new, result["window"])
         require(_valid_market_intent(intent), "COHORT_MARKET_SOURCE_PLAN_INVALID")
         result["market_source_handover"] = intent
-    elif not same_redis_tick and callable(freeze_reference):
-        reference_intent = freeze_reference(new)
-        if reference_intent is not None:
-            result["reference_receiving_handover"] = reference_intent
     if same_redis_tick:
         result["tick"] = host.tick_intent(result)
     result["plan_sha256"] = digest(result)
@@ -375,14 +365,14 @@ def validate(
         if retire_alert:
             predecessor = cold_retirement_predecessor if plan["kind"] == COLD_CUTOVER_KIND else retirement_predecessor
             valid_topology = predecessor(old.services) and old_names - {RETIRED_ALERT_SERVICE} == new_names
-        elif historical and RETIRED_ALERT_SERVICE in old_names:
-            valid_topology = old_names == new_names and complete_service_set(old_names - {RETIRED_ALERT_SERVICE})
+        elif historical:
+            valid_topology = old_names == new_names and complete_service_set(old_names - {RETIRED_ALERT_SERVICE, "reference-worker"})
         else:
             valid_topology = old_names == new_names and complete_service_set(old_names)
         require(valid_topology, "COHORT_SERVICE_SET_INVALID")
         if same_redis_tick:
             require(
-                complete_service_set(new_names)
+                complete_service_set(new_names - {"reference-worker"} if historical else new_names)
                 and not retire_alert
                 and all(new.services[k].enabled for k in REQUIRED_SERVICES)
                 and isinstance(plan.get("tick"), dict)
@@ -479,22 +469,21 @@ def validate(
         if "market_source_handover" in plan:
             require(allow_market_source, "COHORT_MARKET_SOURCE_RECOVERY_REQUIRED")
             require(
-                _valid_market_intent(plan["market_source_handover"])
-                and "reference_receiving_handover" not in plan,
+                _valid_market_intent(plan["market_source_handover"]),
                 "COHORT_MARKET_SOURCE_PLAN_INVALID",
             )
+        # Previously sealed receipts retain their own topology and intent. Never
+        # accept that extension for a live handover, even with a recomputed hash.
+        if historical and "reference-worker" in old_names:
+            require(old.services["reference-worker"].enabled, "COHORT_CONTINUOUS_DISABLED_UNSUPPORTED")
         if "reference_receiving_handover" in plan:
-            from app.reference_trading.receiving_handover import (
-                valid_receiving_handover_intent,
-            )
+            require(historical and "reference-worker" in old_names and "market_source_handover" not in plan,
+                    "COHORT_PLAN_INVALID")
+            from app.reference_trading.receiving_handover import valid_receiving_handover_intent
 
-            require(
-                valid_receiving_handover_intent(
-                    plan["reference_receiving_handover"],
-                    target=asdict(new.services["reference-worker"]),
-                ),
-                "COHORT_REFERENCE_BACKLOG_UNPROVEN",
-            )
+            require(valid_receiving_handover_intent(
+                plan["reference_receiving_handover"], target=asdict(new.services["reference-worker"])
+            ), "COHORT_REFERENCE_BACKLOG_UNPROVEN")
         _require_forward_application_release(next(iter(new.services.values())).tag, old)
         return old, new
     except (KeyError, TypeError, OverflowError) as error:
@@ -506,13 +495,6 @@ def _check_schema(host, plan):
         verifier = getattr(host, "check_schema_compatibility", None)
         require(callable(verifier), "COHORT_SCHEMA_CHANGE_UNSUPPORTED")
         verifier(plan)
-
-
-def _check_reference_handover(host, plan, proof):
-    if "reference_receiving_handover" in plan:
-        check = getattr(host, "check_reference_receiving_handover", None)
-        require(callable(check), "COHORT_REFERENCE_BACKLOG_UNPROVEN")
-        check(plan, proof)
 
 
 def apply_cohort(host, plan, *, same_redis_tick=False):
@@ -599,7 +581,6 @@ def apply_cohort(host, plan, *, same_redis_tick=False):
             step("calendars_off", lambda: host.suspend_calendars(plan))
             proof = step("drain", lambda: host.drain(plan))
             with host.guards(plan):
-                _check_reference_handover(host, plan, proof)
                 _check_schema(
                     host, plan
                 )  # Fresh installed proof before any owner stop.
@@ -616,7 +597,6 @@ def apply_cohort(host, plan, *, same_redis_tick=False):
                 _check_schema(
                     host, plan
                 )  # Revalidate after install, before CAS intent.
-                _check_reference_handover(host, plan, proof)
                 if market_source:
                     host.check_staged_market_source(plan, proof, retained, staged)
                 validate_current()
@@ -913,6 +893,28 @@ def _reexec_market_source_controller():
     os.execve(sys.executable, [sys.executable, "-I", "-B", "-m", "app.runtime_cohort", *sys.argv[1:]], env)
 
 
+def _verify_market_binding(*, archive_root: Path | None = None) -> dict:
+    """Prove the formal receipt source without calculating or polling Live."""
+    from datetime import UTC
+    from app.db.session import engine
+    from app.market_data.composition import canonical_root
+    from app.market_data.market_archive import current_retained_receipt, current_scope_receipt, formal_archive_root
+    from app.market_data.market_foundation_scope import require_formal_minute_binding
+    from app.market_data.operational_universe import load_operational_products
+    from app.redis_connections import get_redis_connection
+
+    with get_redis_connection() as redis:
+        binding = require_formal_minute_binding(redis, engine.url, canonical_root())
+    receipt = current_scope_receipt(
+        current_retained_receipt(
+            formal_archive_root() if archive_root is None else archive_root, now=datetime.now(UTC),
+        ),
+        set(load_operational_products()),
+    )
+    return {"receipt_only": True, "binding": binding,
+            "receipt": None if receipt is None else receipt.identity, "natural_archive_verified": False}
+
+
 def main(argv=None, *, prepare_controller=None):
     import argparse
     from app.runtime_cohort_host import CohortHost
@@ -948,7 +950,6 @@ def main(argv=None, *, prepare_controller=None):
                 from app.db.readonly import readonly_transaction
                 from app.market_data.composition import build_market_feed_service
                 from app.market_data.market_foundation_scope import formal_minute_requested
-                from app.market_data.newow.market_reference_after_close import warmup_formal_receipts
                 from datetime import UTC
 
                 require(formal_minute_requested(), "COHORT_MARKET_SOURCE_HANDOVER_REQUIRED")
@@ -971,17 +972,11 @@ def main(argv=None, *, prepare_controller=None):
                 if args.service == "market-direct-staged":
                     from app.market_data.market_archive import formal_archive_directory
 
-                    proof = warmup_formal_receipts(archive_root=formal_archive_directory())
+                    proof = _verify_market_binding(archive_root=formal_archive_directory())
                     if active_day is not None:
                         proof = {**proof, "active_day": active_day.isoformat()}
                 else:
-                    proof = warmup_formal_receipts()
-            elif args.service == "reference-worker":
-                from app.reference_trading.worker_entry import warmup_reference_worker
-
-                proof = warmup_reference_worker(
-                    allow_classified_weekly_unavailable=True
-                )
+                    proof = _verify_market_binding()
             else:
                 proof = warmup_service(args.service)
             print(
