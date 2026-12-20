@@ -1,21 +1,27 @@
 """Adapter called by the local OEB10 observer. All writes stay under output."""
 
-from functools import lru_cache
-from hashlib import sha256
-import pandas as pd
-
-from app.market_data.option_observation import local
-from app.simulation_center.option_paper import ACCOUNTS, commit
-from scripts.research import oeb_plus
-
-from pathlib import Path
-from datetime import datetime
-from decimal import Decimal as D
 import json
 import os
+from datetime import datetime
+from decimal import Decimal as D
+from functools import lru_cache
+from hashlib import sha256
+from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from app.market_data.option_observation import TZ, check, itm, observe, fetch_live
+import pandas as pd
+from app.market_data.option_observation import (
+    TZ,
+    check,
+    fetch_live,
+    itm,
+    local,
+    observe,
+)
+from app.simulation_center.option_controls import POLICY, close_checks, examine
+from app.simulation_center.option_paper import ACCOUNTS, commit
+
+from scripts.research import oeb_plus
 
 LOCK = "ebf24b97032f749e6da732eefb1edbe7269329045f586d2644a4bc247011af9f"
 ROOT = Path(__file__).resolve().parents[1] / "output" / "oeb-watch-20261220"
@@ -371,3 +377,100 @@ def sync(*, sample=False):
     result = commit(dst / "ledger.sqlite", profile, events, state["accounts"])
     save(dst / "账户.json", result)
     return result
+
+
+def halted():
+    # Absence is the normal research-only state. Never authorizes real orders.
+    path = ROOT / "暂停新仓"
+    return path.exists() or path.is_symlink()
+
+
+def controls_close(ledger):
+    check(
+        ledger["identity"]["mode"] == "实测" and ledger["identity"]["lock"] == LOCK,
+        "CONTROL_SCOPE",
+    )
+    status = close_checks(ledger, ledger["through"], halted())
+    save(ROOT / "模拟账户" / "盘后风控.json", status)
+    return status["accounts"]
+
+
+def matched(state):
+    from app.simulation_center.option_paper import replay, summaries
+    from guiyi_quant.htdy_paper.journal import inspect, journal
+
+    try:
+        dst = ROOT / "模拟账户"
+        with journal(dst / "ledger.sqlite", readonly=True) as db:
+            report = json.loads((dst / "账户.json").read_bytes())
+            profile = report["identity"]
+            if not (
+                profile["lock"] == state["lock"] == LOCK
+                and profile["mode"] == state["mode"] == "实测"
+                and profile["start"] == state["start"] == START
+                and report["through"] == state["through"]
+            ):
+                return False
+            rows, sha = inspect(db, profile)
+            if sha != report["sha"] or [k for k, _ in rows[1:]] != state["days"]:
+                return False
+            actual = summaries(replay(profile, rows), rows[-1][1].get("marks", {}))
+            for k, a in actual.items():
+                ref = state["accounts"][k]
+                if any(
+                    report["accounts"][k][name] != value for name, value in a.items()
+                ):
+                    return False
+                if (
+                    D(a["equity"]),
+                    D(a["realized"]),
+                    a["closed_groups"],
+                    a["fills"],
+                ) != (
+                    D(ref["权益"]),
+                    D(ref["平仓净额"]),
+                    ref["完整组"],
+                    len(ref["成交"]),
+                ):
+                    return False
+            return True
+    except Exception:
+        return False
+
+
+def controls_live(state, tape, plan, accounts, filters, stamp):
+    now = datetime.now(TZ)
+    check(tape["lock"] == LOCK and state["mode"] == "实测", "LIVE_PROFILE")
+    ready = matched(state)
+    paused = halted()
+    risk = {
+        k: examine(
+            k,
+            a,
+            plan,
+            filters,
+            tape,
+            now,
+            state["accounts"][k]["权益"],
+            halted=paused,
+            reconciled=ready,
+        )
+        for k, a in accounts.items()
+    }
+    record = dict(
+        auto_order=False,
+        lock=LOCK,
+        policy=POLICY,
+        observed_at=now.isoformat(),
+        day=tape["day"],
+        accounts=risk,
+    )
+    dst = ROOT / "盘中风控"
+    save(dst / tape["day"] / (stamp + ".json"), record)
+    save(dst / "最新.json", record)
+    changed = {}
+    for key, r in risk.items():
+        blocked = sorted(set(r["hold_new"] + r["warnings"]))
+        if blocked:
+            changed[key] = blocked
+    return dict(账本匹配=ready, 暂停新仓=paused, 需核对=changed)
