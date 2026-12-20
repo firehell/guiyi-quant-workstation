@@ -140,6 +140,9 @@ def selected_entries(events, variant, thresholds, frequency):
 
 
 def reconcile(result):
+    if result['max_margin'] != max(result['intraday_max_margin'], max(
+            (row['margin'] for row in result['daily'].values()), default=Decimal(0))):
+        raise ValueError('SHARED_MARGIN_PEAK_RECONCILIATION_FAILED')
     cash = INITIAL_CASH + sum((fill['cash_realized'] - fill['fee'] for fill in result['fills']), Decimal(0))
     cash += sum((mark['variation'] for mark in result['settlements']), Decimal(0))
     for mark in result['settlements']:
@@ -202,7 +205,8 @@ def result_summary(name, frequency, cost, row, reconciliation, decisions):
                 else 'RETROSPECTIVE_RESEARCH_REPLAY',
                 net=row['net'], expectancy=row['net_expectancy'], fills=len(row['fills']),
                 trades=len(row['closed_rounds']), fees=row['fees'], slippage=row['slippage'],
-                max_drawdown=row['max_drawdown'], peak_margin=row['max_margin'], peak_positions=row['peak_positions'],
+                max_drawdown=row['max_drawdown'], peak_margin=row['max_margin'],
+                intraday_peak_margin=row['intraday_max_margin'], peak_positions=row['peak_positions'],
                 exposure_end=len(row['remaining']), pending_end=len(row['pending']),
                 competing_open_batches=row['competing_open_batches'], competing_open_orders=row['competing_open_orders'],
                 rejected=row['rejections'], stopped=row['interruption'], last_trusted_at=row['last_trusted_at'],

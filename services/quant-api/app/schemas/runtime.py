@@ -88,6 +88,7 @@ class RuntimeAfterMarketCurrentRun(BaseModel):
 
 
 class WeeklyAuditPredecessor(BaseModel):
+    runtime_commit: str | None = None
     status: Literal["passed", "findings", "failed", "skipped_busy"]
     finished_at: str
     through: str | None

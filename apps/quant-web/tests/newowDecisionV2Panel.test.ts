@@ -221,9 +221,17 @@ test('hourly fact colors follow hourly states independently of daily direction',
   const payload=output() as any
   payload.value.decision_v2.cdv2.trend_state={week:'up',day:'up',m60:'down'}
   payload.value.decision_v2.cdv2.oscillation_state={week:'holding',day:'holding',m60:'cleared'}
+  for (const f of payload.value.decision_v2.cdv2.facts) {
+    if (!f.role.startsWith('trend_')) continue
+    f.last_signal = { price:'101', kind:'BUILD', bar_end:'2026-09-18T13:10:00Z' }
+    if (f.role === 'trend_m60') f.last_signal_trading_day = '2026-09-21'
+  }
   for (const f of payload.value.decision_v2.cdv2.facts) if(f.role.endsWith('m60')) {f.status='ready';f.state='wait';f.frequency='60m'}
   mock.calls[base].resolve(payload); await nextTick(); await nextTick()
   const states=findNode(root,n=>n.props['aria-label']==='日周小时策略状态与信号年龄')!
+  const signals = findNode(root,n=>n.props.class==='composite-signal-price-row')!
+  assert.match(nodeText(signals), /2026-09-21/)
+  assert.doesNotMatch(nodeText(signals), /2026-09-18/)
   const rows=findNodes(states,n=>n.props.class==='composite-chip')
   const hour=rows.filter(n=>nodeText(n).includes('60分'))
   assert.equal(hour.length,2)

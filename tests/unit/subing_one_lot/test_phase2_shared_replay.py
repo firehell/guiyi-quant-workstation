@@ -2,6 +2,8 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
 
+import pytest
+
 from guiyi_quant.paper import FeeSchedule
 from guiyi_quant.subing_inputs import ExecutionFacts, StrategyBar
 from scripts.research.subing_phase2_exits import ExitFrame, choose_exit
@@ -46,10 +48,28 @@ def test_settles_only_at_latest_daily_session_mark_with_asynchronous_closes():
     account.settle_day()
     result = account.result()
     assert result['equity'] == result['cash'] == D(1000300)
+    assert result['intraday_max_margin'] == D(400)
+    assert result['max_margin'] == D(434)
+    assert result['max_margin'] == result['daily']['2023-01-03']['margin']
     assert [(item['contract'], item['session_end'], item['valuation_at']) for item in result['settlements']] == [
         ('JM2305', jm[-1].at, rb[-1].at), ('RB2305', rb[-1].at, rb[-1].at),
     ]
     assert reconcile(result)['end_equity_matches_settled_cash'] is True
+    with pytest.raises(ValueError, match='SHARED_MARGIN_PEAK_RECONCILIATION_FAILED'):
+        reconcile(dict(result, max_margin=D(400)))
+    account.interrupt(rb[-1].at, 'rb', 'VALUATION_OR_EXIT_UNVERIFIED')
+    interrupted = account.result()
+    assert interrupted['net'] is None and interrupted['max_margin'] == D(434)
+    assert reconcile(interrupted)['end_equity_matches_settled_cash'] is None
+
+
+def test_lower_settlement_does_not_erase_intraday_margin_peak():
+    bars = [minute('jm', 'JM2305', i, 3, mark=103, settle=99) for i in (1, 2, 3)]
+    result = replay((bars,), products=('jm',), entries={bars[0].at: setup_entry(bars[0])},
+                    frames={}, outgoing_covered=set(), tier=COST_TIERS[0], choose_exit=choose_exit, enabled=frozenset())
+    assert result['max_margin'] == result['intraday_max_margin'] == D(206)
+    assert result['daily']['2023-01-03']['margin'] == D(200)
+    assert reconcile(result)['end_equity_matches_settled_cash']
 
 
 def test_shared_margin_decides_same_time_opening_in_fixed_product_order():

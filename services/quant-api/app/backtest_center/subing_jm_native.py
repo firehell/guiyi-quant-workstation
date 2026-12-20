@@ -151,12 +151,17 @@ class SubingLeg(SignedLeg):
 
         if not order:
             child["status"] = "NATIVE_ORDER_REJECTED"
+            if opening:
+                attempt["reason"] = child["status"]
             return
         _require(not isinstance(order, list) and local(order.datetime) == at and order.order_book_id == self.contract,
                  "PLUS_NATIVE_ORDER_IDENTITY_MISMATCH")
         child.update(native_order_at=at.isoformat(), native_order_id=str(order.order_id),
                      native_frozen_price=raw_money(reference, order.frozen_price))
         self.orders[order.order_id] = order, child, attempt
+        if opening:
+            # Shared portfolios dispatch after the sleeve has queued the request.
+            attempt["submitted"] = True
 
     def guard(self, at):
         for order, child, _ in self.orders.values():
@@ -200,6 +205,8 @@ class SubingLeg(SignedLeg):
         return row
 
     def cancel_entry(self, at, reason):
+        # A dated admission or portfolio rejection precedes cleanup/rollover.
+        reason = self.pending.get('reason') or reason
         policy = self.manager.policy
         request = policy.book.pending_opens.pop(self.contract)
         policy.managers[self.contract].cancel(OrderEvent(request.decision_id, self.contract, at, 'CANCELLED', reason))
@@ -214,7 +221,7 @@ class SubingLeg(SignedLeg):
             if opening:
                 self.cancel_entry(at, 'ROLLOVER')
             return
-        if self.pending and opening and self.pending.get('submitted'):
+        if self.pending and opening and (self.pending.get('submitted') or self.pending.get('reason')):
             self.cancel_entry(at, 'NATIVE_UNFILLED')
             self.manager.changed_at = at
         elif rolling and opening:
@@ -232,7 +239,6 @@ class SubingLeg(SignedLeg):
             if key in b.pending_opens:
                 req = b.pending_opens[key]
                 self.submit_native(minute, self.pending, req.quantity, req.side, 'OPEN')
-                self.pending['submitted'] = True
             else:
                 effect = 'CLOSE_TODAY' if self.witness.lots[0].day == minute.session.day else 'CLOSE'
                 self.submit_native(minute, self.pending, b.pending_exits[key].remaining, b.positions[key].side, effect)

@@ -1,5 +1,7 @@
 # 60 品种市场状态学习
 
+首轮离线复算使用[固定的品种、板块和有效起日](../../scripts/research/regime_learning_universe_v1.csv)。它们来自 `feedb4dd9` 的原 60 品种清单、板块表和品种起日与历史下限的较晚值。脚本在创建输出前校验表的摘要，并把摘要写入运行记录和数据集身份。当前运行清单的调整不改变这批样本。若历史行情缺失，按原规则记录缺口，不能重新启用退役品种或缩小样本。
+
 ## 最新状态：第二轮已结束，保留 v2
 
 owner于2026-11-03明确决定“保留 v2，收束本轮研究”。第二轮24段600次逐根判断、原始导出、开发试验及固定配置增量比较全部保留。新增标签虽有局部改善，仍没有稳定胜过v2；本轮不再追加标注、训练、调参或候选晋升。日线支持不足，封存测试未开启，未训练新的人工标签TCN，也未切换因子、Alert或Runtime。以下阶段记录为历史过程，不构成继续执行授权。
@@ -61,7 +63,7 @@ JM 2026-07-13至2026-10-30为已见案例，相关输入窗口标CASE_REGRESSION
 ## 运行
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:services/quant-api:packages/quant-core services/quant-api/.venv/bin/python scripts/research/regime_learning.py --through 2026-10-30 --output output/regime-learning-run
+services/quant-api/.venv/bin/python scripts/run_research.py scripts/research/regime_learning.py --through 2026-10-30 --output output/regime-learning-run
 python3 scripts/research/regime_review.py serve --directory output/regime-learning-run --port 5176
 python3 scripts/research/regime_review.py summarize --directory output/regime-learning-run --answers /absolute/path/review.json --output output/review-summary.json
 ```

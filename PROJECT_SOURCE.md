@@ -40,7 +40,7 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## 模拟交易中心
 
-`/simulations` 与 `/api/v1/simulations` 提供账户、策略登记、原生读回和权益采样查询。[火天大有本地 Paper](docs/research/htdy-paper.md) 按 A、B、B_SECTOR 隔离只读。独立 SimNow 观察宿主沿用 VeighNa CTP，火天大有执行链可在隔离环境验收。见 [模拟交易中心合同](openspec/specs/simulation-center/spec.md)。
+`/simulations` 与 `/api/v1/simulations` 提供账户、策略登记、原生读回和权益采样查询。[火天大有本地 Paper](docs/research/htdy-paper.md) 分别读取 A、B 和独立的 FOUR644 账户。B_SECTOR 仅保留历史记录。独立 SimNow 观察宿主沿用 VeighNa CTP，火天大有执行链可在隔离环境验收。见 [模拟交易中心合同](openspec/specs/simulation-center/spec.md)。
 
 ## 交易日志与复盘中心
 
@@ -85,7 +85,7 @@ Newow 提供显式历史快照入口：当前数据缺失时可主动选择已�
 RB四周期趋势、震荡及独立双策略是早期分阶段验收范围；当前开放与验收状态见 `STATUS.md`。
 
 十八组合为当前代码支持面，不表示所有品种、窗口与面板均通过生产数据或Runtime验收。
-日线、日周、60m 和短分钟为历史分阶段交付顺序。当前支持范围以 v36 能力合同为准。
+日线、日周、60m 和短分钟为历史分阶段交付顺序。支持范围由下方正式能力合同决定。
 同周期主图、主动作/状态、选定副图和ReferenceTrade按各自输入独立验收；依赖未开放周期的
 完整综合解释继续明确不可用。`decision_v2`及路径仍只接受1d/1w/60m，不将短分钟替换成60m。
 旧链接、偏好和API必须与能力合同一致；不改变HTDY/SuBing/Free、通用分钟链路或正式运行配置。
@@ -94,7 +94,7 @@ RB四周期趋势、震荡及独立双策略是早期分阶段验收范围；当
 按各周期 completed Bar、`bar_end` 与 `as_of` 验证；数据已下载/派生不等于产品已开放。
 新版综合评分、公式、参考价格和推送不随日周恢复或 60m 开放自动变更。
 
-实际分阶段开放由 `GET /api/v1/market/newow/product-capabilities` 作为 Web 与 typed API 的共同 authority；
+后端以[能力合同](services/quant-api/app/market_data/newow/capability_contracts.json)和[发布范围](services/quant-api/app/market_data/newow/product_release.py)确定准入，[生成器](tools/generate_newow_capabilities.mjs)据此生成 Web 合同。旧能力查询路由已退出工作站。
 当前 `newow_product_capabilities_v39` 使用 `daily_weekly_intraday_current`，D1 支持现役 43 品种，
 W1 与四个分钟周期使用各自已核验的 41 品种名单。IC、IM 的 Newow 周线和分钟周期仍待核验。
 旧 v31/v32 历史截止、v33 与 v34 候选及 v35／v36 发布合同按各自原身份保存。
@@ -130,7 +130,7 @@ RQData -> staging + hard validation -> Canonical Parquet
 - RQData 是唯一外部行情事实源，Canonical Parquet 是唯一 active Historical Bar 存储，PostgreSQL 不存 Bar。
 - 盘中正式来源为 RQData `bar_<contract>` 实时推送的已完成 1m，经物理合约、交易日、Session 和接收时间校验后进入 Live。5m、15m、30m、60m 由同物理合约、同 Session 的完整 1m 桶聚合。历史补取的分钟只用于展示与预热，盘中新决策由符合既有准入条件的新源完成观察触发。旧 Tick 来源、事件和决策原件作为历史审计证据保存。
 - RQData `1m` session 首根时间是首根 `bar_end`；adapter 必须先减一分钟，将其规范化为统一 `(start, end]` 的排他 start。Canonical 仍只有一个 V2 当前事实，不并行创建 data-version。
-- V2 的 `active_products.txt` 定义 57 个研究品种，`operational_products.txt` 定义持续 Runtime 授权。PD（钯金）、PT（铂金）与 RS（油菜籽）已列入退役名单。
+- V2 的 [研究清单](data/universe/active_products.txt) 定义 43 个研究品种，[运行清单](data/universe/operational_products.txt) 独立定义持续 Runtime 授权。[退役清单](data/universe/retired_products.txt) 与历史研究样本均不用于新增订阅。
 - 物理 Dataset 只有 `continuous` 与 `contract`；`actual_dominant` 只通过 `MainContractMap rank=1` 有效区间拼接。
 - `MarketDataService` 是 Historical consumer 的唯一入口；Redis Live 只承载当日 observation，不能提升为 Canonical。
 - 同物理 contract 的上市有效期内真实 warm-up Bar 可与 rank1 required Bar 共存；它不改变 actual-dominant owner，且任何越界/非 session Bar 都 fail-closed。唯一维护入口是 hash-locked `data contract-warmup`：dry-run 只读，真实 RQData/Canonical apply 必须在 `AGENTS.md` 定义的交办范围内；数据补全或历史候选闭环无需逐批人工批准，由执行者冻结并校验 exact plan hash。

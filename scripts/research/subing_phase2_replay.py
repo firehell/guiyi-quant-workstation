@@ -20,7 +20,7 @@ DAILY_BUDGET = D(PORTFOLIO_POLICY['daily_loss_budget'])
 MARGIN_FRACTION = D(PORTFOLIO_POLICY['margin_fraction'])
 ORDER_SIZE = 2
 STOP_ATR_MULTIPLE = D('1')
-REPLAY_VERSION = 'subing_s05_shared_two_lot_strict_completed_close_v1'
+REPLAY_VERSION = 'subing_s05_shared_two_lot_strict_completed_close_v2'
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +178,7 @@ class SharedReplay:
         self.peak_equity = INITIAL_CASH
         self.max_drawdown = D(0)
         self.max_margin = D(0)
+        self.intraday_max_margin = D(0)
         self.status = 'COMPLETE'
         self.interruption = None
         self.competing_open_batches = 0
@@ -417,11 +418,16 @@ class SharedReplay:
         self.max_open_positions = max(self.max_open_positions, len(self.positions))
         self._mark(at)
 
-    def _mark(self, at):
+    def _valuation(self):
         equity, margin = self.equity(), self.margin()
         self.peak_equity = max(self.peak_equity, equity)
         self.max_drawdown = max(self.max_drawdown, self.peak_equity - equity)
         self.max_margin = max(self.max_margin, margin)
+        return equity, margin
+
+    def _mark(self, at):
+        equity, margin = self._valuation()
+        self.intraday_max_margin = max(self.intraday_max_margin, margin)
         self.last_trusted_at = at
         self.daily[str(self.day)] = dict(at=at, equity=equity, settlement_equity=None, cash=self.cash,
                                         margin=margin, halted=self.halted, settlement_status='INTRADAY_ONLY')
@@ -454,10 +460,8 @@ class SharedReplay:
             self.cash += variation
             position.basis = settlement
             self.settlement_marks[position.contract] = settlement
-        equity = self.equity()
-        self.peak_equity = max(self.peak_equity, equity)
-        self.max_drawdown = max(self.max_drawdown, self.peak_equity - equity)
-        self.daily[day].update(equity=equity, settlement_equity=equity, cash=self.cash, margin=self.margin(),
+        equity, margin = self._valuation()
+        self.daily[day].update(equity=equity, settlement_equity=equity, cash=self.cash, margin=margin,
                                settlement_status='ARCHIVED_END_OF_TRADING_DAY')
 
     def result(self):
@@ -469,6 +473,7 @@ class SharedReplay:
             last_trusted_equity=list(self.daily.values())[-1]['equity'] if self.daily else None,
             cash=self.cash if not self.interruption else None, net=equity - INITIAL_CASH if not self.interruption else None,
             max_drawdown=self.max_drawdown, max_margin=self.max_margin, peak_positions=self.max_open_positions,
+            intraday_max_margin=self.intraday_max_margin,
             entries=self.entry_candidates, fills=self.fills, settlements=self.settlements, orders=self.orders, transitions=self.transitions,
             closed_rounds=self.rounds, daily=self.daily, remaining=[asdict(p) for p in self.positions.values()],
             pending=[dict(id=p.id, product=p.product, contract=p.contract, action=p.action, quantity=p.quantity,

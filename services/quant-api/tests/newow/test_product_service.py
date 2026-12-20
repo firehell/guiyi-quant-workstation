@@ -2436,6 +2436,9 @@ def test_chart_study_is_signal_only_even_at_build_and_clear(product_cases, strat
         assert study["since"] <= study["through"] == action.trading_day.isoformat()
         assert "risk_hits" in study
         assert not {"ordinary", "entry", "closed", "reference_model_version", "page_version"}.intersection(study)
+        narrow = service.query(replace(query, chart_limit=1)).chart.value
+        assert len(narrow.bars) == 1
+        assert narrow.study == study
         assert service.query(replace(query, chart_study=None)).chart.value.study is None
 
 

@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+import json
 from threading import Barrier, Event
 import asyncio
 
@@ -10,6 +11,7 @@ from app.api import strategy_center as api
 from app.main import app
 from app.services.strategy_center import htdy, subing
 from app.services.strategy_center.reads import DomainReads, projection
+from guiyi_quant.htdy_paper.execution import INDEPENDENT
 
 
 PREFIX = "/api/v1/strategies"
@@ -204,24 +206,72 @@ def test_research_records_keep_candidate_decisions_and_shadow_identity(client, t
     assert client.get(url).status_code == 503
 
 
+@pytest.fixture
+def paper_heartbeat(monkeypatch, tmp_path):
+    from app import runtime_bindings, runtime_market_cohort_host, runtime_retention
+
+    root = tmp_path / "htdy-forward/accounts"
+    root.mkdir(parents=True)
+    path = root / "heartbeat.json"
+    profile = dict(id="c" * 32, revision="a" * 40, policy=dict(auto_order=False))
+    monkeypatch.setattr(htdy, "runtime_directory", lambda: tmp_path)
+    monkeypatch.setattr(htdy, "identity", lambda _: profile)
+    monkeypatch.setattr(runtime_retention, "_read_standalone_launchd", lambda *a, **kw: "job\n\tpid = 123")
+    arguments = (str(tmp_path / "services/quant-api/.venv/bin/python"), "-B", "-u",
+                 str(tmp_path / "scripts/research/htdy_forward.py"), "run", profile["id"], profile["revision"], "b" * 40)
+    monkeypatch.setattr(runtime_retention, "_standalone_loaded_definition",
+                        lambda *a: (arguments, {}, {"working directory": str(tmp_path)}))
+    monkeypatch.setattr(runtime_retention, "_simulation_paths", lambda *a: None)
+    monkeypatch.setattr(runtime_bindings, "_git", lambda *a: "b" * 40)
+    monkeypatch.setattr(runtime_market_cohort_host, "_pid_has_lock", lambda pid, lock:
+                        pid == 123 and lock == tmp_path / "htdy-forward/owner.lock")
+
+    def write(**overrides):
+        hb = dict(id=profile["id"], activated_revision=profile["revision"], pid=123, revision="b" * 40,
+                  execution_policies=dict.fromkeys("AB", INDEPENDENT), status="RUNNING", at=datetime.now(UTC).isoformat())
+        path.write_text(json.dumps(hb | overrides))
+        path.chmod(0o600)
+
+    return write
+
+
 @pytest.mark.parametrize("state,age,expected", [
     ("RUNNING_WAITING_DAY_SESSION", 0, "WAITING_SESSION"), ("RUNNING", 0, "AVAILABLE"),
     ("STOPPED", 0, "UNVERIFIED"), ("RUNNING", 100, "STALE"),
 ])
-def test_htdy_runtime_uses_paper_only(monkeypatch, tmp_path, state, age, expected):
-    import json
-    from datetime import timedelta
-    root = tmp_path / "htdy-forward/accounts"
-    root.mkdir(parents=True)
+def test_htdy_runtime_uses_paper_only(paper_heartbeat, state, age, expected):
     at = datetime.now(UTC) - timedelta(seconds=age)
-    hb = root / "heartbeat.json"
-    hb.write_text(json.dumps(dict(id="paper", activated_revision="a", execution_policies={"A": 1, "B": 2},
-                                 status=state, at=at.isoformat())))
-    hb.chmod(0o600)
-    monkeypatch.setattr(htdy, "runtime_directory", lambda: tmp_path)
-    monkeypatch.setattr(htdy, "identity", lambda _: dict(id="paper", revision="a", policy=dict(auto_order=False)))
+    paper_heartbeat(status=state, at=at.isoformat())
     assert htdy.runtime()["status"] == expected
     assert htdy.bindings()["paper_groups"] == ["A", "B"]
+
+
+@pytest.mark.parametrize("drift", [
+    dict(execution_policies={"A": "old", "B": INDEPENDENT}),
+    dict(execution_policies={"A": INDEPENDENT, "B": "old"}),
+    dict(execution_policies={"A": INDEPENDENT}), dict(execution_policies=["A", "B"]),
+    dict(activated_revision="b" * 40), dict(revision="a" * 40), dict(id="other"), dict(pid=321),
+])
+def test_htdy_fresh_heartbeat_cannot_hide_drift(paper_heartbeat, drift, monkeypatch):
+    paper_heartbeat(**drift)
+    monkeypatch.setattr(htdy, "read_paper", lambda group: pytest.fail("unverified owner"))
+    for read in (htdy.runtime, htdy.bindings, htdy.evidence):
+        assert read()["status"] == "UNVERIFIED"
+
+
+def test_htdy_evidence_requires_both_bound_ledgers(paper_heartbeat, monkeypatch):
+    from app import runtime_market_cohort_host
+
+    paper_heartbeat()
+    ledgers = {g: dict(account=g, run_id="c" * 32, execution_policy=INDEPENDENT, fill_count=n)
+               for g, n in (("A", 0), ("B", 2))}
+    monkeypatch.setattr(htdy, "read_paper", ledgers.__getitem__)
+    assert "ledger_fill_counts" not in htdy.runtime()
+    assert htdy.evidence()["ledger_fill_counts"] == {"A": 0, "B": 2}
+    ledgers["B"]["run_id"] = "other"
+    assert htdy.evidence()["diagnostic"] == "HTDY_PAPER_LEDGER_MISMATCH"
+    monkeypatch.setattr(runtime_market_cohort_host, "_pid_has_lock", lambda *a: False)
+    assert htdy.runtime()["diagnostic"] == "HTDY_PAPER_OWNER_MISMATCH"
 
 
 def test_retired_studies_have_no_application_routes(client):

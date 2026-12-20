@@ -15,6 +15,22 @@ def load_script():
     return module
 
 
+def test_previous_weekly_audit_cannot_be_attributed_to_current_release():
+    module = load_script()
+    prior = dict(status="passed", runtime_commit="b" * 40, completed=43, total=43, finding_count=0,
+                 through="2026-12-18", finished_at="2026-12-19T12:00:00+08:00")
+    audit = dict(status="not_run", error_type="WEEKLY_AUDIT_PREDECESSOR_ATTEMPT",
+                 predecessor={**prior, "runtime_root": "/private/previous"})
+    result = module.historical_research(audit)
+    assert result["status"] == "not_run" and result["last_success"] is None
+    assert result["predecessor"] == prior
+    assert all(value is None for value in result["progress"].values())
+    audit["predecessor"].update(status="failed", runtime_commit="/private/previous", finding_count=None)
+    previous = module.historical_research(audit)["predecessor"]
+    assert previous["status"] == "failed" and previous["runtime_commit"] is None
+    assert "predecessor" not in module.historical_research({**audit, "status": "passed"})
+
+
 def inspect_status(payloads):
     module = load_script()
     requested = []

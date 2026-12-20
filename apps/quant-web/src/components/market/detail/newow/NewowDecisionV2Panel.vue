@@ -92,7 +92,6 @@ const mergedChain = computed(() => cardMergedChain(chain.value))
 const signalCells = computed(() => chain.value.filter(cell => cell.fact?.status === 'ready' && cell.fact.last_signal))
 const action = computed(() => basisDecision.value?.action ?? (['trend','oscillation','dual'].includes(displayStrategy.value) ? '等待' : cd.value?.action ?? ''))
 const signalPrice = (price: string) => Number(price).toFixed(2)
-const signalDate = (at: string) => new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(at))
 </script>
 <template>
   <section ref="surface" data-testid="composite-card-surface" class="decision-v2 composite-action-card" aria-label="新版综合决策 CDV2" :style="{ '--certainty-color': view?.tier.color ?? '#8e8e93' }">
@@ -145,7 +144,12 @@ const signalDate = (at: string) => new Intl.DateTimeFormat('sv-SE', {timeZone:'A
             <div class="composite-dual" aria-label="日周小时策略状态与信号年龄"><div v-for="axis in (['trend','oscillation'] as const)" :key="axis" class="composite-dcol"><header class="composite-dcol-h"><strong class="composite-dcol-t">{{axis==='trend'?'趋势策略':'震荡策略'}}</strong><b class="composite-dcol-d" :style="{color:bias(axis).color}">{{bias(axis).label}}</b></header><div class="composite-chips"><span v-for="item in dailyWeeklyFacts.filter(item=>item.role.startsWith(axis))" :key="item.role" class="composite-chip" :title="decisionFactAge(item.fact)" :style="{color:cardStateColor(item.fact)}">{{item.role.endsWith('week')?'周线':item.role.endsWith('m60')?'60分':'日线'}} {{cardChipState(axis,item.fact)}}</span></div></div></div>
             <div class="composite-dir-row" :style="{borderLeftColor:view.direction.color}"><strong class="composite-dir-label">方向</strong><span class="composite-dir-value" :style="{color:view.direction.color}">{{view.direction.text}}</span></div>
             <div class="composite-resonance-row" aria-label="共振与错配依据" :style="{borderLeftColor:view.resonance.color}"><strong class="composite-resonance-name" :style="{color:view.resonance.color}">{{view.resonance.name}}</strong><span class="composite-resonance-dots" :style="{color:view.resonance.color}">{{view.resonance.dots}}</span><p class="composite-resonance-desc">{{view.resonance.description}}</p></div>
-            <div v-if="signalCells.length" class="composite-signal-price-row"><div v-for="cell in signalCells" :key="cell.period" class="sp-line"><span class="sp-tag">信号价</span>{{cell.label}} {{signalPrice(cell.fact!.last_signal!.price)}} · {{signalDate(cell.fact!.last_signal!.bar_end)}}</div></div>
+            <div v-if="signalCells.length" class="composite-signal-price-row">
+              <div v-for="cell in signalCells" :key="cell.period" class="sp-line">
+                <span class="sp-tag">信号价</span>{{cell.label}} {{signalPrice(cell.fact!.last_signal!.price)}}
+                <template v-if="cell.fact!.last_signal_trading_day"> · {{cell.fact!.last_signal_trading_day}}</template>
+              </div>
+            </div>
             <span class="composite-basis">已收盘数据</span>
           </div>
           <div v-if="!hasBasisBucket" class="composite-decision-card" :class="{'dc-bull':view.tier.color==='#ff3b30','dc-bear':view.tier.color==='#34c759'}"><div class="composite-decision-top"><span class="composite-decision-label" :style="{color:view.tier.color}">{{cd.action}}</span></div></div>

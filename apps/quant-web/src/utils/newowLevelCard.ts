@@ -65,8 +65,6 @@ export function renderLevelCard(tf?: LevelTimeframes | null) {
   return { ...deriveLevelFromTf(tf), cells }
 }
 
-const localDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' })
-
 /** Adapt normalized same-owner completed replay facts to the page's LAST signal states. */
 export function newowLevelTimeframes(input: NewowLevelInput): LevelTimeframes | null {
   const { decision, owner } = input
@@ -100,7 +98,7 @@ export function newowLevelTimeframes(input: NewowLevelInput): LevelTimeframes | 
     if (at === null || at > end || !signal.action_id || !fact.calculation_segment_id ||
         signal.calculation_segment_id !== fact.calculation_segment_id || (signal.kind !== 'BUILD' && signal.kind !== 'CLEAR')) return null
     tf[key] = { status: signal.kind === 'BUILD' ? 'holding' : 'cleared', price: signal.price,
-      date: fact.last_signal_trading_day ?? localDate.format(new Date(signal.bar_end)) }
+      date: fact.last_signal_trading_day ?? null }
   }
   return tf
 }

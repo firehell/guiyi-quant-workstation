@@ -6,7 +6,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.runtime_handover import runtime_directory
+from app.runtime_htdy_identity import current_policies, running_owner_matches
 from app.simulation_center.htdy_forward_store import identity, safe_file
+from app.simulation_center.htdy_paper import read_paper
 from guiyi_quant.htdy_execution import FORMULA_VERSION, POLICY_VERSION
 
 from .reads import projection, version
@@ -28,22 +30,36 @@ def overview():
     }
 
 
-def _account_evidence():
+def _account_evidence(*, include_ledger=False):
     root = runtime_directory() / "htdy-forward/accounts"
     if not root.exists():
         return projection(SOURCE, "NOT_CONFIGURED")
     profile = identity(root)
     hb = json.loads(safe_file(root / "heartbeat.json").read_bytes())
     at = datetime.fromisoformat(hb["at"])
-    if (hb["id"] != profile["id"] or hb["activated_revision"] != profile["revision"]
-            or set(hb["execution_policies"]) != {"A", "B"} or profile["policy"]["auto_order"] is not False):
+    if (hb.get("id") != profile["id"] or hb.get("activated_revision") != profile["revision"]
+            or not current_policies(hb) or profile["policy"]["auto_order"] is not False):
         return projection(SOURCE, "UNVERIFIED", diagnostic="HTDY_PAPER_IDENTITY_MISMATCH")
     status = {"RUNNING": "AVAILABLE", "RUNNING_WAITING_DAY_SESSION": "WAITING_SESSION",
               "SETTLED": "WAITING_SESSION"}.get(hb["status"], "UNVERIFIED")
-    if not timedelta(0) <= datetime.now(UTC) - at < timedelta(seconds=90):
+    facts = {}
+    if at.utcoffset() is None or not timedelta(0) <= datetime.now(UTC) - at < timedelta(seconds=90):
         status = "STALE"
+    elif status != "UNVERIFIED":
+        if not running_owner_matches(root.parent.parent, hb):
+            return projection(SOURCE, "UNVERIFIED", diagnostic="HTDY_PAPER_OWNER_MISMATCH")
+        facts.update(runtime_revision=hb["revision"], execution_policies=hb["execution_policies"])
+        if include_ledger:
+            counts = {}
+            for group in ("A", "B"):
+                view = read_paper(group)
+                if (view["run_id"] != profile["id"] or view["account"] != group
+                        or view["execution_policy"] != hb["execution_policies"][group]):
+                    return projection(SOURCE, "UNVERIFIED", diagnostic="HTDY_PAPER_LEDGER_MISMATCH")
+                counts[group] = view["fill_count"]
+            facts["ledger_fill_counts"] = counts
     return projection(SOURCE, status, source_as_of=at, paper_groups=["A", "B"],
-                      diagnostic=hb["status"] if status == "UNVERIFIED" else None)
+                      diagnostic=hb["status"] if status == "UNVERIFIED" else None, **facts)
 
 
 def runtime():
@@ -55,7 +71,7 @@ def bindings():
 
 
 def evidence():
-    return _account_evidence()
+    return _account_evidence(include_ledger=True)
 
 
 # Verified 60m endpoint study. Never substitute a repainting chart or a shared account.

@@ -427,7 +427,7 @@ def test_weekly_handover_is_separate_and_only_consumes_this_week(tmp_path):
     result = RuntimeWeeklyAuditHealth(**weekly_audit_health(path, now=NOW, **args))
     assert result.status == "not_run" and result.error_type == "WEEKLY_AUDIT_PREDECESSOR_ATTEMPT"
     assert result.completed is result.through is result.finding_count is None
-    assert result.predecessor.model_dump() == dict(status="passed", finished_at=NOW.isoformat(),
+    assert result.predecessor.model_dump() == dict(runtime_commit="b" * 40, status="passed", finished_at=NOW.isoformat(),
         through="2026-09-11", completed=1, total=1, finding_count=0)
     assert run_scheduled_weekly_audit(None, status_path=path, now=lambda: NOW, **args)["status"] == "already_attempted"
     assert not path.exists() and before == history.read_bytes()

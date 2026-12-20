@@ -43,7 +43,8 @@ function fact(role: string, action: 'BUILD' | 'CLEAR' | null): SignalFact {
   return {
     role, frequency, age: action ? 2 : -1, state: action === 'BUILD' ? 'hold' : 'wait',
     bar_end: asOf, physical_contract: 'RB2701', segment_id: 's1', calculation_segment_id: role,
-    last_signal: action ? { action_id: role + '-action', kind: action, bar_end: '2026-09-13T16:10:00Z',
+    last_signal_trading_day: action ? '2026-09-14' : null,
+    last_signal: action ? { action_id: role + '-action', kind: action, bar_end: '2026-09-11T13:10:00Z',
       price: '3250.60', calculation_segment_id: role } : null,
     source_category: 'canonical_strategy_replay', reason: null, status: 'ready',
   }
@@ -72,7 +73,7 @@ test('an unavailable week cannot turn a verified day holding into a daily exit i
   assert.equal(renderLevelCard(idle), null)
 })
 
-test('the latest source marker persists after the clearing bar; signal date uses Shanghai time', () => {
+test('the latest source marker persists after the clearing bar and uses the trading day after Friday night', () => {
   const sample = input([fact('trend_week', 'CLEAR'), fact('trend_day', null), fact('oscillation_m60', 'BUILD')])
   assert.equal(card(sample)?.key, 'none')
   assert.deepEqual(card(sample)?.cells.map(c => [c.state, c.detail]), [['清仓', '¥3250.60·09-14'], ['—', ''], ['—', '']])
@@ -80,6 +81,18 @@ test('the latest source marker persists after the clearing bar; signal date uses
   assert.equal(card(sample)?.key, '60min')
   sample.strategy = 'main_rise'
   assert.equal(card(sample), null)
+})
+
+test('missing trading day keeps the signal price without guessing from a night timestamp', () => {
+  const row = fact('trend_day', 'BUILD')
+  delete row.last_signal_trading_day
+  assert.equal(card(input([row]))?.cells[1].detail, '¥3250.60')
+  row.last_signal_trading_day = '2026-10-09'
+  row.last_signal!.bar_end = '2026-09-30T13:10:00Z'
+  row.bar_end = '2026-10-09T07:00:00Z'
+  const sample = input([row])
+  sample.asOf = sample.decision!.cdv2.as_of = row.bar_end
+  assert.equal(card(sample)?.cells[1].detail, '¥3250.60·10-09')
 })
 
 test('dual fallback needs a compatible source at the same instant; switching leader selects its own three facts', () => {

@@ -1,5 +1,7 @@
 # 苏冰第二阶段 S05 共享资金首折
 
+**保证金峰值口径**　首折原件沿用 v1，峰值只含盘中估值。2023 年中断路径 60m B、G 的 FIXED_4 基准和 30m WITHOUT_EMA 各有结算保证金高于报告峰值。复核时须另看日结记录。v2 的 `intraday_max_margin` 保留盘中峰值，`max_margin` 同时计入可信的日结估值，含中断前已结算的交易日。成交、费用和收益算法不变。新复算须绑定 v2 输入身份，不能覆盖首折原件。
+
 本次用同一个共享资金账户依现役 15 品种顺序，先处理退出，再处理同刻竞争的开仓。所有结果绑定统一冻结 `b422839df07e1deed1a10ccabd917fa1011431135bff353da93a997375a0d8fc`。冻结原件 `output/subing-phase2-s05-fold01-freeze.json` 在读出 2024Q1 结果前生成，绑定 `41d19c6b395b5a4bab084e9d1b5516d81c3f9c09291104e2896f2d5ba84f1178` 的训练资产、比较规则、评价和执行代码及行情资格和执行输入的哈希。2023 为训练窗，2024Q1 为已知历史上的首折描述性诊断。2027Q1 继续封存。[样本登记](subing-phase2-sample-split.md) · [行情资格](subing-phase2-market-qualification.md) · [退出规则](subing-phase2-exit-rules.md) · [单品种历史回测](subing-phase2-single-product-results.md) · [原生 v3 对照](subing-phase2-native-h.md)
 
 ## 撮合、风险与历史执行证据

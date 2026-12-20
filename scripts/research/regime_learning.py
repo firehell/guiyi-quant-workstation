@@ -6,6 +6,8 @@ fetch provider data, repair gaps, modify Canonical or enable any Runtime.
 from __future__ import annotations
 
 import argparse
+import csv
+from io import StringIO
 from copy import deepcopy
 from collections import Counter
 from dataclasses import asdict, replace
@@ -24,6 +26,22 @@ from scripts.research.regime_learning_core import (
 from guiyi_quant.indicators import subing_range, subing_trend
 
 ROOT = Path(__file__).resolve().parents[2]
+# Original Stage 1 membership, sector and effective lower bound from feedb4dd9.
+# This sealed research input never grants access to an operational subscription.
+UNIVERSE = Path(__file__).with_name('regime_learning_universe_v1.csv')
+UNIVERSE_SHA256 = '6e7b69d7790937599b565bbae813c6e1f3787765def6a9b2a5f8edaf5aa008de'
+
+
+def research_universe():
+    raw = UNIVERSE.read_bytes()
+    if sha256(raw).hexdigest() != UNIVERSE_SHA256:
+        raise ValueError('RESEARCH_UNIVERSE_INVALID')
+    rows = list(csv.DictReader(StringIO(raw.decode('utf-8'))))
+    sectors = {r['product']: r['sector'] for r in rows}
+    starts = {r['product']: date.fromisoformat(r['since']) for r in rows}
+    if len(rows) != 60 or len(sectors) != 60:
+        raise ValueError('RESEARCH_UNIVERSE_INVALID')
+    return sectors, starts
 
 
 def dump(path, value):
@@ -100,7 +118,6 @@ def observe(bars, symbol, frequency, source, sector, pool, splits):
 
 
 def run(output: Path, through: date):
-    import csv
     from sqlalchemy import create_engine, select, func
     from sqlalchemy.orm import Session
     from app.db.readonly import readonly_transaction
@@ -117,12 +134,9 @@ def run(output: Path, through: date):
     code_paths = (Path(__file__),Path(__file__).with_name('regime_learning_core.py'),
                   Path(__file__).with_suffix('.html'),Path(subing_trend.__file__),Path(subing_range.__file__))
     code_hashes = {str(p.relative_to(ROOT)):sha256(p.read_bytes()).hexdigest() for p in code_paths}
+    sectors, starts = research_universe()
+    products = list(sectors)
     output.mkdir(parents=True, exist_ok=False)
-    products_path = ROOT/'data/universe/operational_products.txt'
-    products = [s.strip() for s in products_path.read_text().splitlines() if s.strip() and not s.startswith('#')]
-    if len(products) != 60 or len(set(products)) != 60:
-        raise ValueError('RESEARCH_UNIVERSE_INVALID')
-    sectors = {r['product']: r['sector'] for r in csv.DictReader((ROOT/'data/universe/product_sectors.csv').open())}
     settings,_ = load_private_readonly_settings(Path.home()/'Library/Application Support/GuiyiQuant/project.env')
     engine = create_engine(normalize_database_url(settings['DATABASE_URL']),connect_args={'connect_timeout':5})
     start_clock = monotonic()
@@ -131,10 +145,6 @@ def run(output: Path, through: date):
         with Session(engine, autoflush=False) as db, readonly_transaction(db):
             root = Path(settings['GUIYI_CANONICAL_DATA_ROOT'])
             catalog = MarketCatalog(db, root)
-            floor = date.fromisoformat((ROOT/'data/universe/active_history_floor.txt').read_text().strip())
-            product_starts = {r['product']:date.fromisoformat(r['window_start']) for r in csv.DictReader(
-                (ROOT/'data/universe/product_window_starts.csv').open())}
-            starts = {symbol:max(floor,product_starts[symbol]) for symbol in products}
             dates = sorted({d for symbol in products for d in catalog.trading_days(symbol,starts[symbol],through)})
             splits = temporal_split([d.isoformat() for d in dates])
             bounds = {s:(lo,hi) for s,lo,hi in db.execute(select(MainContractMap.symbol,func.min(MainContractMap.trade_date),
@@ -143,7 +153,7 @@ def run(output: Path, through: date):
         pool = BlindPool(splits['test_from'])
         dump(output/'split.json',splits)
         dump(output/'run.json',dict(status='AUDITING',products=products,through=through,label_version=LABEL_VERSION,
-            baseline=subing_range.VERSION,universe_sha256=sha256(products_path.read_bytes()).hexdigest(),
+            baseline=subing_range.VERSION,universe_sha256=UNIVERSE_SHA256,
             architecture=platform.machine(),training_status='WAIT_LABEL_REVIEW'))
         for symbol in products:
             with Session(engine,autoflush=False) as db,readonly_transaction(db,timeout_seconds=900):
@@ -223,7 +233,7 @@ def run(output: Path, through: date):
         selected, deficits = pool.select()
         if code_hashes != {str(p.relative_to(ROOT)):sha256(p.read_bytes()).hexdigest() for p in code_paths}:
             raise ValueError('RESEARCH_CODE_CHANGED')
-        snapshot = dict(products=products,splits=splits,sources=sources,rows=row_files,label_version=LABEL_VERSION,
+        snapshot = dict(products=products,universe_sha256=UNIVERSE_SHA256,splits=splits,sources=sources,rows=row_files,label_version=LABEL_VERSION,
                         baseline=subing_range.VERSION,code_hashes=code_hashes)
         dataset_id = payload_hash(snapshot)
         dump(output/'snapshot.json',snapshot)
@@ -232,7 +242,7 @@ def run(output: Path, through: date):
         template = Path(__file__).with_suffix('.html').read_text()
         (output/'index.html').write_text(template.replace('__DATA__',json.dumps(public,ensure_ascii=False,allow_nan=False).replace('<','\\u003c')))
         dump(output/'run.json',dict(status='WAIT_LABEL_REVIEW' if not deficits else 'REVIEW_SAMPLES_INSUFFICIENT',
-            dataset_id=dataset_id,products=products,through=through,split=splits,
+            dataset_id=dataset_id,products=products,universe_sha256=UNIVERSE_SHA256,through=through,split=splits,
             label_version=LABEL_VERSION,baseline=subing_range.VERSION,samples=len(selected),deficits=deficits,
             coverage=dict(Counter(r['status'] for r in reports)),elapsed_seconds=round(monotonic()-start_clock,2),
             training_status='NOT_STARTED_WAIT_LABEL_REVIEW',production_writes=False))
