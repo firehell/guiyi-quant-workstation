@@ -135,7 +135,7 @@ export function readSimulationWorkspace(signal: AbortSignal, account?: string, b
 }
 
 const accountStatuses: Record<string, string> = {
-  QUERY_RETRY: '查询重试', RECONNECTING: '重新连接', MANUAL_REQUIRED: '等待人工处理',
+  ARCHIVED: '已归档', QUERY_RETRY: '查询重试', RECONNECTING: '重新连接', MANUAL_REQUIRED: '等待人工处理',
   WAITING_SESSION: '休市等待', RECONCILING: '重新对账',
   REGISTERED: '已登记，等待读回',
   CONNECTING: '正在连接',

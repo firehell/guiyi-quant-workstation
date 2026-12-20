@@ -415,7 +415,7 @@ Newow与SuBing forward共用MDS发布边界：Session完成不等于Canonical已
 
 组件版本由 `services/quant-api/app/market_version.py` 声明，保留 `market-foundation/vX.Y.Z` 形式的 annotated tag。
 联合发布时在未启用的应用发布树内运行 `bash scripts/ops/macos/build-market-foundation.sh --data-only`。
-构建先核对应用与行情两个 tag 均指向该树的提交，再安装独立行情环境并校验分钟接入模块。
+构建核对应用标签及行情来源。行情升版时两者指向同一提交。沿用已发布行情时，核对标签祖先、行情源码、依赖和 Core，进程绑定当次应用标签与提交，组件清单保留原行情标签。
 不创建行情专用发布树，也不在运行中的树内覆盖环境。制品位于 `services/market-foundation/.venv`，其中
 `market-artifacts/build.json` 提供精确提交、Market 锁和 Core wheel 摘要。
 工作站清单引用实际候选构建输出。采用前对所有受影响且启用的 Market 服务检查环境，

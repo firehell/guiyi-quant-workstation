@@ -1,3 +1,9 @@
+## 2026-12-20 12:38｜工作站 v2.0.109 退役 JM SimNow，完整发布自动收尾
+
+- [v2.0.109](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.109) 经 [#820](https://github.com/firehell/guiyi-quant-workstation/pull/820) 合入 `13ea97933e`。七项服务第 185 代与两项 Paper 共用正式发布树，行情基础 v0.2.41 沿用独立环境、原 Redis 和 43 品种进度。完整本机发布命令验证交接后自动移除了 v2.0.108，清理后复核了运行身份、81 份 Web 文件、四个副图及历史回看。
+- JM 共享 SimNow 已停用并卸载，12 月 21 日 08:45 自动核账已取消。启动配置和核账文件已归档，原账本 914 条事件和 3,148 份样本读回不变，保留人工锁定、历史查询和通用交易能力。未登录柜台或报单。
+- 火天大有本地 Paper A、B 保留 1、2 笔持仓，等待日盘。苏冰 Paper 沿用原账本，仍等待执行事实。新版本自然开盘、盘后与周审计待观察。
+
 ## 2026-12-20 11:30｜工作站 v2.0.108 统一正式发布树
 
 - [v2.0.108](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.108) 经 [#819](https://github.com/firehell/guiyi-quant-workstation/pull/819) 合入 `6678adcf40`。七项服务第 184 代共用应用发布树，行情基础 v0.2.40 保留独立锁和解释器。四项常驻就绪、三项定时已加载。43 品种沿用原 Redis 和消费进度，81 份线上 Web 文件、四组副图及历史回看已核验。

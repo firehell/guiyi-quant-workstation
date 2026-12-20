@@ -20,7 +20,6 @@ SUBING_PAPER_LABEL = "com.guiyi.quant-subing-paper"
 MARKET_TARGET_REDIS_LABEL = "com.guiyi.quant-market-target-redis"
 MARKET_MINUTE_REDIS_LABEL = "com.guiyi.quant-market-minute-redis"
 SIMULATION_OBSERVER_LABEL = "com.guiyi.quant-simulation-observer"
-SIMNOW_JM_SHARED_LABEL = "com.guiyi.quant-simnow-jm-shared"
 SHARED_FORWARD_LABEL = "com.guiyi.quant-shared-local-forward"
 HTDY_FORWARD_LABEL = "com.guiyi.quant-htdy-local-forward"
 _RELEASE_LAUNCHD_LABEL = re.compile(
@@ -33,7 +32,7 @@ _RELEASE_LAUNCHD_LABEL = re.compile(
 def is_known_launchd_label(label: str) -> bool:
     return label in (
         SUBING_DEVELOPMENT_LABEL, SUBING_PAPER_LABEL, MARKET_TARGET_REDIS_LABEL,
-        MARKET_MINUTE_REDIS_LABEL, SIMULATION_OBSERVER_LABEL, SIMNOW_JM_SHARED_LABEL, HTDY_FORWARD_LABEL,
+        MARKET_MINUTE_REDIS_LABEL, SIMULATION_OBSERVER_LABEL, HTDY_FORWARD_LABEL,
         SHARED_FORWARD_LABEL,
     ) or (
         _RELEASE_LAUNCHD_LABEL.fullmatch(label) is not None

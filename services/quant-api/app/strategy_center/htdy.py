@@ -1,17 +1,17 @@
-"""HTDY observation identity and read-only SimNow binding evidence."""
+"""HTDY observation identity and local Paper heartbeat."""
 
 from hashlib import sha256
 import json
-import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from app.simulation_center.store import read_workstation
+from app.runtime_handover import runtime_directory
+from app.simulation_center.htdy_forward_store import identity, safe_file
 from guiyi_quant.htdy_execution import FORMULA_VERSION, POLICY_VERSION
 
 from .reads import projection, version
 
-SOURCE = "SimNow VeighNa account evidence"
-_STRATEGY_ID = "htdy_60m"
+SOURCE = "HTDY local Paper"
 
 
 def overview():
@@ -29,27 +29,21 @@ def overview():
 
 
 def _account_evidence():
-    dsn = os.getenv("GUIYI_SIMULATION_READER_DSN")
-    if not dsn:
+    root = runtime_directory() / "htdy-forward/accounts"
+    if not root.exists():
         return projection(SOURCE, "NOT_CONFIGURED")
-    view = read_workstation(dsn, None, None)
-    accounts = [
-        row for row in view["accounts"]
-        if (row["deployment"] or {}).get("strategy_id") == _STRATEGY_ID
-        or _STRATEGY_ID in row.get("pilot", {}).get("strategies", [])
-    ]
-    if not accounts:
-        return projection(SOURCE, "NOT_OBSERVED", diagnostic="HTDY_SIMNOW_BINDING_MISSING",
-                          observers=[{"alias": a["alias"], "status": a["status"]} for a in view["accounts"]])
-    if all(row["status"] == "WAITING_SESSION" and row.get("pilot", {}).get("current")
-           and row["observed_at"] is not None for row in accounts):
-        return projection(SOURCE, "WAITING_SESSION", source_as_of=max(row["observed_at"] for row in accounts),
-                          accounts=accounts)
-    observed = [row["observed_at"] for row in accounts
-                if row["status"] == "OBSERVING" and row["observed_at"] is not None
-                and (not row.get("pilot") or row["pilot"]["status"] == "RUNNING")]
-    status = "AVAILABLE" if observed else "STALE" if all(row["status"] == "STALE" for row in accounts) else "UNVERIFIED"
-    return projection(SOURCE, status, source_as_of=max(observed, default=None), accounts=accounts)
+    profile = identity(root)
+    hb = json.loads(safe_file(root / "heartbeat.json").read_bytes())
+    at = datetime.fromisoformat(hb["at"])
+    if (hb["id"] != profile["id"] or hb["activated_revision"] != profile["revision"]
+            or set(hb["execution_policies"]) != {"A", "B"} or profile["policy"]["auto_order"] is not False):
+        return projection(SOURCE, "UNVERIFIED", diagnostic="HTDY_PAPER_IDENTITY_MISMATCH")
+    status = {"RUNNING": "AVAILABLE", "RUNNING_WAITING_DAY_SESSION": "WAITING_SESSION",
+              "SETTLED": "WAITING_SESSION"}.get(hb["status"], "UNVERIFIED")
+    if not timedelta(0) <= datetime.now(UTC) - at < timedelta(seconds=90):
+        status = "STALE"
+    return projection(SOURCE, status, source_as_of=at, paper_groups=["A", "B"],
+                      diagnostic=hb["status"] if status == "UNVERIFIED" else None)
 
 
 def runtime():

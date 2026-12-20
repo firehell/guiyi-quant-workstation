@@ -24,7 +24,13 @@ if directory.name != "release-" + application_tag:
     raise SystemExit("MARKET_BUILD_RELEASE_DIRECTORY_REQUIRED")
 commit = _git(root, "rev-parse", "HEAD")
 verify_release(root, application_tag, commit)
-verify_release(root, tag, commit)
+component = _git(root, "rev-parse", f"refs/tags/{tag}^{{commit}}")
+if component == commit:
+    verify_release(root, tag, commit)
+else:
+    from app.runtime_market_environment import inherited_market_source
+    if not inherited_market_source(root, tag, component):
+        raise SystemExit("MARKET_BUILD_SOURCE_DRIFT")
 registry = read_bindings()
 if registry and any(Path(binding.root) == root for binding in registry.services.values()):
     raise SystemExit("MARKET_BUILD_ACTIVE_RELEASE")

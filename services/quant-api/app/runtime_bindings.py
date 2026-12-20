@@ -347,8 +347,8 @@ def _owners(path: str) -> frozenset[str]:
     return ALL
 
 
-def _tracked(root: Path) -> dict[str, str]:
-    return {line.split("\t", 1)[1]: line.split()[2] for line in _git(root, "ls-tree", "-r", "HEAD").splitlines()}
+def _tracked(root: Path, revision: str = "HEAD") -> dict[str, str]:
+    return {line.split("\t", 1)[1]: line.split()[2] for line in _git(root, "ls-tree", "-r", revision).splitlines()}
 
 
 def _digest(files: dict[str, str]) -> str:

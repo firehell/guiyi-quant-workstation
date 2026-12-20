@@ -20,7 +20,7 @@ const tabs = [
   ['risk', '风控'], ['evidence', '账户证据'],
 ] as const
 const statuses: Record<string, string> = {
-  QUERY_RETRY: '查询重试', RECONNECTING: '重新连接', MANUAL_REQUIRED: '等待人工处理',
+  ARCHIVED: '已归档', QUERY_RETRY: '查询重试', RECONNECTING: '重新连接', MANUAL_REQUIRED: '等待人工处理',
   WAITING_SESSION: '休市等待',
   REGISTERED: '已登记', CONNECTING: '连接中', RECONCILING: '对账中', OBSERVING: '账户观察',
   DISCONNECTED: '连接中断', READBACK_FAILED: '对账失败', OBSERVER_FAILED: '进程故障', STOPPED: '已停止',
@@ -84,6 +84,7 @@ const snapshotStatus = computed(() => {
   if (error.value) return hasSnapshot ? '刷新失败，显示上次快照' : '账户快照读取失败'
   if (loading.value) return hasSnapshot ? '正在刷新，显示上次快照' : '正在读取账户快照'
   if (!hasSnapshot) return '尚无完整柜台读回'
+  if (selected.value?.status === 'ARCHIVED') return '已退役，仅展示历史柜台快照'
   if (selected.value?.status === 'WAITING_SESSION') return '休市等待，显示收盘时的柜台快照'
   if (selected.value?.status === 'STALE') return '读回已过期，显示最后完整读回'
   if (selected.value?.status !== 'OBSERVING') return '最新柜台状态待确认，显示最后完整读回'
@@ -311,7 +312,7 @@ onScopeDispose(() => evidenceRequest?.abort())
     <p v-else-if="loading && !workspace" role="status">正在读取账户证据…</p>
     <p v-else-if="workspace?.status === 'NOT_CONFIGURED'" class="sim-warning" role="status">尚未配置 SimNow 账户读回。</p>
     <p v-else-if="workspace && !selected" class="sim-panel" role="status">暂无已登记的 SimNow 账户。</p>
-    <p v-if="failure" :class="failureActive ? 'sim-warning' : 'sim-line'" role="status">
+    <p v-if="failure && selected?.status !== 'ARCHIVED'" :class="failureActive ? 'sim-warning' : 'sim-line'" role="status">
       {{ failureActive ? '当前故障' : '历史故障' }} {{ formatBeijingInstant(failure.failed_at, true) }}
       · {{ simulationFailureLabel(failure.reason) }} · 连接代次 {{ failure.generation }}
       <span v-if="failure.section"> · {{ sections[failure.section] ?? failure.section }}</span>
@@ -324,11 +325,12 @@ onScopeDispose(() => evidenceRequest?.abort())
       <span v-if="failureActive && failure.unresolved_order"> · 委托待核对，暂停报单</span>
       <span v-if="failure.recovered_at"> · 已恢复 {{ formatBeijingInstant(failure.recovered_at, true) }}</span>
     </p>
-    <section v-if="selected?.pilot && (view === 'overview' || view === 'deployments')" class="sim-panel" aria-label="共享仿真进度">
+    <section v-if="selected?.pilot && (view === 'overview' || view === 'deployments')" class="sim-panel" aria-label="共享仿真历史">
       <div class="sim-line">
         <strong>{{ selected.pilot.contract }} · {{ pilotLabel(selected.pilot.status) }}</strong>
         <span v-if="selected.pilot.owner">仓位归属 {{ strategyLabel(selected.pilot.owner) }}</span>
-        <span v-if="selected.pilot.status !== 'RUNNING' || !selected.pilot.current">暂停报单</span>
+        <span v-if="selected.status === 'ARCHIVED'">历史记录</span>
+        <span v-else-if="selected.pilot.status !== 'RUNNING' || !selected.pilot.current">暂停报单</span>
         <span v-else-if="selected.pilot.day_locked">日亏限制，暂停开仓</span>
       </div>
       <div v-for="key in selected.pilot.strategies" :key="key" class="sim-line">
@@ -338,7 +340,7 @@ onScopeDispose(() => evidenceRequest?.abort())
           · {{ evaluations[key].actions.map(a => actionNames[a] ?? a).join('、') || '无新动作' }}
           <span v-if="!evaluations[key].reconciled">仅行情观察</span>
         </template>
-        <span v-else>等待已完成行情评估</span>
+        <span v-else>暂无历史评估</span>
       </div>
     </section>
     <template v-if="selected">
