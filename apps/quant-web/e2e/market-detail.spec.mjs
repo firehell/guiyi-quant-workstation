@@ -522,12 +522,12 @@ async function seedFreeEmaPreferences(page, optionalEmaIndicators = []) {
   }, optionalEmaIndicators)
 }
 
-async function trackEma21Paths(page) {
-  await page.addInitScript(() => {
+async function trackStudyPaths(page, colors = ['#e6b963']) {
+  await page.addInitScript(colors => {
     const proto = CanvasRenderingContext2D.prototype
     const { beginPath, lineTo, stroke } = proto
     const paths = new WeakMap()
-    window.ema21Strokes = new Map()
+    window.studyStrokes = new Map(colors.map(color => [color, new Map()]))
     proto.beginPath = function () {
       paths.set(this, [])
       return beginPath.call(this)
@@ -538,16 +538,14 @@ async function trackEma21Paths(page) {
     }
     proto.stroke = function (...args) {
       const path = paths.get(this)
-      if (this.strokeStyle === '#e6b963' && path?.length) {
-        window.ema21Strokes.set(path[0], path.length)
-      }
+      if (path?.length) window.studyStrokes.get(this.strokeStyle)?.set(path[0], path.length)
       return stroke.apply(this, args)
     }
-  })
+  }, colors)
+  return () => page.evaluate(() => [...window.studyStrokes.values()].map(paths => [...paths.values()]))
 }
 
-test('Free EMA21 joins adjacent valid points across a contract price gap', async ({ page }) => {
-  await seedFreeEmaPreferences(page, ['ema_21'])
+async function mockContractRoll(page) {
   const groups = ['JM2601', 'JM2605'].map((contract, i) => {
     const day = i ? '2026-09-03' : '2026-09-02'
     return [0, 1, 2].map(j => {
@@ -561,6 +559,35 @@ test('Free EMA21 joins adjacent valid points across a contract price gap', async
   }))
   await mockMarketDetail(page, { barsPage: ({ url }) => url.searchParams.get('frequency') === '15m'
     ? { bars, resolvedContractSegments } : undefined })
+  return { bars, groups }
+}
+
+test('HTDY joins all three lines across a roll without horizontal last-price lines', async ({ page }) => {
+  await mockContractRoll(page)
+  const strokes = await trackStudyPaths(page, ['#60c9b4', '#74cce7', '#ebad62'])
+  await page.goto(freeJm.replace('view=free', 'view=htdy'))
+  // Six samples per channel, five edges including the roll, no extra price lines.
+  await expect.poll(strokes).toEqual([[5], [5], [5]])
+
+  const replaceWindow = change => page.getByTestId('kline-shell').evaluate((node, change) => {
+    const chart = node.__vueParentComponent
+    const bars = chart.props.bars.map((bar, index) => ({
+      ...bar, physicalContract: 'JM2601',
+      calculationSegmentId: change === 'reset' && index >= 3 ? 'second' : 'first',
+      confirmed: !(change === 'preview' && index === 2),
+    }))
+    window.studyStrokes.forEach(paths => paths.clear())
+    chart.exposed.replaceBars(bars)
+  }, change)
+  await replaceWindow('reset')
+  await expect.poll(strokes).toEqual([[2, 2], [2, 2], [2, 2]])
+  await replaceWindow('preview')
+  await expect.poll(strokes).toEqual([[1, 2], [1, 2], [1, 2]])
+})
+
+test('Free EMA21 joins adjacent valid points across a contract price gap', async ({ page }) => {
+  await seedFreeEmaPreferences(page, ['ema_21'])
+  const { bars, groups } = await mockContractRoll(page)
   await page.route('**/api/v1/market/indicators/chart-window?**', route => {
     const studies = new URL(route.request().url()).searchParams.get('studies')
     const wire = chartStudyWire(bars, studies)
@@ -573,10 +600,10 @@ test('Free EMA21 joins adjacent valid points across a contract price gap', async
     })
     return route.fulfill({ json: wire })
   })
-  await trackEma21Paths(page)
+  const strokes = await trackStudyPaths(page)
   await page.goto(freeJm)
   // Six points on one path need five edges, including one across the roll.
-  await expect.poll(() => page.evaluate(() => [...window.ema21Strokes.values()])).toEqual([5])
+  await expect.poll(strokes).toEqual([[5]])
 })
 
 test('EMA21 draws the valid runs separately across a warm-up gap', async ({ page }) => {
@@ -590,13 +617,13 @@ test('EMA21 draws the valid runs separately across a warm-up gap', async ({ page
         ? { status: 'WARMING', values: null, diagnostic: 'LOOKBACK_REQUIRED' }
         : { status: 'READY', values: { value: bar.close }, diagnostic: null }) })
   })
-  await trackEma21Paths(page)
+  const strokes = await trackStudyPaths(page)
   await page.goto(freeJm)
   const ema21 = page.getByRole('group', { name: '主图指标' }).getByRole('button', { name: /EMA21/ })
   await expect(ema21).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId('kline-shell')).toHaveCSS('background-color', 'rgb(16, 23, 32)')
   // Each painted path contains one edge. A single path across the gap has three.
-  await expect.poll(() => page.evaluate(() => [...window.ema21Strokes.values()])).toEqual([1, 1])
+  await expect.poll(strokes).toEqual([[1, 1]])
 })
 
 test('Free restores enabled EMA preferences after reload', async ({ page }) => {

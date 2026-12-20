@@ -1246,30 +1246,36 @@ function writeStudyPoints(series: ISeriesApi<'Line'> | ISeriesApi<'Histogram'>, 
   plottedStudyData.set(series, data)
 }
 
+function breakHtdyLine(previous: BarData, current: BarData): boolean {
+  if (previous.physicalContract === current.physicalContract) {
+    return previous.calculationSegmentId !== current.calculationSegmentId
+  }
+  // Join a known roll visually. Values and observations still restart per owner.
+  return props.seriesKind !== 'actual_dominant' || !previous.physicalContract || !current.physicalContract
+    || !previous.calculationSegmentId || !current.calculationSegmentId
+}
+
 // Native lines skip whitespace rows and still connect the values on either side.
 function studyLineSegments(
-  points: readonly KlineValuePoint[], boundary: 'missing' | 'contract' | 'calculation',
+  points: readonly KlineValuePoint[], breakBetween?: (previous: BarData, current: BarData) => boolean,
 ): SingleValueData<Time>[][] {
   if (!points.length) return []
   const byTime = new Map(points.map(point => [point.time, point.value]))
   const segments: SingleValueData<Time>[][] = []
   let segment: SingleValueData<Time>[] | undefined
-  let previousContract: BarData['physicalContract']
-  let previousCalculation: BarData['calculationSegmentId']
+  let previous: BarData | undefined
   for (const bar of renderedBars) {
     const value = byTime.get(bar.time)
     if (value == null || !Number.isFinite(value)) {
       segment = undefined
       continue
     }
-    if (!segment || (boundary !== 'missing' && previousContract !== bar.physicalContract)
-      || (boundary === 'calculation' && previousCalculation !== bar.calculationSegmentId)) {
+    if (!segment || (previous && breakBetween?.(previous, bar))) {
       segment = []
       segments.push(segment)
     }
     segment.push({ time: chartTime(bar), value })
-    previousContract = bar.physicalContract
-    previousCalculation = bar.calculationSegmentId
+    previous = bar
   }
   return segments
 }
@@ -1296,7 +1302,7 @@ function renderStudyData(theme: ReturnType<typeof resolveChartTheme>) {
     const written = host.renderLayer(indicator, indicator, 'main', 'line', layer => {
       // Connect adjacent Free EMA samples visually. Each value keeps its own contract's calculation.
       const joinRoll = props.chartProfile === 'free' && props.seriesKind === 'actual_dominant' && !referenceSeries
-      const segments = studyLineSegments(points, joinRoll ? 'missing' : 'contract')
+      const segments = studyLineSegments(points, joinRoll ? undefined : (a, b) => a.physicalContract !== b.physicalContract)
       const lines = emaLines[indicator] ??= []
       for (const series of lines.splice(segments.length)) layer.remove(series)
       const style = { color: emaColors[indicator], lineWidth: indicator === 'ema_21' ? 2 as const : 1 as const,
@@ -1586,12 +1592,12 @@ function writeMarkersAndMacd(theme: ReturnType<typeof resolveChartTheme>): void 
       let cutoff: string | null = null
       for (const key of ['zk1', 'zd1', 'zd2'] as const) {
         const points = derivedData.htdy?.[key] ?? []
-        const segments = studyLineSegments(points, 'calculation')
+        const segments = studyLineSegments(points, breakHtdyLine)
         const lines = htdyLines[key]
         for (const series of lines.splice(segments.length)) layer.remove(series)
         segments.forEach((data, index) => {
           const series = lines[index] ??= layer.line({ color: colors[key], lineWidth: 2,
-            lineStyle: key === 'zd1' ? 2 : 0, lastValueVisible: false })
+            lineStyle: key === 'zd1' ? 2 : 0, lastValueVisible: false, priceLineVisible: false })
           series.applyOptions({ color: colors[key] })
           writeStudyPoints(series, data)
         })
