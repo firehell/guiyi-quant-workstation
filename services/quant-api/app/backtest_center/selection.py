@@ -422,14 +422,16 @@ def load_selection_plan(selection: BacktestSelection, *, checkpointed: bool = Fa
             replay_index = os.getenv("GUIYI_BACKTEST_RANK1_REPLAY_SHA256")
             if selection.product in CFFEX_INDEX_PRODUCTS:
                 replay_directory = os.getenv("GUIYI_BACKTEST_CFFEX_RANK1_REPLAY_DIR")
-                replay_index = approved_index_digest(Path(replay_directory)) if replay_directory else None
+                replay_index = None
             replay_rows = None
 
             def replay_for_day(day):
                 nonlocal replay_rows
                 if replay_rows is None and (replay_directory is not None or replay_index is not None):
-                    replay_rows = read_approved_reconstructions(Path(replay_directory or ""), replay_index or "",
-                                                               selection.product)
+                    directory = Path(replay_directory or "")
+                    checksum = (approved_index_digest(directory) if selection.product in CFFEX_INDEX_PRODUCTS
+                                else replay_index or "")
+                    replay_rows = read_approved_reconstructions(directory, checksum, selection.product)
                 return replay_rows.get(day) if replay_rows is not None else None
 
             return resolve_selection(selection, market, [(row.trade_date, row.contract) for row in rows],

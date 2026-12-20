@@ -94,3 +94,18 @@ def test_cffex_expiry_filter_keeps_complete_prior_facts_in_identity(tmp_path):
     source.write_text(json.dumps(data))
     with pytest.raises(ValueError, match='BACKTEST_RANK1_REPLAY_INVALID'):
         read_reconstructions(source, 'ic', policy=CFFEX_REPLAY_POLICY)
+
+
+def test_cffex_directory_requires_reviewed_content_and_rechecks_before_read(tmp_path, monkeypatch):
+    from app.backtest_center import rank1_replay
+
+    index = tmp_path / REPLAY_INDEX
+    index.write_text(json.dumps({"policy": rank1_replay.CFFEX_REPLAY_POLICY, "products": {}}))
+    with pytest.raises(ValueError, match="BACKTEST_RANK1_REPLAY_INVALID"):
+        rank1_replay.approved_index_digest(tmp_path)
+    checksum = sha256(index.read_bytes()).hexdigest()
+    monkeypatch.setattr(rank1_replay, "_CFFEX_INDEX_PINS", frozenset({checksum}))
+    assert rank1_replay.approved_index_digest(tmp_path) == checksum
+    index.write_bytes(index.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="BACKTEST_RANK1_REPLAY_INVALID"):
+        read_approved_reconstructions(tmp_path, checksum, "ic")

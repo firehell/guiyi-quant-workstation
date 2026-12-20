@@ -906,9 +906,9 @@ class DatedCosts:
             historical = cls.read_historical_costs(path, contract, required)
             # CFFEX stock index futures use size 1–10 for market orders and
             # cap speculative daily opening per contract at 500 lots.
-            slots = 240 // int(signal_frequency[:-1]) if signal_frequency in GUIDED_INTRADAY_PERIODS else 0
-            if not slots:
+            if signal_frequency not in GUIDED_INTRADAY_PERIODS or not verified_sessions:
                 raise BacktestError("PLUS_CFFEX_TERMS_UNVERIFIED")
+            slots = _verified_daily_opening_slots(historical.rows, verified_sessions, 240, signal_frequency)
             archived = historical.historical_costs.rows
             for day, row in archived.items():
                 policy = ("cffex_fixed_cny1_per_order_message_v1" if day < cffex_reporting.TIERED_FROM
@@ -919,7 +919,7 @@ class DatedCosts:
             bounds = {day: (1, 1, 10) for day in required}
             return replace(historical, minimum_market_bounds=bounds,
                            opening_budget=OpeningBudget(cffex_reporting.OPENING_LIMIT_POLICY,
-                                                        {day: (slots, 500) for day in required}))
+                                                        {day: (slots[day], 500) for day in required}))
         ao_launch = (contract == ao_listing.CONTRACT and required and path and path.name == "index.json"
                      and all(ao_listing.FIRST_DAY <= day.isoformat() <= ao_listing.LAST_DAY for day in required))
         # Keep the existing one-lot market-price profile available to callers without a dated Session.
