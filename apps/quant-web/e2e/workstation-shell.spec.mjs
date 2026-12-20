@@ -22,6 +22,36 @@ async function mockSources(page, readRuntime) {
     return route.fulfill({ status: 503, json: {} })
   })
 }
+test('system services keeps API and Web alerts and deployment details outside the service table', async ({ page }) => {
+  const services = {
+    api: { status: 'matched', process_state: 'running', runtime_commit: 'fixture-sha' },
+    web: { status: 'matched', process_state: 'running', runtime_tag: 'fixture-web' },
+    live_market: { status: 'matched', process_state: 'running' },
+  }
+  await mockSources(page, route => route.fulfill({ json: {
+    status: 'ok', generated_at: '2026-12-20T07:00:00Z',
+    components: { live_market: { status: 'ok' } }, runtime_identity: { status: services.api.status, services },
+  } }))
+  await page.goto('/system#runtime')
+  const table = page.getByRole('table', { name: '服务运行情况' })
+  const summary = page.getByLabel('系统摘要')
+  const alert = page.locator('#runtime').getByRole('alert')
+  await expect(table.getByRole('rowheader')).toHaveText(['盘中行情 Runtime'])
+  await expect(summary.getByText('0', { exact: true })).toBeVisible()
+  await expect(alert).toHaveCount(0)
+  services.api = { status: 'mismatch', error_type: 'runtime_identity_mismatch', runtime_commit: 'fixture-sha' }
+  services.web.process_state = 'unloaded'
+  await page.getByRole('button', { name: '刷新读回' }).click()
+  await expect(summary.getByText('2', { exact: true })).toBeVisible()
+  await expect(alert).toContainText(/Quant API.*身份不一致/)
+  await expect(alert).toContainText(/工作台 Web.*未加载/)
+  await expect(table.getByRole('rowheader')).toHaveText(['盘中行情 Runtime'])
+  await alert.getByRole('link', { name: '查看部署版本' }).click()
+  const deployments = page.getByRole('table', { name: 'Runtime 部署' })
+  await expect(deployments.getByRole('row', { name: /Quant API.*fixture-sha/ })).toBeVisible()
+  await expect(deployments.getByRole('row', { name: /工作台 Web.*fixture-web/ })).toBeVisible()
+})
+
 for (const [width, height] of [[1366, 768], [1440, 900], [1920, 1080]]) {
   test(`desktop navigates all eight areas and preserves a physical chart at ${width}`, async ({ page }) => {
     await mockSources(page)
@@ -67,9 +97,9 @@ for (const [width, height] of [[1366, 768], [1440, 900], [1920, 1080]]) {
     await expect(system.getByText('页面尚未接入')).toBeVisible()
     await expect(system.getByText('服务原始日志、操作审计、备份与恢复记录')).toBeVisible()
     await sections.getByRole('link', { name: '系统服务' }).click()
-    await system.getByLabel('Quant API 部署身份与诊断').click()
-    await expect(system.getByText('fixture-sha')).toBeVisible()
-    await expect(system.getByRole('row', { name: /Quant API.*业务待核验/ })).toBeVisible()
+    const table = system.getByRole('table', { name: '服务运行情况' })
+    await expect(table.getByText('盘中行情 Runtime')).toBeVisible()
+    await expect(table.getByText(/Quant API|工作台 Web/)).toHaveCount(0)
     await nav.getByRole('link', { name: '运行总览' }).click()
     const issue = page.getByRole('button', { name: /盘中行情.*live_heartbeat_stale/ })
     await issue.click()
@@ -587,7 +617,7 @@ test('verified SimNow break leaves exceptions and expires when the next session 
   await page.route('**/api/v1/simulations**', route => route.fulfill({ json: {
     source: 'SIMNOW_CTP', status: 'AVAILABLE', selected: 'trial-a',
     accounts: [{ alias: 'trial-a', status: waiting ? 'WAITING_SESSION' : 'STALE', status_at: at,
-      observed_at: at, pilot: { current: true, strategies: ['htdy_60m'] } }],
+      observed_at: at }],
     readback: { observed_at: at, account: { equity: '1000' }, positions: [], orders: [] }, equity: [], fills: [],
   } }))
   await page.goto('/workstation?view=strategy')
