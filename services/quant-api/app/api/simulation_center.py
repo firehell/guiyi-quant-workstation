@@ -10,6 +10,7 @@ import psycopg
 
 from app.simulation_center import SIMULATION_CENTER_VERSION
 from app.simulation_center.config import ACCOUNT_ALIAS
+from app.simulation_center.htdy_daily import read_comparison
 from app.simulation_center.htdy_paper import read_paper
 from app.simulation_center.readback import ReadbackError
 from app.simulation_center.store import SOURCE, read_workstation
@@ -38,6 +39,14 @@ def workstation(account: Alias = None, before: Cursor = None, days: Literal["5",
         raise HTTPException(404, detail={"code": "SIMULATION_ACCOUNT_NOT_FOUND"}) from None
     except psycopg.Error:
         raise HTTPException(503, detail={"code": "SIMULATION_READ_UNAVAILABLE"}) from None
+
+
+@router.get("/htdy-paper/FOUR644/comparison")
+def four_comparison():
+    try:
+        return {"version": SIMULATION_CENTER_VERSION, **read_comparison()}
+    except (OSError, sqlite3.Error, ArithmeticError, ValueError, TypeError, LookupError, AttributeError):
+        raise HTTPException(503, detail={"code": "HTDY_COMPARISON_UNVERIFIED"}) from None
 
 
 @router.get("/htdy-paper/{group}")

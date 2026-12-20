@@ -76,8 +76,12 @@ def events_from(result):
     return entries
 
 
-def rebuild(entries, slip):
+def rebuild(entries, slip, *, four=False):
     """Consume only the persisted physical fills and marks. Compare every native day."""
+    from guiyi_quant.htdy_paper import FOUR_CAPS
+    from guiyi_quant.htdy_paper.execution import slippage_cost
+
+    products = tuple(FOUR_CAPS) if four else PRODUCTS
     equity, positions, opened, ids = CAPITAL, {}, {}, set()
     previous, cursor = "", None
     for trading_day, event in entries:
@@ -102,13 +106,19 @@ def rebuild(entries, slip):
             signed = q["quantity"] * {"BUY": 1, "SELL": -1}[q["side"]]
             opening = q["position_effect"] == "OPEN"
             tick = execution_tick(p, date.fromisoformat(trading_day))
+            shift = tick * (slip if signed > 0 else -slip)
+            if four:
+                shift = D(0)
+                cost = slippage_cost(slip, tick, GUIDED_PRODUCTS[p].multiplier, abs(signed))
+                require(cost == D(q["execution_cost"]) and D(q["commission"]) + cost == D(q["fee"]),
+                        "PAPER_COST_DIVERGED")
             require(type(q["quantity"]) is int and q["quantity"] > 0 and D(q["fee"]) >= 0
                     and ((signed > 0) == (q["direction"] == "LONG")) == opening
                     and q["direction"] in ("LONG", "SHORT")
-                    and D(q["price"]) == D(q["reference_open"]) + tick * (slip if signed > 0 else -slip),
+                    and D(q["price"]) == D(q["reference_open"]) + shift,
                     "PAPER_FILL_MISMATCH")
             if opening:
-                require(q["role"] == "SIGNAL_OPEN" and abs(signed) == q["minimum"]
+                require(q["role"] == "SIGNAL_OPEN" and abs(signed) == (q["checked_size"] if four else q["minimum"])
                         and all(product(k) != p for k in positions), "PAPER_STACK_OR_BAD_SIZE")
                 positions[c], opened[c] = signed, trading_day
             else:
@@ -122,8 +132,8 @@ def rebuild(entries, slip):
         cursor = settled_at
         account = d["after"]
         checked, margin = set(), D(0)
-        require(set(d["marks"]) == set(PRODUCTS), "PAPER_SCOPE_MISMATCH")
-        for p in PRODUCTS:
+        require(set(d["marks"]) == set(products), "PAPER_SCOPE_MISMATCH")
+        for p in products:
             original = d["marks"][p]
             marks = deepcopy(original)
             multiplier = GUIDED_PRODUCTS[p].multiplier
