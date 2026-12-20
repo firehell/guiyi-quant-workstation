@@ -28,7 +28,7 @@ from app.market_data.storage import CanonicalMonthlyStore
 from app.private_settings import read_private_settings_content, runtime_dependency_settings
 from app.runtime_handover import runtime_directory
 from app.subing_model.pipeline import bar
-from guiyi_quant.htdy_paper import PRODUCTS, SHARED_PRODUCTS, ExecutionMinute, frequencies, product, require
+from guiyi_quant.htdy_paper import FOUR_CAPS, PRODUCTS, SHARED_PRODUCTS, ExecutionMinute, frequencies, product, require
 from scripts.research.htdy_paper_observe import observe
 
 
@@ -366,6 +366,12 @@ class Feed:
         return ExecutionMinute(terms.contract, day, end, event.confirmed_at, b.open, b.low, b.high,
                                b.volume, terms.limit_down, terms.limit_up, terms.tick, slip,
                                terms.multiplier, True, event.observation_id, terms.source_id)
+
+
+class FourFeed(Feed):
+    products = tuple(FOUR_CAPS)
+    routes = {f"live:bar:{p}:{f}": (p, f) for p in FOUR_CAPS for f in ("1m", "60m")}
+    synchronize = True
 
 
 class SharedFeed(Feed):

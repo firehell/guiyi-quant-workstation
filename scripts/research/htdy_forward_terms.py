@@ -37,7 +37,7 @@ from app.market_data.rqdata_adapter import RQDataClient, _records, _row_date
 from app.market_data.storage import CanonicalMonthlyStore
 from app.private_settings import load_private_execution_settings
 from app.runtime_handover import runtime_directory
-from guiyi_quant.htdy_paper import product, require
+from guiyi_quant.htdy_paper import FOUR_CAPS, product, require
 from guiyi_quant.htdy_paper.session import Terms
 from guiyi_quant.paper import FeeSchedule
 from scripts.research.subing_fact_capture import instrument_payload
@@ -50,6 +50,7 @@ from scripts.research.subing_model_facts import (
 
 VERSION = "htdy_forward_terms_v2"
 AS_OF = "htdy_local_minimum_czce_pending_v1"
+FOUR_AS_OF = "htdy_four644_czce_pending_v1"
 AS_OF_CONTRACTS = {"PK2703", "UR2703"}
 CONTROLS = ("OI2705", "TA2703")
 FEE_POLICY = "rqdata_observed_simulation_fee_v1"
@@ -181,6 +182,10 @@ def _bounds(c, day, values):
     if p in ("al", "zn"):
         require(minimum == 1 and upper is not None, "PAPER_LIMIT_ORDER_UNPROVEN")
         return 1, 500, SHFE_LIMIT
+    if p == "eb":
+        # Frozen local MarketOrder model, with the observed physical contract minimum.
+        require(day >= date(2026, 12, 21) and minimum <= 1000, "PAPER_EB_RULES_UNPROVEN")
+        return int(minimum), 1000, "htdy_four_eb_market_v1"
     if p == "jm":
         require(
             day >= date(2026, 12, 21) and c not in ("JM2509", "JM2601")
@@ -262,7 +267,12 @@ def _terms(data, *, exit_only=False):
             D(values["max_order_quantity"]) >= lo * data["opening_slots"],
             "PAPER_DAILY_OPEN_LIMIT_INSUFFICIENT",
         )
-    elif (data.get("opening_limit_evidence") or {}).get("source") == AS_OF:
+    elif p == "eb":
+        # An explicit null in the feed is the native study's EB scenario. It is
+        # not evidence of an unlimited exchange allowance or an absent field.
+        require("max_order_quantity" in values and data["opening_slots"] <= 10
+                and not data.get("opening_limit_evidence"), "PAPER_EB_RULES_UNPROVEN")
+    elif (data.get("opening_limit_evidence") or {}).get("source") in (AS_OF, FOUR_AS_OF):
         _verify_pending(data, lo)
     else:
         require(data.get("opening_limit_evidence"), "PAPER_DAILY_OPEN_LIMIT_MISSING")
@@ -292,7 +302,7 @@ def _terms(data, *, exit_only=False):
     known = datetime.fromisoformat(data["known"])
     require(datetime.fromisoformat(data["quote_at"]) <= known, "PAPER_QUOTE_CLOCK")
     policy = (data.get("opening_limit_evidence") or {}).get("source")
-    source = (AS_OF if policy == AS_OF else VERSION) + ":" + _digest(data)
+    source = (policy if policy in (AS_OF, FOUR_AS_OF) else VERSION) + ":" + _digest(data)
     parts = []
     for key in FIELDS[3:]:
         amount = D(values[key])
@@ -353,6 +363,20 @@ def load_terms(root: Path, day: date, contract: str, now: datetime) -> Terms:
         return _terms(_load(root, day, contract, now, "trading"))
     except Exception as exc:
         raise ValueError(_code(exc)) from None
+
+
+def load_four_terms(root, day, contract, now):
+    """Bound total possible openings including a carried intent at the dynamic cap."""
+    data = _load(root, day, contract, now, "trading")
+    terms = _terms(data)
+    cap = FOUR_CAPS[product(contract)] if terms.minimum == 1 else terms.minimum
+    daily = data["parameters"]["max_order_quantity"]
+    if (data.get("opening_limit_evidence") or {}).get("source") in (AS_OF, FOUR_AS_OF):
+        require(data["opening_limit_evidence"]["source"] == FOUR_AS_OF
+                and cap * data["opening_slots"] <= 24, "PAPER_CZCE_PENDING_UNPROVEN")
+    if daily is not None:
+        require(D(daily) >= data["opening_slots"] * cap, "PAPER_DAILY_OPEN_LIMIT_INSUFFICIENT")
+    return terms
 
 
 def load_previous_settlement(root: Path, day: date, contract: str, now: datetime) -> D:
@@ -696,7 +720,7 @@ def _witness(record, contract, day, known):
 
 def _verify_pending(data, minimum):
     # A bounded local simulation, never a dated exchange assertion. One deferred
-    # opening plus at most one minimum-size entry per 60m bucket (including tails).
+    # opening plus one entry per bucket, at the account cap in the FOUR profile.
     proof = data["opening_limit_evidence"]
     day = date.fromisoformat(data["day"])
     previous = date.fromisoformat(proof["previous"])
@@ -799,7 +823,7 @@ def limit_check(root, day, contract, now):
         return "NO_TRADING_TERMS"
     data = _load(root, day, contract, now, "trading")
     _terms(data)
-    if (data.get("opening_limit_evidence") or {}).get("source") != AS_OF:
+    if (data.get("opening_limit_evidence") or {}).get("source") not in (AS_OF, FOUR_AS_OF):
         return "LIMIT_DIRECT"
     if not (folder / f"{contract}-dated_limit.json").exists():
         return "LIMIT_PENDING"
@@ -990,7 +1014,7 @@ def refresh(
         return dict.fromkeys(contracts, "PAPER_WAITING_FIRST_SESSION")
     if kind == "closed":
         return dict.fromkeys(contracts, "PAPER_SETTLEMENT_PENDING")
-    if "jm" in contracts:
+    if "jm" in contracts or "eb" in contracts:
         # Friday night and Monday daytime can share a trade date. Use the
         # already verified schedule, without extra weekend calls or attempts.
         if now.astimezone(CST).date() > day:
@@ -1064,6 +1088,10 @@ def refresh(
                 params = tuple(raw) if isinstance(raw, (list, tuple)) else _records(raw)
                 observed = _observed_fees(client, set(pending.values()))
                 proofs = _intraday_limits(settings, day, pending, params, audit)
+                if set(contracts) == set(FOUR_CAPS):
+                    for c, proof in proofs.items():
+                        if proof.get("source") == AS_OF:
+                            proofs[c] = dict(proof, source=FOUR_AS_OF)
             results = {}
             for p, c in pending.items():
                 audit[p] = {}

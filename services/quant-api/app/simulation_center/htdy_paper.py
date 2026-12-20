@@ -6,7 +6,7 @@ from decimal import Decimal, localcontext
 import json
 
 from app.runtime_handover import runtime_directory
-from guiyi_quant.htdy_paper import CAPITAL, SHARED_LIMITS, frequencies, product, require
+from guiyi_quant.htdy_paper import CAPITAL, FOUR, SHARED_LIMITS, frequencies, product, require
 from guiyi_quant.htdy_paper.execution import LEGACY
 from guiyi_quant.htdy_paper.journal import journal
 from guiyi_quant.htdy_paper.local import _restore
@@ -115,9 +115,10 @@ def _intraday_example(db, entries, fills):
 
 def read_paper(group: str, before: int | None = None, *, include_example: bool = False):
     shared = group in SHARED_LIMITS
-    require(shared or group in GROUPS, "FORWARD_GROUP_INVALID")
-    root = runtime_directory() / ("shared-forward" if shared else "htdy-forward") / "accounts"
-    profile = identity(root, shared=shared)
+    four = group == FOUR
+    require(shared or four or group in GROUPS, "FORWARD_GROUP_INVALID")
+    root = runtime_directory() / ("htdy-four-forward" if four else "shared-forward" if shared else "htdy-forward") / "accounts"
+    profile = identity(root, shared=shared, four=four)
     book = books(root, profile)[group]
     state, entries = book.audit()
     fills = list(_fills(entries))

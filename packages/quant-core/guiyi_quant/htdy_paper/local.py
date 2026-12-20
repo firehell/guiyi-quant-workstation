@@ -8,9 +8,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from guiyi_quant.paper import FeeSchedule
-from . import VERSION, SHARED_LIMITS, JMObservation, Observation, ExecutionMinute, require
+from . import VERSION, FOUR, SHARED_LIMITS, JMObservation, Observation, ExecutionMinute, require
 from .journal import canonical, fingerprint, inspect, journal, private_parent
-from .session import Account, Terms
+from .session import Account, FourAccount, Terms
 from .execution import INDEPENDENT, LEGACY
 
 _FACTS = {cls.__name__: cls for cls in (FeeSchedule, Observation, JMObservation, ExecutionMinute, Terms)}
@@ -63,8 +63,9 @@ class LocalPaper:
 
     def __init__(self, path: Path, initial: Account, *, strict_existing: bool = False):
         require(type(strict_existing) is bool, "PAPER_PROFILE_INVALID")
-        execution = INDEPENDENT if initial.group in SHARED_LIMITS else LEGACY
-        require(initial == Account(initial.group, initial.activated, initial.margin_limit, initial.slippage,
+        model = FourAccount if initial.group == FOUR else Account
+        execution = INDEPENDENT if initial.group in (*SHARED_LIMITS, FOUR) else LEGACY
+        require(initial == model(initial.group, initial.activated, initial.margin_limit, initial.slippage,
                                    execution_policy=execution),
                 "PAPER_INITIAL_STATE_NOT_EMPTY")
         self.path = path

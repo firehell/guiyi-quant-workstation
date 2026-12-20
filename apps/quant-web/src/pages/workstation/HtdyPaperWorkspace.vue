@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { paperGroups, readHtdyPaper, type HtdyPaperAccount } from '@/api/simulationCenter'
+import { forwardGroups, readHtdyPaper, type HtdyPaperAccount } from '@/api/simulationCenter'
 import ReturnCurveSvg from '@/components/charts/ReturnCurveSvg.vue'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { returnCurveLayout } from '@/utils/returnCurveLayout'
@@ -11,7 +11,7 @@ const route = useRoute()
 const tabs = [['overview', '账户概览'], ['positions', '持仓'], ['fills', '成交'], ['performance', '绩效']] as const
 const labels = { INITIAL: '初始资金', SETTLEMENT: '账本日结', LEDGER: '账本余额', MINUTE: '分钟估算', MISSING: '估值待核验' }
 const effects = { open: '开仓', close_today: '平今', close: '平昨' }
-const group = computed(() => paperGroups.find(g => g === (route.query.account ?? 'A')))
+const group = computed(() => forwardGroups.find(g => g === (route.query.account ?? 'A')))
 const snapshot = shallowRef<HtdyPaperAccount>()
 const loading = ref(false)
 const failed = ref(false)
@@ -62,10 +62,11 @@ const curve = computed(() => returnCurveLayout(performance.value.map(row => ({
     <div class="sim-line">
       <strong>火天大有</strong>
       <nav class="sim-segments" aria-label="本地 Paper 账户">
-        <RouterLink v-for="id in paperGroups" :key="id" :to="{ query: { ...route.query, account: id } }"
-          :aria-current="group === id ? 'page' : undefined">{{ id }}</RouterLink>
+        <RouterLink v-for="id in forwardGroups" :key="id" :to="{ query: { ...route.query, account: id } }"
+          :aria-current="group === id ? 'page' : undefined">{{ id === 'FOUR644' ? '四品种 6/4/4' : id }}</RouterLink>
       </nav>
-      <small v-if="snapshot">{{ snapshot.frequencies.zn === '5m' ? '沪锌 5 分钟，其余 60 分钟' : '全部 60 分钟' }}</small>
+      <small v-if="group === 'FOUR644'">菜油、花生、尿素动态上限 6/4/4 手，苯乙烯按合约最低量。全部 60 分钟，独立前向验证。</small>
+      <small v-else-if="snapshot">{{ snapshot.frequencies.zn === '5m' ? '沪锌 5 分钟，其余 60 分钟' : '全部 60 分钟' }}</small>
       <RouterLink to="/research/statistics?view=product-matrix&amp;tab=paper">五组模拟复盘</RouterLink>
       <span class="sim-spacer"></span>
       <button type="button" :disabled="loading || !group" @click="refresh++">刷新</button>

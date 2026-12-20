@@ -8,11 +8,11 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal as D, localcontext
 
-from guiyi_quant.htdy_paper import CAPITAL, SHARED_LIMITS, frequencies, product, require
+from guiyi_quant.htdy_paper import CAPITAL, FOUR, FOUR_BRAKE, FOUR_CAPS, FOUR_MARGIN, FOUR_STEP, SHARED_LIMITS, frequencies, product, require
 from guiyi_quant.htdy_paper.execution import INDEPENDENT, LEGACY
 from guiyi_quant.htdy_paper.journal import canonical
 from guiyi_quant.htdy_paper.local import LocalPaper
-from guiyi_quant.htdy_paper.session import Account
+from guiyi_quant.htdy_paper.session import Account, FourAccount
 
 GROUPS = ("A", "B")
 PROFILE = dict(
@@ -44,6 +44,26 @@ SHARED_PROFILE = {
 }
 
 
+FOUR_PROFILE = {
+    **PROFILE,
+    "version": "htdy_four644_prefix32_v1",
+    "formula": "huotian_dayou_original_v0",
+    "frequencies": {FOUR: frequencies(FOUR)},
+    "directions": "both",
+    "execution_policy": INDEPENDENT,
+    "signal_delay_seconds": 2,
+    "opening_margin_fraction": str(FOUR_MARGIN),
+    "settled_step": str(FOUR_STEP),
+    "settled_brake": str(FOUR_BRAKE),
+    "caps_if_minimum_one": FOUR_CAPS,
+    "larger_minimum": "minimum_only",
+    "portfolio_guard": "none",
+    "reference_run": "574c210bb7f22735007926972133a1b496b6267d6319b2e21c476bfbcec96cef",
+    "archive_sha256": "05f08eab35b75728672fa408eb5b7ce288bc074811f1067b49e11237ad5f7b62",
+    "eb_daily_limit": "observed_numeric_or_frozen_null_model",
+}
+
+
 def stamp(t):
     return t.astimezone(UTC).isoformat(timespec="microseconds")
 
@@ -61,10 +81,11 @@ def safe_file(p):
     return p
 
 
-def identity(root, *, shared=False):
+def identity(root, *, shared=False, four=False):
+    require(not (shared and four), "FORWARD_PROFILE_MISMATCH")
     data = json.loads(safe_file(root / "profile.json").read_bytes())
     require(
-        data["policy"] in ((SHARED_PROFILE,) if shared else (PROFILE, ORIGINAL_PROFILE))
+        data["policy"] in ((FOUR_PROFILE,) if four else (SHARED_PROFILE,) if shared else (PROFILE, ORIGINAL_PROFILE))
         and re.fullmatch("[0-9a-f]{32}", data["id"]),
         "FORWARD_PROFILE_MISMATCH",
     )
@@ -73,6 +94,9 @@ def identity(root, *, shared=False):
 
 def books(root, profile):
     start = datetime.fromisoformat(profile["activated"])
+    if profile["policy"] == FOUR_PROFILE:
+        initial = FourAccount(FOUR, start, FOUR_MARGIN, 1, execution_policy=INDEPENDENT)
+        return {FOUR: LocalPaper(root / (FOUR + ".sqlite"), initial, strict_existing=True)}
     if profile["policy"] == SHARED_PROFILE:
         return {
             g: LocalPaper(
@@ -133,6 +157,8 @@ def summary(state, entries):
         )
         require(fees == commission + execution_cost, "FORWARD_COST_MISMATCH")
     return dict(
+        **({"previous_settlement": str(state.previous), "settled_peak": str(state.peak)}
+           if state.group == FOUR else {}),
         last_command_at=stamp(state.last_event) if state.last_event else None,
         daily_drawdown=str(dd),
         daily_equity={x["day"][1]: x["equity"][1] for x in daily},

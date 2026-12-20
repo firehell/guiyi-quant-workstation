@@ -64,3 +64,12 @@ services/quant-api/.venv/bin/python -m pytest -q tests/unit/htdy_paper
 services/quant-api/.venv/bin/python scripts/research/htdy_forward.py shared-probe
 services/quant-api/.venv/bin/python scripts/research/htdy_forward.py shared-status
 ```
+
+## 四品种独立前向 FOUR644
+
+此账户与 A、B 隔离。启动目录为 `~/Library/Application Support/GuiyiQuant/htdy-four-forward`，任务为 `com.guiyi.quant-htdy-four-forward`。独立工作树固定到建账提交，使用受版本锁定的工作站依赖。只允许首次在该树执行 `htdy_forward.py four-init`，以后用 `four-run` 续账、`four-status` 只读核对。停用时只卸载该用户任务，保留账户、行情水位与证明文件。无 Broker、外发、真实订单或旧账户迁移。
+
+- 基准是 `FOUR_PROFILE.reference_run` 的四品种单边一跳原件。初始现金 200000 元、空仓。EB、OI、PK、UR 均为原版双向 60 分钟末端 32 根，保留信号源、窗口摘要与实际接收时刻。最早可知延迟 2 秒，经下一完成分钟创建意图，使用其后的可执行实月分钟。平仓后重新检查反向开仓。迟到、漏线、费用和换月差异保留，不补历史委托。激活前已开始的首日不计完整样本。
+- 新开仓按上日结算净增每满 30000 元加一手，OI、PK、UR 分别封顶 6、4、4。自结算高点回撤达到 2% 恢复基础量。EB 或最低量大于一手时只申请当期最低量。40% 预计保证金检查含同刻已经受理的开仓，另验保守现金预占。持仓期间不追加，无四品种强平触发器。
+- EB 沿用原研究的市价单上限模型。仅在当日参数明确提供最低量及最大量字段时处理，空最大量属于冻结模拟假设，不能证明交易所无限额。PK2703、UR2703 若使用待核对证明，四品种单独标记 `htdy_four644_czce_pending_v1`，最多六次机会、每次至多四手，日后双表未核实则不计有效日。其它未覆盖的新合约规则缺失时停止受影响腿。所有当日费率和每日结算核对沿用上述规则。
+- 开发树执行 `services/quant-api/.venv/bin/python scripts/run_research.py scripts/research/htdy_four_compare.py` 只读核对基准原件的手数、成本和逐日账本。命令末尾追加回测中心同起点、同日历、同策略的独立前向 Run 压缩文件，可比较逐笔实月、方向、数量、分钟、价格、手续费、滑点和逐日权益、保证金。首日不完整会单列。没有新成交不判一致。成交对齐仍需单独按端点和窗口复核无交易信号、迟到和拒单。禁止拿历史回放填充前向账本。

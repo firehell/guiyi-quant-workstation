@@ -542,3 +542,23 @@ def test_shared_jm_roll_close_only_and_settlement_rate_identity(jm_site):
     m._publish(s.root / str(s.day) / (s.contract + "-margin.json"), data)
     assert m.load_settlement_margin(s.root, s.day, s.contract, s.clock[0], 4) == D("0.14")
     assert m.load_settlement_margin(s.root, s.day, s.contract, s.clock[0], -4) == D("0.15")
+
+
+def test_four_eb_first_known_capture_minimum_and_missing_field(site, monkeypatch):
+    day = date(2026, 12, 21)
+    at = datetime(2026, 12, 21, 9, 2, tzinfo=m.CST)
+    windows = (Obj(start=at.replace(minute=0), end=at.replace(hour=15, minute=0)),)
+    site.clock[0] = at
+    site.client.api.instruments = lambda c: Obj(order_book_id=c, tick_size=1, contract_multiplier=5)
+    site.params.update(order_book_id="EB2701", trading_date=str(day), min_order_quantity="8",
+                       max_order_quantity=None)
+    site.observed.update(order_book_id="EB2701")
+    site.quote.order_book_id = "EB2701"
+    site.quote.datetime = at
+    monkeypatch.setattr(m, "_metadata", lambda *_: {"eb": windows})
+    clocks = {"eb": [at + timedelta(minutes=1)]}
+    assert m.refresh(site.root, day, {"eb": "EB2701"}, at, clocks=clocks)["eb"] == "READY"
+    assert m.load_four_terms(site.root, day, "EB2701", at).minimum == 8
+    del site.params["max_order_quantity"]
+    with pytest.raises(ValueError, match="FIELD_MISSING"):
+        m._trading(site.client, "EB2701", day, windows, [site.params], {}, None, None)

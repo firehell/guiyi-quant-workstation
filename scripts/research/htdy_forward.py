@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 from app.market_data.observation_stream import FORWARD_MAX_DELAY
 from app.runtime_handover import runtime_directory
 from app.simulation_center.htdy_forward_store import (
+    FOUR_PROFILE,
     GROUPS,
     PROFILE,
     SHARED_PROFILE,
@@ -33,7 +34,7 @@ from app.simulation_center.htdy_forward_store import (
     stamp,
     summary,
 )
-from guiyi_quant.htdy_paper import PRODUCTS, SHARED_PRODUCTS, frequencies, product, require
+from guiyi_quant.htdy_paper import FOUR_CAPS, PRODUCTS, SHARED_PRODUCTS, frequencies, product, require
 from guiyi_quant.htdy_paper.journal import canonical
 from guiyi_quant.htdy_paper.local import _restore, _wire
 from guiyi_quant.htdy_paper.execution import INDEPENDENT, can_submit
@@ -92,6 +93,7 @@ def check_run_binding(profile, revision, pins):
     require(
         re.fullmatch("[0-9a-f]{40}", activated or "")
         and re.fullmatch("[0-9a-f]{40}", revision)
+        and (profile.get("policy") != FOUR_PROFILE or activated == revision)
         and (
             (not pins and activated == revision)
             or tuple(pins) == (profile["id"], activated, revision)
@@ -100,8 +102,9 @@ def check_run_binding(profile, revision, pins):
     )
 
 
-def setup(target, revision=None, *, shared=False):
-    policy = SHARED_PROFILE if shared else PROFILE
+def setup(target, revision=None, *, shared=False, four=False):
+    require(not (four and shared), "FORWARD_PROFILE_MISMATCH")
+    policy = FOUR_PROFILE if four else SHARED_PROFILE if shared else PROFILE
     require(
         target.parent.resolve() == target.parent and not os.path.lexists(target),
         "FORWARD_ALREADY_EXISTS",
@@ -160,10 +163,10 @@ def limit_checks(provider, root, day, mapping, now):
     return checks
 
 
-def report(root, *, shared=False):
+def report(root, *, shared=False, four=False):
     from scripts.research import htdy_forward_terms as provider
 
-    profile = identity(root, shared=shared)
+    profile = identity(root, shared=shared, four=four)
     with closing(open_db(root, profile, readonly=True)) as db:
         result = {}
         boundaries = set()
@@ -231,7 +234,7 @@ def report(root, *, shared=False):
             activated_revision=profile["revision"],
             policy=profile["policy"],
             active_groups=[] if shared else list(result),
-            execution_started=stamp(boundary) if boundary else (profile["activated"] if shared else None),
+            execution_started=stamp(boundary) if boundary else (profile["activated"] if shared or four else None),
             accounts=result,
             paired_days=streak,
             day={k: row[k] for k in row.keys() if k != "scope"} if row else None,
@@ -301,13 +304,14 @@ def execution_boundary(root, now, *, apply=False):
 
 class Forward:
     shared = False
+    four = False
 
     def __init__(self, root, feed, provider, clock=utc, *, revision=None, roll=None):
         self.roll = roll
         self.resume_at = clock()
         self.root, self.feed, self.provider, self.clock = root, feed, provider, clock
-        self.profile = identity(root, shared=self.shared)
-        self.products = SHARED_PRODUCTS if self.shared else PRODUCTS
+        self.profile = identity(root, shared=self.shared, four=self.four)
+        self.products = tuple(FOUR_CAPS) if self.four else SHARED_PRODUCTS if self.shared else PRODUCTS
         self.revision = revision or self.profile["revision"]
         self.start = datetime.fromisoformat(self.profile["activated"])
         self.books = books(root, self.profile)
@@ -512,7 +516,8 @@ class Forward:
         )
         order = next((x for x in self.states[g].pending if x.terms.contract == c), None)
         if order is None:
-            if now < ends[0] - MINUTE:
+            # Native four-product rolls create the intent at the first 1m callback.
+            if now < (ends[0] if self.four else ends[0] - MINUTE):
                 return "WAITING_SESSION"
             retrying = self.states[g].execution_policy == INDEPENDENT and any(
                 k.startswith(f"execute/roll/{self.day}/{c}/") and v is None
@@ -589,7 +594,8 @@ class Forward:
         }
 
     def terms(self, p, now):
-        spec = self.provider.load_terms(
+        loader = self.provider.load_four_terms if self.four else self.provider.load_terms
+        spec = loader(
             self.root.parent / "terms", self.day, self.mapping[p], now
         )
         require(
@@ -607,7 +613,7 @@ class Forward:
         try:
             self.latest["refresh"] = self.provider.refresh(
                 self.root.parent / "terms", self.day, self.mapping, now,
-                **({"clocks": self.clocks} if self.shared else {}),
+                **({"clocks": self.clocks} if self.shared or self.four else {}),
             )
             self.latest.pop("provider", None)
         except Exception as exc:
@@ -748,7 +754,7 @@ class Forward:
         ):
             self.fail(f"{g}:{p}:ROLL_BARRIER")
             return "BLOCKED:ROLL_BARRIER"
-        end = candidate(self.clocks[p], now, retry=self.shared)
+        end = candidate(self.clocks[p], now, retry=self.shared or self.four)
         try:
             spec = self.terms(p, now)
         except ValueError as exc:
@@ -792,7 +798,7 @@ class Forward:
             self.fail(f"{g}:{p}:MISSED_ORDER_WINDOW")
             return "BLOCKED:MISSED_ORDER_WINDOW"
         extra = {}
-        if self.shared and p != "jm" and not any(x.contract == obs.contract for x in state.positions):
+        if (self.shared or self.four) and p != "jm" and not any(x.contract == obs.contract for x in state.positions):
             # Match the native HTDY leg's prior physical quote at submission.
             # Keep the originating signal unchanged for reverse/deferred identity.
             row = self.db.execute(
@@ -938,7 +944,10 @@ class Forward:
             )
 
     def intent_time(self, p, obs):
-        return next((t for t in self.clocks[p] if t > obs.seen), None)
+        known = obs.seen
+        if self.four:
+            known = max(known, obs.end + timedelta(seconds=FOUR_PROFILE["signal_delay_seconds"]))
+        return next((t for t in self.clocks[p] if t > known), None)
 
     def intent_received(self, p, intent, now):
         row = self.db.execute(
@@ -1123,6 +1132,8 @@ class Forward:
             return "RUNNING_ROLL_PENDING"
         if all(value == "READY" for value in self.ready.values()):
             return "RUNNING"
+        if self.four and self.ready and set(self.ready.values()) == {"PAPER_WAITING_FIRST_SESSION"}:
+            return "RUNNING_WAITING_DAY_SESSION"
         if any(value == "READY" for value in self.ready.values()):
             if all(
                 x in ("READY", "PAPER_WAITING_FIRST_SESSION")
@@ -1157,14 +1168,22 @@ class Forward:
         )
 
 
-def run(root, revision, *, shared=False):
+class FourForward(Forward):
+    four = True
+
+
+def run(root, revision, *, shared=False, four=False):
     from htdy_forward_feed import Feed
     from scripts.research import htdy_forward_terms as provider
 
     stop = Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
-    if shared:
+    if four:
+        from scripts.research.htdy_forward_feed import FourFeed
+        feed = FourFeed()
+        host_class = FourForward
+    elif shared:
         from scripts.research.htdy_forward_feed import SharedFeed
         from scripts.research.shared_forward import SharedForward
         feed = SharedFeed()
@@ -1195,15 +1214,21 @@ def run(root, revision, *, shared=False):
 
 def main(cmd, *pins):
     os.umask(0o077)
+    four = cmd.startswith("four-")
+    if four:
+        cmd = cmd.removeprefix("four-")
+        require(cmd in {"init", "status", "run"}, "FORWARD_COMMAND_INVALID")
     shared = cmd.startswith("shared-")
     if shared:
         cmd = cmd.removeprefix("shared-")
         require(cmd in {"status", "probe"}, "SHARED_FORWARD_RETIRED")
     base = runtime_directory() / "shared-forward" if shared else BASE
-    root = base / "accounts" if shared else ROOT
+    if four:
+        base = runtime_directory() / "htdy-four-forward"
+    root = base / "accounts" if shared or four else ROOT
     require(not pins or cmd == "run", "FORWARD_COMMAND_INVALID")
     if cmd == "status":
-        print(json.dumps(report(root, shared=shared), ensure_ascii=False))
+        print(json.dumps(report(root, shared=shared, four=four), ensure_ascii=False))
         return
     if cmd == "preview-execution":
         print(json.dumps(dict(current=execution_boundary(ROOT, utc()), target=INDEPENDENT)))
@@ -1223,8 +1248,8 @@ def main(cmd, *pins):
         require(re.fullmatch("[0-9a-f]{40}", revision), "FORWARD_REVISION_INVALID")
         require(cmd in ("init", "run"), "FORWARD_COMMAND_INVALID")
         if cmd == "run":
-            check_run_binding(identity(root, shared=shared), revision, pins)
-        if shared or cmd == "run":
+            check_run_binding(identity(root, shared=shared, four=four), revision, pins)
+        if four or shared or cmd == "run":
             require(
                 not subprocess.check_output(
                     [
@@ -1239,7 +1264,9 @@ def main(cmd, *pins):
                 "FORWARD_TREE_DIRTY",
             )
         if cmd == "init":
-            print(json.dumps(setup(root, revision, shared=shared)))
+            print(json.dumps(setup(root, revision, shared=shared, four=four)))
+        elif four:
+            run(root, revision, four=True)
         elif shared:
             run(root, revision, shared=True)
         else:
