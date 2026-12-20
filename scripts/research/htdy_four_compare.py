@@ -11,7 +11,7 @@ import argparse
 import os
 from tempfile import NamedTemporaryFile
 
-from app.simulation_center.htdy_daily import binding, checksum, paper_days, report_path, read_native
+from app.simulation_center.htdy_daily import binding, checksum, paper_days, report_path, read_native, read_comparison
 from guiyi_quant.htdy_paper.journal import canonical, private_parent
 
 from app.backtest_center.codec import digest
@@ -131,7 +131,17 @@ def native_day(raw, inputs, profile):
              for x in result["fills"] if x["trading_day"] == day]
     require(all(datetime.fromisoformat(x["native_fill_at"]) > start for x in result["fills"]),
             "COMPARISON_BEFORE_ACTIVATION")
-    return dict(equity=after["equity"], margin=after["margin"], fills=fills,
+    triggers = []
+    attempts = {x["signal_id"]: x for x in result.get("attempts", [])}
+    for f in result["fills"]:
+        if f["trading_day"] != day or f.get("role") != "SIGNAL_OPEN":
+            continue
+        attempt = attempts[f["signal_id"]]
+        signal_end = datetime.fromisoformat(attempt["signal_bar_end"])
+        require(signal_end.utcoffset() is not None and signal_end > start, "COMPARISON_TRIGGER")
+        triggers.append([stamp(datetime.fromisoformat(f["native_fill_at"])), f["contract"],
+                         stamp(signal_end), f["role"]])
+    return dict(equity=after["equity"], margin=after["margin"], fills=fills, triggers=triggers,
                 signals=[[*k, v] for k, v in sorted(signals.items())],
                 positions=[[c, qty, after["prices"][product(c)][0]] for c, qty in sorted(after["positions"].items())])
 
@@ -158,7 +168,9 @@ def publish(root, raw, inputs):
         except FileExistsError:
             pass
     require(read_native(profile, day, paper) == record, "COMPARISON_CONFLICT")
-    return dict(day=day, run=raw["run_id"], saved=True)
+    row = next(x for x in read_comparison()["days"] if x["day"] == day)
+    require(row.get("run_id") == raw["run_id"], "COMPARISON_READBACK")
+    return dict(day=day, run=raw["run_id"], saved=True, status=row["status"], analysis=row["analysis"])
 
 
 if __name__ == "__main__":

@@ -52,6 +52,7 @@ function inspect(e: PointerEvent) {
   const day = days.value?.[i]
   if (day) { different.value = false; selected.value = day.day }
 }
+const impact = { carry: '期初已有差额', commission: '手续费影响', slippage: '滑点影响', price: '配对成交价差', residual: '当日待解释' }
 const terms: Record<string,string> = { none: '无信号', blocked: '受阻', buy: '买', sell: '卖', open: '开仓', close: '平昨', close_today: '平今' }
 function describe(values: (string | number)[]) {
   return values.map(v => typeof v === 'string' && v.includes('T') && v.includes(':')
@@ -90,7 +91,7 @@ function describe(values: (string | number)[]) {
         </svg>
         <small v-for="t in plot.ticks" :key="t.day" :style="{ left: t.x / 7.12 + '%' }">{{ t.label }}</small>
       </div>
-      <small>缺少结果的日期不补零。启动日、未合格日保留账面收益，未成交不判定全面一致。</small>
+      <small>缺少结果的日期不补零。启动日、未合格日保留账面收益，未成交不判定全面一致。发现差异后，选择交易日可查看自动分析。</small>
     </section>
     <section class="sim-panel">
       <div class="sim-panel-head"><h2>每日差异</h2><label><input v-model="different" type="checkbox"> 只看有差异</label></div>
@@ -101,6 +102,7 @@ function describe(values: (string | number)[]) {
           <tbody><tr v-for="r in rows" :key="r.day" :class="{ chosen: current === r }">
             <td><button :aria-pressed="current === r" @click="selected = r.day">{{ r.day }}</button></td>
             <td><strong :class="{ 'sim-loss': r.status === 'DIFFERENCE' || r.status === 'INVALID' }">{{ status[r.status] }}</strong>
+              <span v-if="r.analysis?.findings.length"> · {{ r.analysis.findings[0]?.title }}</span>
               <small v-if="r.issues.includes('PARTIAL_ACTIVATION_DAY')"> · 启动日</small><small v-else-if="r.paper && !r.qualified"> · 未合格</small></td>
             <td v-for="(_, k) in fields" :key="k"><template v-if="r[k]">{{ r[k].paper }} / {{ r[k].native }}
               <strong v-if="r[k].paper_only.length || r[k].native_only.length"> 有差异</strong></template><template v-else>—</template></td>
@@ -112,6 +114,29 @@ function describe(values: (string | number)[]) {
     <section v-if="current" class="sim-panel">
       <div class="sim-panel-head"><h2>{{ current.day }} 核对明细</h2><strong>{{ status[current.status] }}</strong></div>
       <p v-if="current.issues.length">样本说明 · {{ current.issues.map(i => i === 'PARTIAL_ACTIVATION_DAY' ? '启动日未覆盖全天' : i).join('、') }}</p>
+      <section v-if="current.status === 'DIFFERENCE' && current.analysis" class="analysis" aria-label="差异原因分析">
+        <div class="sim-panel-head">
+          <h3>差异原因分析</h3>
+          <span>{{ current.analysis.pending ? '部分原因待核实' : '已核对账面差额' }}</span>
+        </div>
+        <p>模拟减回测 · 当日新增 <strong>{{ cash(current.delta?.pnl) }}</strong> · 截至当日累计 <strong>{{ cash(current.delta?.net) }}</strong></p>
+        <dl>
+          <div v-for="(label, k) in impact" :key="k">
+            <dt>{{ label }}</dt><dd>{{ cash(current.analysis[k]) }}</dd>
+          </div>
+        </dl>
+        <small>费用影响为回测扣费减模拟扣费。价差只计同一分钟、同实月、同开平、同向同量的唯一配对。各项按原始精度计算。</small>
+        <ol>
+          <li v-for="(f, i) in current.analysis.findings" :key="i">
+            <div class="sim-line">
+              <small v-if="f.at">{{ formatBeijingInstant(f.at, true) }}</small>
+              <strong>{{ f.contract }} {{ f.title }}</strong>
+              <small v-if="f.pending" class="native">待核实</small>
+            </div>
+            <p>{{ f.detail }}</p>
+          </li>
+        </ol>
+      </section>
       <template v-if="current.native">
         <p v-for="(name, key) in sides" :key="key">{{ name }} · 结算权益 {{ cash(current[key]?.equity) }} · 累计净收益 {{ cash(current[key]?.net) }} · 收益率 {{ rate(current[key]?.return_pct) }} · 保证金 {{ cash(current[key]?.margin) }}</p>
         <template v-for="(name, k) in fields" :key="k">
@@ -129,6 +154,14 @@ function describe(values: (string | number)[]) {
 </template>
 
 <style scoped>
+.analysis { padding: 14px; margin: 14px 0; border: 1px solid var(--gy-border); border-radius: var(--gy-radius-md); background: var(--gy-bg-canvas) }
+.analysis h3, .analysis dd { margin: 0 }
+.analysis dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin: 16px 0 8px }
+.analysis dt { color: var(--gy-text-secondary); font-size: 12px }
+.analysis dd { font-weight: 600; padding-top: 5px; font-variant-numeric: tabular-nums }
+.analysis ol { list-style: none; padding: 0; margin: 0 }
+.analysis li { border-top: 1px solid var(--gy-border); margin-top: 12px; padding-top: 12px }
+.analysis li p { margin: 4px 0 0 }
 .paper { color: var(--gy-link) }
 .native { color: #c77b18 }
 .curve { height: 192px; position: relative; margin: 22px 22px 36px 90px; font-size: 11px; font-variant-numeric: tabular-nums }

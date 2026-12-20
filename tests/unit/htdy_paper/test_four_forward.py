@@ -127,6 +127,7 @@ def test_four_fresh_book_restart_and_settle(tmp_path, monkeypatch):
     assert row["status"] == "DIFFERENCE" and row["delta"]["net"] == "2"
     assert row["signals"]["native"] == 4 and row["signals"]["paper"] == 1
     assert row["positions"]["native_only"] and row["fills"]["paper_only"]
+    assert row["analysis"]["pending"] and row["analysis"]["findings"]
     expected["run_id"] = "b"*64
     with pytest.raises(ValueError, match="CONFLICT"):
         publish(root, expected, inputs)
