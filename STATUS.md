@@ -1,3 +1,8 @@
+## 2026-12-20 15:50｜工作站 v2.0.117 精简系统服务表
+
+- [#828](https://github.com/firehell/guiyi-quant-workstation/pull/828) 合入 `37fae14f06`，发布 [v2.0.117](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.117)。系统运行中心 v0.3.35。系统服务表保留盘后归档、延迟行情恢复、盘中行情 Runtime 和 Market Feed。Quant API 与工作台 Web 继续参与健康检查和异常计数，异常时在表格上方提示，版本管理保留部署身份。
+- 正式 API 与 Web 已切至第 193 代，五项行情服务保留第 192 代。七项身份一致，82 份 Web 文件与发布清单一致。两组托管 Paper 与四品种独立前向进程和账本核对一致。
+
 ## 2026-12-20 15:32｜工作站 v2.0.116 四品种同期差异归因
 
 - [#827](https://github.com/firehell/guiyi-quant-workstation/pull/827) 合入 `dcf22e58b6`，发布 [v2.0.116](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.116)。模拟中心 v0.1.30，行情基础 v0.2.46。第 192 代七项服务与 82 份线上 Web 文件核验通过。两份已禁用且卸载的旧候选启动定义按原字节归档，原生校验后清理 v2.0.113 与 v2.0.115。原托管 Paper 账本与四组行情窗口复验一致。
