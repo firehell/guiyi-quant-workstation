@@ -394,3 +394,31 @@ def test_selected_extension_reads_ack_before_rechecking_new_evidence(tmp_path, m
         conflict = client.post(endpoint, json={**body, "end": "2026-01-09"})
         assert conflict.json()["detail"]["code"] == "BACKTEST_REQUEST_KEY_CONFLICT"
         assert calls == [(date(2026, 1, 8), None)]
+
+
+def test_complete_cffex_archive_does_not_require_fallback_index(monkeypatch, tmp_path):
+    from contextlib import nullcontext
+
+    from app.backtest_center import selection
+    from app.db import session
+
+    market = Market()
+    market.catalog = SimpleNamespace(canonical_root=tmp_path, exchange_for_symbol=lambda _: "CFFEX")
+    market.main_contracts = lambda **_: [SimpleNamespace(trade_date=DAY, contract="IC2601")]
+    monkeypatch.setattr(session, "SessionLocal", nullcontext)
+    monkeypatch.setattr(selection, "readonly_transaction", lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(selection, "build_market_data_service", lambda _: market)
+    monkeypatch.setenv("GUIYI_BACKTEST_CFFEX_RANK1_REPLAY_DIR", str(tmp_path / "unavailable"))
+
+    def archive(day, first_open):
+        windows = ((first_open.isoformat(), (first_open + timedelta(hours=5)).isoformat()),)
+        return (Rank1Publication("IC2601", "a" * 64, first_open - timedelta(minutes=1), windows),)
+
+    body = BacktestSelection.model_validate({**SELECTION, "product": "ic", "end": DAY.isoformat()})
+    monkeypatch.setattr(selection, "_rank1_reader", lambda *_: archive)
+    plan = selection.load_selection_plan(body)
+    assert plan.rank1_proof[0]["archive_sha256"] == "a" * 64
+    monkeypatch.setattr(selection, "_rank1_reader", lambda *_: lambda *_: ())
+    with pytest.raises(SelectionBlocked) as error:
+        selection.load_selection_plan(body)
+    assert error.value.code == "BACKTEST_RANK1_REPLAY_UNVERIFIED"
