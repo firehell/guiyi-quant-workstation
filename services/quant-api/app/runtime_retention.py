@@ -16,7 +16,7 @@ from app.market_release_identity import valid_release_tag
 from app.runtime_bindings import _git, read_bindings, verify_release
 from app.runtime_identity import (
     MARKET_MINUTE_REDIS_LABEL, MARKET_TARGET_REDIS_LABEL, SIMULATION_OBSERVER_LABEL,
-    HTDY_FORWARD_LABEL, SHARED_FORWARD_LABEL, file_snapshot, is_known_launchd_label,
+    FOUR_FORWARD_LABEL, HTDY_FORWARD_LABEL, SHARED_FORWARD_LABEL, file_snapshot, is_known_launchd_label,
 )
 
 
@@ -25,10 +25,16 @@ class RetentionError(ValueError):
 
 
 _MARKET_REDIS_LABELS = {MARKET_TARGET_REDIS_LABEL, MARKET_MINUTE_REDIS_LABEL}
-_FORWARD_LABELS = {HTDY_FORWARD_LABEL, SHARED_FORWARD_LABEL}
+_FORWARD_LABELS = {HTDY_FORWARD_LABEL, SHARED_FORWARD_LABEL, FOUR_FORWARD_LABEL}
 _STANDALONE_LABELS = {*_MARKET_REDIS_LABELS, SIMULATION_OBSERVER_LABEL, *_FORWARD_LABELS}
 _DEFAULT_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 _FORWARD_PATH = _DEFAULT_PATH + ":/opt/homebrew/bin"
+
+
+def _job_path(label):
+    return _FORWARD_PATH if label in (HTDY_FORWARD_LABEL, SHARED_FORWARD_LABEL) else _DEFAULT_PATH
+
+
 _LAUNCHD_ENV_KEYS = {"PATH", "SSH_AUTH_SOCK", "OSLogRateLimit", "XPC_SERVICE_NAME"}
 
 
@@ -62,7 +68,7 @@ def _standalone_loaded_definition(label, output):
         if env.keys() & block.keys():
             raise RetentionError(error)
         env.update(block)
-    if ("PATH" in env and env["PATH"] != (_FORWARD_PATH if label in _FORWARD_LABELS else _DEFAULT_PATH)
+    if ("PATH" in env and env["PATH"] != _job_path(label)
             or "XPC_SERVICE_NAME" in env and env["XPC_SERVICE_NAME"] != label):
         raise RetentionError(error)
     environment = {key: value for key, value in env.items() if key not in _LAUNCHD_ENV_KEYS}
@@ -80,15 +86,21 @@ def _simulation_paths(label, arguments, directory, environment, home):
     python = Path(arguments[0])
     runtime = home / "Library/Application Support/GuiyiQuant"
     if label in _FORWARD_LABELS:
-        shared = label == SHARED_FORWARD_LABEL
-        account_dir = runtime / ("shared-forward" if shared else "htdy-forward")
+        four = label == FOUR_FORWARD_LABEL
+        folder, mode = {
+            HTDY_FORWARD_LABEL: ("htdy-forward", "run"),
+            SHARED_FORWARD_LABEL: ("shared-forward", "shared-run"),
+            FOUR_FORWARD_LABEL: ("htdy-four-forward", "four-run"),
+        }[label]
+        account_dir = runtime / folder
         modules = (root, root / "services/quant-api", root / "packages/quant-core", root / "scripts/research")
         script = root / "scripts/research/htdy_forward.py"
-        if (len(arguments) not in (5, 8) or tuple(arguments[1:5]) != ("-B", "-u", str(script), "shared-run" if shared else "run")
+        if (len(arguments) not in (5, 8) or tuple(arguments[1:5]) != ("-B", "-u", str(script), mode)
+                or four and (len(arguments) != 5 or python != root / "services/quant-api/.venv/bin/python")
                 or python.parts[-5:] != ("services", "quant-api", ".venv", "bin", "python")
                 or len(arguments) == 8 and (not re.fullmatch("[0-9a-f]{32}", arguments[5])
                     or not all(re.fullmatch("[0-9a-f]{40}", value) for value in arguments[6:]))
-                or environment != {"LANG": "en_US.UTF-8", "OPENBLAS_NUM_THREADS": "1", "PATH": _FORWARD_PATH,
+                or environment != {"LANG": "en_US.UTF-8", "OPENBLAS_NUM_THREADS": "1", "PATH": _job_path(label),
                                    "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1",
                                    "PYTHONPATH": os.pathsep.join(map(str, modules))}):
             raise RetentionError("CLEANUP_HTDY_FORWARD_DEFINITION_UNPROVEN")

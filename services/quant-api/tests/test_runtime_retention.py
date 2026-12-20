@@ -880,11 +880,11 @@ def test_standalone_service_read_requires_explicit_absence(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("damage", [None, "extra_arg", "bad_pin", "extra_path", "unknown_env", "changed_path"])
-@pytest.mark.parametrize("shared", [False, True])
-def test_htdy_forward_pins_installed_and_loaded_dependencies(tmp_path, monkeypatch, damage, shared):
+@pytest.mark.parametrize("mode", ["run", "shared-run", "four-run"])
+def test_htdy_forward_pins_installed_and_loaded_dependencies(tmp_path, monkeypatch, damage, mode):
     import plistlib
-    from app.runtime_retention import HTDY_FORWARD_LABEL, SHARED_FORWARD_LABEL, RetentionBackend
-    label = SHARED_FORWARD_LABEL if shared else HTDY_FORWARD_LABEL
+    from app.runtime_retention import FOUR_FORWARD_LABEL, HTDY_FORWARD_LABEL, SHARED_FORWARD_LABEL, RetentionBackend
+    label = {"run": HTDY_FORWARD_LABEL, "shared-run": SHARED_FORWARD_LABEL, "four-run": FOUR_FORWARD_LABEL}[mode]
 
     home = tmp_path.resolve()
     monkeypatch.setattr("app.core.env.PROJECT_ROOT", home)
@@ -893,12 +893,18 @@ def test_htdy_forward_pins_installed_and_loaded_dependencies(tmp_path, monkeypat
         path.mkdir()
     (source / "packages").mkdir()
     (source / "packages/quant-core").symlink_to(alias, target_is_directory=True)
+    if mode == "four-run":
+        python_root = source
     args = [str(python_root / "services/quant-api/.venv/bin/python"), "-B", "-u",
-            str(source / "scripts/research/htdy_forward.py"), "shared-run" if shared else "run", "a" * 32, "b" * 40, "c" * 40]
+            str(source / "scripts/research/htdy_forward.py"), mode]
+    if mode != "four-run":
+        args.extend(["a" * 32, "b" * 40, "c" * 40])
     default_path = "/usr/bin:/bin:/usr/sbin:/sbin"
     env = {"LANG": "en_US.UTF-8", "OPENBLAS_NUM_THREADS": "1", "PATH": default_path + ":/opt/homebrew/bin",
            "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1",
            "PYTHONPATH": f"{source}:{source}/services/quant-api:{source}/packages/quant-core:{source}/scripts/research"}
+    if mode == "four-run":
+        env["PATH"] = default_path
     if damage == "bad_pin":
         args[-1] = "invalid"
     if damage == "extra_path":
@@ -923,7 +929,7 @@ def test_htdy_forward_pins_installed_and_loaded_dependencies(tmp_path, monkeypat
     monkeypatch.setattr(backend, "_command", lambda cmd: (
         f"PID\tStatus\tLabel\n-\t0\t{label}" if cmd[0] == "/bin/launchctl"
         else "p3\nfcwd\nn/unrelated" if cmd[0] == "/usr/sbin/lsof" else "3 fixture"))
-    roots = (source, python_root, alias)
+    roots = tuple(dict.fromkeys((source, python_root, alias)))
     if damage:
         with pytest.raises(ValueError, match="DEFINITION_UNPROVEN"):
             backend.references_by_root(roots)
