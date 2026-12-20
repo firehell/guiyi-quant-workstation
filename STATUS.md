@@ -1,3 +1,8 @@
+## 2026-12-20 15:32｜工作站 v2.0.116 四品种同期差异归因
+
+- [#827](https://github.com/firehell/guiyi-quant-workstation/pull/827) 合入 `dcf22e58b6`，发布 [v2.0.116](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.116)。模拟中心 v0.1.30，行情基础 v0.2.46。第 192 代七项服务与 82 份线上 Web 文件核验通过。两份已禁用且卸载的旧候选启动定义按原字节归档，原生校验后清理 v2.0.113 与 v2.0.115。原托管 Paper 账本与四组行情窗口复验一致。
+- [四品种同期差异分析](docs/research/htdy-paper.md#同期差异归因)随 20:00 对账执行。原独立前向进程、参数、账本及游标不变。12 月 21 日为未完整覆盖的启动交易日，正式页面与接口均为待日结。首份自然差异分析仍待日结与同期回测产生差异。
+
 ## 2026-12-20 15:26｜工作站 v2.0.115 火天大有主图连续显示
 
 - [#825](https://github.com/firehell/guiyi-quant-workstation/pull/825) 随 v2.0.114 连接换月两侧相邻有效点并关闭各段末值水平线。[#826](https://github.com/firehell/guiyi-quant-workstation/pull/826) 合入 `1c3103717b`，发布 [v2.0.115](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.115) 和行情中心 v0.1.35。向前翻页使用行情层合并后的完整窗口。正式页面 PS 主连日线 480 根，ZK1、ZD1、ZD2 各连续绘制 479 段。保留分合约计算、换月价差和真实缺口。
