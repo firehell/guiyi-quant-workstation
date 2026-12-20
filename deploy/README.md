@@ -518,7 +518,7 @@ Newow与SuBing forward共用MDS发布边界：Session完成不等于Canonical已
 
 组件版本由 `services/quant-api/app/market_version.py` 声明，保留 `market-foundation/vX.Y.Z` 形式的 annotated tag。
 联合发布时在未启用的应用发布树内运行 `bash scripts/ops/macos/build-market-foundation.sh --data-only`。
-构建先核对应用与行情两个 tag 均指向该树的提交，再安装独立行情环境并校验分钟接入模块。
+构建核对应用标签及行情来源。行情升版时两者指向同一提交。沿用已发布行情时，核对标签祖先、行情源码、依赖和 Core，进程绑定当次应用标签与提交，组件清单保留原行情标签。
 不创建行情专用发布树，也不在运行中的树内覆盖环境。制品位于 `services/market-foundation/.venv`，其中
 `market-artifacts/build.json` 提供精确提交、Market 锁和 Core wheel 摘要。
 工作站清单引用实际候选构建输出。采用前对所有受影响且启用的 Market 服务检查环境，
@@ -576,7 +576,16 @@ Feed 独立切换使用权威 Session 静默窗口、旧 owner 心跳、source �
 
 ### 正式分钟版本交接
 
-43 品种已启用并需同时升级应用和 Market 合同时，从精确应用发布树运行
+完整的本机发布默认使用以下交接。兼容的分服务交接可先行，剩余服务在权威静默窗口交接。GitHub 单独发布不触发本机变更。
+运行 `--apply-market-direct-start --plan <private-plan>` 时，正式分钟升级会自动执行收尾。计划核对已安装的苏冰和火天大有 Paper，停机前重新检查。
+七项服务运行验证通过后，依次核对 Paper 的原进程、账户锁与账本，保留原启动身份、重启证明及账户，更新启动路径与运行提交，检查连续健康心跳。
+JM SimNow 已退役，历史试点记录只读，不安装守护进程或领取晨间任务。
+
+仅清理本次交接前像中的旧发布树。验证盘后与周审计状态、启动引用和被忽略文件，在部署锁内重新核验精确清理计划后非强制移除，保留 Git 标签。
+若主服务已切换而收尾受阻，先读回原计划，确认状态后用同一树的 `--finish-workstation-release --plan <private-plan>` 接续。
+旧绑定未迁出、账本变化、进程不明、窗口不足或存在独有文件时保留旧树。不得强删、清空账户或通过重试跳过核查。
+
+43 品种已启用时，从精确应用发布树运行
 `--plan-market-direct-start --upgrade-formal-minute --candidate-root <absolute-release-root> --tag <application-tag> --commit <commit> --trading-day YYYY-MM-DD`。
 同交易日休息时，传入已注册的当日。要求所有品种处于权威静默窗口、无时段尾部宽限、下一 Session 超过 660 秒。
 原 43 品种订阅须与 Catalog rank1 一致，Live 游标须追到源流末尾。计划固定 Redis 实例、订阅、两个流的原件及索引、Live 游标和合约预热进度。

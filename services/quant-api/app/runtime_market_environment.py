@@ -38,3 +38,22 @@ def verify_market_environments(bindings: Iterable) -> None:
         except (OSError, subprocess.SubprocessError):
             raise ValueError("MARKET_RELEASE_ENVIRONMENT_UNPROVEN") from None
         verified.add(key)
+
+
+def inherited_market_source(root: Path, tag: str, commit: str) -> bool:
+    """An unchanged component keeps its original tag. Processes use the exact new app tag."""
+    from app.runtime_bindings import _git, _market_release_changes, _tracked
+    from app.market_release_identity import MARKET_VERSION_PATH, declared_market_release_tag
+
+    ref = f"refs/tags/{tag}"
+    if (_git(root, "cat-file", "-t", ref) != "tag"
+            or _git(root, "rev-parse", ref + "^{commit}") != commit
+            or _git(root, "merge-base", commit, "HEAD") != commit
+            or declared_market_release_tag(_git(root, "show", f"{commit}:{MARKET_VERSION_PATH}")) != tag
+            or declared_market_release_tag(_git(root, "show", f"HEAD:{MARKET_VERSION_PATH}")) != tag):
+        return False
+    previous, current = _tracked(root, commit), _tracked(root)
+    if any(previous.get(p) != current.get(p) for p in previous.keys() | current.keys()
+           if p.startswith("packages/quant-core/")):
+        return False
+    return all(not any(_market_release_changes(name, previous, current)) for name in MARKET_SERVICES)

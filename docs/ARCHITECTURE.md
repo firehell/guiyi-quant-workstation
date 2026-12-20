@@ -14,7 +14,7 @@
 | 策略计算 | quant-core 纯内核；Newow/SuBing/HTDY adapter 绑定输入身份 | Web 状态、DB/Redis、通知 |
 | 牛哇副图 | Canonical 已完成行情与四个显示指标，按请求窗口复算 | 旧 Reference 策略续算、事件、交易与账本 |
 | API/Web | app.main 的注册路由；Market 两条页面路由和统一详情控制器 | 重新算公式、配对交易或自选行情事实 |
-| 策略中心 | `app.services.strategy_center` 读取 VeighNa SimNow、苏冰 V5 回测核验结果与独立研究记录 | 策略计算、账户、调度、配置写入 |
+| 策略中心 | `app.services.strategy_center` 读取火天大有本地 Paper 心跳、苏冰 V5 回测核验结果与独立研究记录 | 策略计算、账户、调度、配置写入 |
 | 交易日志与复盘中心 | `app.trade_journal` 保存计划、案例与复盘，读取各领域已有证据 | 交易账户、行情、策略与回测执行 |
 | 统计与研究中心 | `app.research_center` 读取上游正式证据，隔离 worker 计算并发布带指纹的研究结果 | 行情、成交或原生回测事实，策略晋升 |
 | Runtime | runtime_entry 与受监督的行情、Reference 和维护任务 | 扩大 Scope 或晋升策略 |

@@ -147,12 +147,12 @@ def test_gateway_callback_is_read_only_and_fenced(tmp_path):
     workdir = tmp_path.resolve()
     workdir.chmod(0o700)
     with claim_workdir(workdir, "isolated-a"):
-        engine, gateway = build_gateway(messages, Event(), subing_contract="JM2705")
+        engine, gateway = build_gateway(messages, Event())
         td = gateway.td_api
         try:
             td.brokerid, td.userid, td.reqid = "9999", USER, 1
             td.login_status = td.front_open = True
-            gateway.pilot_day = "2026-12-18"
+            gateway.login_day = "2026-12-18"
             td.reqSettlementInfoConfirm = lambda *a: pytest.fail("unexpected confirmation")
             def send(request, reqid):
                 assert request == dict(BrokerID="9999", InvestorID=USER, AccountID=USER,

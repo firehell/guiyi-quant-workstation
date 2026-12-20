@@ -219,6 +219,11 @@ def apply_market_direct_start(host, plan, *, resume=False):
                     MINUTE_RETIREMENT, MINUTE_SAME_SCOPE_RELEASE,
                 }:
                     if admission and not resume:
+                        if "papers" in plan:
+                            from app.runtime_paper_handover import inventory
+
+                            require(inventory(host, candidate) == plan["papers"], "PAPER_HANDOVER_PREFLIGHT_DRIFT")
+
                         def before_drain():
                             record_attempt()
                             persist("parking")
@@ -318,6 +323,12 @@ class MarketDirectStartHost(MarketCohortHost):
         require(root == Path(__file__).resolve().parents[3] and not os.path.lexists(root / ".env"),
                 "MARKET_DIRECT_START_RELEASE_INVALID")
         self.verify_release(root, tag, commit)
+        if previous and getattr(self, "same_scope", False):
+            # A prior per-service Web/API handoff may already be at this exact release.
+            remaining = {name: b for name, b in previous.services.items()
+                         if name not in {"api", "web"} or (b.root, b.tag, b.commit) != (str(root), tag, commit)}
+            require(any(b.root != str(root) for b in previous.services.values()), "COHORT_FORWARD_RELEASE_REQUIRED")
+            previous = BindingRegistry(1, remaining)
         _require_forward_application_release(tag, previous)
         require(Path(sys.prefix).resolve() == (root / "services/quant-api/.venv").resolve(),
                 "MARKET_DIRECT_START_PYTHON_UNPROVEN")
@@ -974,6 +985,8 @@ def main(argv=None):
     apply_parser = sub.add_parser("apply")
     apply_parser.add_argument("--plan", required=True, type=Path)
     apply_parser.add_argument("--resume", action="store_true")
+    finish_parser = sub.add_parser("finish")
+    finish_parser.add_argument("--plan", required=True, type=Path)
     read_parser = sub.add_parser("read")
     read_parser.add_argument("--plan", required=True, type=Path)
     cancel_parser = sub.add_parser("cancel-uncommitted")
@@ -992,6 +1005,12 @@ def main(argv=None):
                                                after_archive=args.after_archive, before_archive=args.before_archive)
             result = freeze_market_direct_start(host, root=args.candidate_root, tag=args.tag,
                                                 commit=args.commit, day=args.trading_day, active_session=args.active_session)
+            if args.upgrade_formal_minute:
+                from app.runtime_paper_handover import inventory
+
+                result.pop("plan_sha256")
+                result["papers"] = inventory(host, _candidate(result))
+                result["plan_sha256"] = digest(result)
         else:
             _, plan = _resolution_source(args.plan)
             _validate_plan(plan)
@@ -1009,7 +1028,17 @@ def main(argv=None):
                 require(not Path(_candidate(plan).root).is_relative_to("/Volumes")
                         or os.environ.get("GUIYI_ALLOW_EXTERNAL_VOLUME_LAUNCHD") == "1",
                         "MARKET_DIRECT_START_EXTERNAL_VOLUME_REQUIRED")
-                result = apply_market_direct_start(host, plan, resume=args.resume)
+                if args.mode == "finish":
+                    require(scope == MINUTE_SAME_SCOPE_RELEASE, "WORKSTATION_FINISH_SCOPE_INVALID")
+                    result = {"status": "verified"}
+                else:
+                    if scope == MINUTE_SAME_SCOPE_RELEASE:
+                        require(isinstance(plan.get("papers"), dict), "WORKSTATION_FINISH_PLAN_REQUIRED")
+                    result = apply_market_direct_start(host, plan, resume=args.resume)
+                if scope == MINUTE_SAME_SCOPE_RELEASE:
+                    from app.runtime_release_finish import finish
+
+                    result["finish"] = finish(host, plan)
     except Exception as exc:
         code = str(exc) if isinstance(exc, CohortError) else "MARKET_DIRECT_START_UNAVAILABLE"
         result = {"status": "blocked", "code": code if re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", code)

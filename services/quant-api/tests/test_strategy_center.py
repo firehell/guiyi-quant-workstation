@@ -25,7 +25,7 @@ def client(monkeypatch, tmp_path):
 
 def test_active_directory_uses_existing_public_entrypoints(client):
     result = client.get(PREFIX).json()
-    assert result["version"] == "0.1.16"
+    assert result["version"] == "0.1.17"
     assert [row["strategy_id"] for row in result["items"]] == [
         "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
         "htdy_60m", "subing_v5",
@@ -204,21 +204,24 @@ def test_research_records_keep_candidate_decisions_and_shadow_identity(client, t
     assert client.get(url).status_code == 503
 
 
-@pytest.mark.parametrize(("status", "current", "expected"), [
-    ("WAITING_SESSION", True, "WAITING_SESSION"), ("WAITING_SESSION", False, "UNVERIFIED"),
-    ("MANUAL_REQUIRED", True, "UNVERIFIED"), ("STALE", True, "STALE"),
-    ("RECONNECTING", True, "UNVERIFIED"), ("OBSERVING", True, "AVAILABLE"),
+@pytest.mark.parametrize("state,age,expected", [
+    ("RUNNING_WAITING_DAY_SESSION", 0, "WAITING_SESSION"), ("RUNNING", 0, "AVAILABLE"),
+    ("STOPPED", 0, "UNVERIFIED"), ("RUNNING", 100, "STALE"),
 ])
-def test_htdy_simnow_break_is_not_running(monkeypatch, status, current, expected):
-    at = datetime.now(UTC)
-    account = dict(status=status, observed_at=at, deployment=None,
-                   pilot=dict(strategies=["htdy_60m"], current=current,
-                              status="RUNNING" if status == "OBSERVING" else status))
-    monkeypatch.setenv("GUIYI_SIMULATION_READER_DSN", "fixture")
-    monkeypatch.setattr(htdy, "read_workstation", lambda *_: {"accounts": [account]})
-    result = htdy.runtime()
-    assert result["status"] == expected
-    assert result["source_as_of"] == (at if expected in {"AVAILABLE", "WAITING_SESSION"} else None)
+def test_htdy_runtime_uses_paper_only(monkeypatch, tmp_path, state, age, expected):
+    import json
+    from datetime import timedelta
+    root = tmp_path / "htdy-forward/accounts"
+    root.mkdir(parents=True)
+    at = datetime.now(UTC) - timedelta(seconds=age)
+    hb = root / "heartbeat.json"
+    hb.write_text(json.dumps(dict(id="paper", activated_revision="a", execution_policies={"A": 1, "B": 2},
+                                 status=state, at=at.isoformat())))
+    hb.chmod(0o600)
+    monkeypatch.setattr(htdy, "runtime_directory", lambda: tmp_path)
+    monkeypatch.setattr(htdy, "identity", lambda _: dict(id="paper", revision="a", policy=dict(auto_order=False)))
+    assert htdy.runtime()["status"] == expected
+    assert htdy.bindings()["paper_groups"] == ["A", "B"]
 
 
 def test_retired_studies_have_no_application_routes(client):

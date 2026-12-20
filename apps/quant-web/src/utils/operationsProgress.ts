@@ -1,34 +1,6 @@
 import type { RuntimeHealthResponse, RuntimeMarketCoverage } from '../api/runtime.ts'
-import type { SimulationWorkspace } from '../api/simulationCenter.ts'
-import type { StrategyProjection } from '../api/strategyCenter.ts'
 
 export const instant = (at?: string | null) => at ? Date.parse(at) : NaN
-
-type SimAccount = SimulationWorkspace['accounts'][number]
-
-export function delayedMarketHold(account: SimAccount) {
-  const failure = account.last_readback_failure
-  return account.status === 'MANUAL_REQUIRED' && failure?.reason === 'SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION'
-    && !failure.recovered_at && instant(failure.failed_at) >= instant(account.observed_at)
-}
-
-/** Only collapse the strategy warning when both independent reads identify the same hold. */
-export function sharedHtdyHold(fact?: StrategyProjection, simulation?: SimulationWorkspace) {
-  if (fact?.status !== 'UNVERIFIED' || fact.diagnostic || fact.domain_status || fact.accounts?.length !== 1
-    || simulation?.source !== 'SIMNOW_CTP' || simulation.status !== 'AVAILABLE') return
-  const bound = fact.accounts[0]
-  const account = simulation.accounts.find(row => row.alias === bound?.alias)
-  if (!account?.alias || !bound || !delayedMarketHold(account) || !delayedMarketHold(bound)
-    || !account.pilot?.strategies?.includes('htdy_60m') || !bound.pilot?.strategies?.includes('htdy_60m')
-    || account.pilot.status !== 'MANUAL_REQUIRED' || bound.pilot.status !== account.pilot.status
-    || !account.pilot.contract || bound.pilot.contract !== account.pilot.contract
-    || !Number.isFinite(instant(bound.status_at)) || bound.status_at !== account.status_at
-    || bound.observed_at !== account.observed_at) return
-  const a = account.last_readback_failure
-  const b = bound.last_readback_failure
-  if (a && b && Number.isInteger(a.generation) && a.generation === b.generation
-    && a.failed_at === b.failed_at && a.unresolved_order === false && b.unresolved_order === false) return account
-}
 
 // Weekly audit findings remain visible in logs and exceptions.
 export const listedService = (id: string) => id !== 'weekly_audit'

@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import { readSimulationWorkspace, type SimulationWorkspace } from '@/api/simulationCenter'
-import { pilotLabel } from '@/utils/simulationAttribution'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import StrategyLibrary from '@/components/workstation/strategy/StrategyLibrary.vue'
@@ -74,12 +72,10 @@ function nameOf(item: StrategyDefinition) {
   if (item.domain === 'newow') return `牛哇${item.name}`
   return item.name
 }
-const simAccounts = shallowRef<SimulationWorkspace['accounts']>()
-const simUnavailable = ref(false)
 const scope = ref('')
 const runtimeLabels = computed(() => Object.fromEntries(items.value.map(({ domain }) => {
   const projection = runtime.value[domain]
-  const source = domain === 'htdy' ? 'SimNow · ' : ''
+  const source = domain === 'htdy' ? '本地 Paper · ' : ''
   const time = projection?.source_as_of ? ' · ' + at(projection.source_as_of) : ''
   return [domain, source + statusOf(projection) + time]
 })))
@@ -347,7 +343,7 @@ function referenceReturn(value: unknown) {
 }
 const evidenceTitle = computed(() => {
   switch (selected.value?.domain) {
-    case 'htdy': return '共享 SimNow · 单独核对归属'
+    case 'htdy': return '本地 Paper · A、B 独立核算'
     case 'subing': return '历史回测 · 每边 1 跳'
     default: return '主图观察与历史回测'
   }
@@ -409,19 +405,6 @@ function latestAction(value?: StrategyProjection) {
   const action = rows(value?.actions).at(-1)
   return action ? `${signalName(action)} · ${at(action.bar_end)}` : value ? '该窗口无动作记录' : '正在读取'
 }
-watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) => {
-  simAccounts.value = undefined
-  simUnavailable.value = false
-  if (view.value !== 'runtime' || selected.value?.domain !== 'htdy') return
-  const ctl = new AbortController()
-  cleanup(() => ctl.abort())
-  try {
-    const info = await readSimulationWorkspace(ctl.signal)
-    if (!ctl.signal.aborted) simAccounts.value = info.accounts
-  } catch {
-    if (!ctl.signal.aborted) simUnavailable.value = true
-  }
-}, { immediate: true })
 </script>
 
 <template>
@@ -500,7 +483,7 @@ watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) =>
             </template>
           </nav>
           <small>{{ selected.strategy_id }} · 策略中心 v{{ componentVersion }}</small>
-          <p v-if="selected.strategy_id === 'htdy_60m'" class="source">本地 Paper 使用 <code>htdy_prefix32_live_minimum_v1</code>，独立于 60 分钟重绘回看与共享 SimNow。</p>
+          <p v-if="selected.strategy_id === 'htdy_60m'" class="source">本地 Paper 使用 <code>htdy_prefix32_live_minimum_v1</code>，独立于 60 分钟重绘回看。</p>
         </details>
           <p v-if="detailError" role="alert">策略详情读取失败</p>
           <p v-else-if="!detail" class="placeholder">正在读取策略详情</p>
@@ -572,15 +555,7 @@ watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) =>
                 {{ stream.recording_mode }} · {{ stream.health }} · <code>{{ stream.stream_id }}</code>
               </p>
             </template>
-            <template v-if="selected.domain === 'htdy'">
-              <p v-if="simUnavailable">SimNow 执行证据暂不可用</p>
-              <p v-else-if="simAccounts?.length === 0">尚无 SimNow 账户证据</p>
-              <p v-for="account in simAccounts" :key="account.alias">
-                <RouterLink :to="{ name: 'simulations', query: { view: 'deployments', account: account.alias } }">SimNow · {{ account.alias }}</RouterLink>
-                · {{ pilotLabel(account.pilot?.strategies.includes(selected.strategy_id) ? account.pilot.status : account.status) }}
-                <template v-if="account.pilot?.strategies.includes(selected.strategy_id)"> · {{ account.pilot.contract }} · {{ at(account.pilot.observed_at) }}</template>
-              </p>
-            </template>
+            <RouterLink v-if="selected.domain === 'htdy'" :to="locationFor('detail', selected, 'simulation')">核对本地 Paper A、B 账户</RouterLink>
           </section>
 
           <section v-if="observationOnly && ['summary', 'signals', 'trades', 'performance'].includes(view)">
@@ -663,14 +638,6 @@ watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) =>
                   </p>
                 </div>
               </div>
-              <template v-for="account in rows(evidence?.accounts)" :key="String(account.alias)">
-                <RouterLink v-if="typeof account.alias === 'string' && typeof account.observed_at === 'string'"
-                  :to="{ name: 'simulation-evidence', query: { source: 'simnow', account: account.alias, at: account.observed_at } }">
-                  {{ account.alias }} · {{ at(account.observed_at) }} 完整采样
-                </RouterLink>
-              </template>
-              <p>共享账户的整体收益不归给单一策略。策略与柜台成交的归因须有原生关联记录。</p>
-              <RouterLink to="/simulations">打开模拟交易中心</RouterLink>
             </template>
             <SubingV5Results v-else-if="selected.strategy_id === 'subing_v5' && evidence?.items"
               :items="evidence.items" />
