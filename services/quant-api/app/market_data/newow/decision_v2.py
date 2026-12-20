@@ -74,7 +74,11 @@ def build_decision_v2(
     ages = {"trend": {}, "oscillation": {}}
     facts = []
     prefixes = {}
-    for axis, replays in (("trend", trend), ("oscillation", oscillation)):
+    main_facts = []
+    axes = [("trend", trend), ("oscillation", oscillation)]
+    if main_paths:
+        axes.append(("main_rise", main_paths))
+    for axis, replays in axes:
         for frequency, period in PERIODS.items():
             replay = replays.get(frequency)
             frames = (
@@ -92,7 +96,6 @@ def build_decision_v2(
                 and frame.availability.status is FeatureRuntimeStatus.READY
                 and (frame.bar.bar.physical_contract, frame.bar.bar.segment_id) == owner
             )
-            state = SIGNALS.get(frame.main_state) if ready else None
             prefix = (
                 [
                     f
@@ -105,6 +108,17 @@ def build_decision_v2(
                 if ready
                 else []
             )
+            # The local signal adapter requires 11 K bars. A physical
+            # warm-up prefix counts, but its actions are never exposed.
+            if ready and len(prefix) < 11:
+                ready = sum(
+                    f.bar.calculation_segment_id == frame.bar.calculation_segment_id
+                    and (f.bar.bar.physical_contract, f.bar.bar.segment_id) == owner
+                    and f.bar.bar.bar_end <= frame.bar.bar.bar_end for f in replay.frames
+                ) >= 11
+                if not ready:
+                    prefix = []
+            state = SIGNALS.get(frame.main_state) if ready else None
             actions = [a for f in prefix for a in f.actions]
             last = actions[-1] if actions else None
             positions = {f.bar.bar.bar_end: i for i, f in enumerate(prefix)}
@@ -113,10 +127,11 @@ def build_decision_v2(
                 if last and last.bar_end in positions
                 else -1
             )
-            states[axis][period] = state
-            ages[axis][period] = age
+            if axis != "main_rise":
+                states[axis][period] = state
+                ages[axis][period] = age
             prefixes[(axis, frequency)] = prefix
-            facts.append(
+            (main_facts if axis == "main_rise" else facts).append(
                 {
                     "role": f"{axis}_{period}",
                     "state": state,
@@ -128,6 +143,7 @@ def build_decision_v2(
                     else None,
                     "segment_id": frame.bar.bar.segment_id if ready else None,
                     "calculation_segment_id": frame.bar.calculation_segment_id if ready else None,
+                    "last_signal_trading_day": last.trading_day.isoformat() if last else None,
                     "last_signal": {
                         "action_id": last.signal_id,
                         "kind": last.kind.value,
@@ -433,4 +449,5 @@ def build_decision_v2(
         row["formula_versions"] = (
             list(replay.identity.formula_versions) if replay else []
         )
-    return {"cdv2": cdv2, "prices": prices, "daily_weekly_path": paths}
+    return {"cdv2": cdv2, "prices": prices, "daily_weekly_path": paths,
+            **({"main_rise_facts": main_facts} if main_facts else {})}

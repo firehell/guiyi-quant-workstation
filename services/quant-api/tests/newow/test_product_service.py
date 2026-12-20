@@ -2404,3 +2404,158 @@ def test_indicator_window_keeps_legacy_auxiliary_proof_without_strategy_replay(p
     }
     assert result["bars"][-1]["trading_day"] == cutoff.date().isoformat()
     assert {"frames", "closed_trades", "strategy"}.isdisjoint(result)
+
+
+@pytest.mark.parametrize("strategy", ["trend", "oscillation", "main_rise", "dual_fusion"])
+@pytest.mark.parametrize("frequency", ["1d", "1w", "60m", "30m", "15m", "5m"])
+def test_chart_study_uses_exact_reference_and_page_prices(product_cases, strategy, frequency):
+    from app.market_data.newow.product_release import WORKSTATION_REFERENCE_PRICE_POLICY
+    from guiyi_quant.newow.reference_pricing import GAP_FILL_PRICE_POLICY
+
+    fusion = strategy == "dual_fusion"
+    source = "trend" if fusion else strategy
+    _, reader, build, clear = _service(product_cases, frequency, source)
+    assert WORKSTATION_REFERENCE_PRICE_POLICY == GAP_FILL_PRICE_POLICY
+    from app.reference_trading.historical_refresh import canonical_newow_history_identity
+    archived = canonical_newow_history_identity("rb", strategy, frequency)
+    assert GAP_FILL_PRICE_POLICY not in archived.formula_versions
+    service = NewowProductService(lambda *_: reader, now=lambda: clear.bar_end + timedelta(days=1),
+                                  reference_price_policy=WORKSTATION_REFERENCE_PRICE_POLICY)
+    for action in (build, clear):
+        query = ProductServiceQuery("rb", source, frequency, as_of=action.bar_end,
+                                    chart_study="fusion" if fusion else "single")
+        result = service.query(query)
+        chart = result.chart.value
+        study = chart.study
+        assert study["strategy"] == strategy and study["executable"] is False
+        assert study["bar_end"] == action.bar_end.isoformat()
+        assert ("gap_fill" in study["reference_model_version"]) == (source != "oscillation")
+        expected = service.query(ProductServiceQuery(
+            "rb", source, frequency, as_of=action.bar_end, section="reference",
+            performance_since=reader.bars[0].bar.trading_day, performance_through=action.trading_day,
+            include_fusion=fusion,
+        )).reference.value
+        page = expected.fusion_comparison["page_performance"] if fusion else expected.page_performance
+        assert study["page_version"] == page["version"]
+        assert study["ordinary"] == (page["ordinary"]["summary"] if page["ordinary"] else None)
+        if fusion:
+            open_items = [r for r in expected.fusion_comparison["items"] if r["status"] == "OPEN"]
+            assert (study["entry"] or {}).get("entry_signal_id") == (open_items[0]["entry_signal_id"] if open_items else None)
+        elif action == build:
+            assert study["entry"]["entry_signal_id"] == chart.replay.actions[-1].signal_id
+            assert Decimal(study["entry"]["entry_reference_price"]) == chart.replay.actions[-1].reference_price
+        else:
+            assert study["entry"] is None
+            row = study["closed"][0]
+            assert Decimal(row["exit_reference_price"]) == chart.replay.actions[-1].reference_price
+            assert row["physical_contract"] == action.physical_contract
+            assert row["calculation_segment_id"] == action.calculation_segment_id
+        assert service.query(replace(query, chart_study=None)).chart.value.study is None
+
+
+@pytest.mark.parametrize("strategy", ["trend", "main_rise", "oscillation"])
+@pytest.mark.parametrize("frequency", ["1w", "1d", "60m"])
+def test_status_snapshot_action_matches_own_chart(product_cases, strategy, frequency):
+    from app.market_data.newow.product_release import WORKSTATION_REFERENCE_PRICE_POLICY
+    from app.api.newow_presentation import _product_response
+
+    _, reader, build, clear = _service(product_cases, frequency, strategy)
+    service = NewowProductService(lambda *_: reader, now=lambda: clear.bar_end + timedelta(days=1),
+                                  reference_price_policy=WORKSTATION_REFERENCE_PRICE_POLICY)
+    for action in (build, clear):
+        query = ProductServiceQuery("rb", strategy, frequency, as_of=action.bar_end, chart_study="single")
+        chart = service.query(query)
+        explanation = service.query(replace(query, chart_study=None, section="explanation",
+                                            decision_v2=True, path_strategy=strategy,
+                                            snapshot_token=chart.meta.snapshot_token))
+        value = _product_response(explanation).model_dump(mode="json")["explanation"]["value"]["decision_v2"]
+        facts = value["main_rise_facts"] if strategy == "main_rise" else value["cdv2"]["facts"]
+        assert len(value["cdv2"]["facts"]) == 6
+        fact, = (f for f in facts if f["frequency"] == frequency and f["role"].startswith(strategy + "_"))
+        last = chart.chart.value.replay.actions[-1]
+        assert fact["status"] == "ready" and fact["last_signal_trading_day"] == last.trading_day.isoformat()
+        assert fact["last_signal"]["action_id"] == last.signal_id
+        assert fact["last_signal"]["price"] == format(last.reference_price, "f")
+        assert fact["last_signal"]["kind"] == last.kind.value
+        assert fact["calculation_segment_id"] == last.calculation_segment_id
+
+
+@pytest.mark.parametrize("section,strategy", [
+    ("status", "trend"), ("status", "main_rise"), ("status", "oscillation"),
+    ("fusion_status", "trend"), ("comparison", "trend"),
+])
+def test_workstation_active_readonly_chart_sections(product_cases, monkeypatch, section, strategy):
+    from contextlib import nullcontext
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api import market_newow
+    from app.db import readonly
+    from app.market_data.newow.product_release import WORKSTATION_REFERENCE_PRICE_POLICY
+    from app.services import newow_historical_chart as endpoint
+    from .test_ai_analysis import bars
+
+    _, reader, _, clear = _service(product_cases, "1d", strategy)
+    # Move the complete fixture inside all three public comparison windows.
+    shift = timedelta(days=180)
+    reader.bars = tuple(replace(item, bar=replace(item.bar, trading_day=item.bar.trading_day + shift,
+                        bar_end=item.bar.bar_end + shift)) for item in reader.bars)
+    clear = replace(clear, trading_day=clear.trading_day + shift, bar_end=clear.bar_end + shift)
+    service = NewowProductService(lambda *_: reader, now=lambda: clear.bar_end + timedelta(days=1),
+                                 reference_price_policy=WORKSTATION_REFERENCE_PRICE_POLICY)
+    chart = service.query(ProductServiceQuery("rb", strategy, "1d", as_of=clear.bar_end))
+    calls = []
+    class AnalysisReader:
+        def resolve_performance_window(self, product, period, since, through, as_of):
+            assert product == "rb" and as_of == clear.bar_end
+            calls.append(period)
+            return SimpleNamespace(actual_through=clear.trading_day)
+
+        def load(self, query, as_of):
+            batch = tuple(replace(row, bar=replace(row.bar, product="rb", physical_contract="RB2610"))
+                          for row in bars(query.frequency))
+            return SimpleNamespace(replay_bars=batch, input_quality_policy=InputQualityPolicy.V1)
+
+    composition = SimpleNamespace(reader=lambda **_: AnalysisReader(), service=lambda **_: service)
+    monkeypatch.setattr(endpoint, "_composition", lambda *_: composition)
+    monkeypatch.setattr(endpoint, "selected_close", lambda *_: (clear.trading_day, clear.bar_end))
+    monkeypatch.setattr(readonly, "readonly_transaction", lambda *args, **kwargs: nullcontext())
+    monkeypatch.delenv("GUIYI_NEWOW_REFERENCE_MODE", raising=False)
+    app = FastAPI()
+    app.state.develop_canonical_chart_readonly = True
+    app.include_router(market_newow.indicator_router)
+    app.dependency_overrides[market_newow.get_db] = lambda: object()
+    client = TestClient(app)
+    url = "/api/v1/market/newow/historical-chart"
+    params = dict(product="rb", strategy=strategy, frequency="1d", section=section)
+    if section == "comparison":
+        assert client.get(url, params=params).status_code == 422
+    response = client.get(url, params={**params, "trading_day": clear.trading_day.isoformat()})
+    assert response.status_code == 200, response.text[:200]
+    data = response.json()
+    assert data["revision"] == chart.meta.shared_input_proof.market_input_sha256
+    if section == "comparison":
+        assert set(calls) == {ProductFrequency.WEEKLY, ProductFrequency.DAILY, ProductFrequency.HOURLY}
+        assert data["comparison"]["schema_version"] == "newow_ai_analysis_v5"
+        assert len(data["comparison"]["combos"]) == 6
+        assert data["comparison"]["four_step"]["model_version"] == "newow_dual_four_step_gap_fill_page_v1"
+    else:
+        assert data["study"]["strategy"] == ("dual_fusion" if section == "fusion_status" else strategy)
+        assert data["study"]["guard_version"] == "newow_signal_guard_v3532_v1"
+        assert data["explanation"]["explanation"]["value"]["decision_v2"]["cdv2"]["explanation_only"] is True
+
+
+def test_risk_prefix_is_owner_scoped_and_excludes_warmup_events(product_cases):
+    from app.market_data.newow.chart_study import _risk_hits
+    rows = product_cases.primitive_input("trend", "1d").bars[:23]
+    frames = []
+    for index, item in enumerate(rows):
+        raw = replace(item.bar, open=Decimal(100), low=Decimal(70), high=Decimal(120),
+                      close=Decimal(110 if index == 19 else 100), observation_eligible=True)
+        frames.append(SimpleNamespace(bar=replace(item, bar=raw, calculation_segment_id="same")))
+    reduce = {frames[20].bar.bar.bar_end}
+    hits = _risk_hits(frames, reduce)
+    assert {(h["label"], h["ago"]) for h in hits} == {("小心", 3), ("J减仓", 2)}
+    frames[19].bar = replace(frames[19].bar, calculation_segment_id="old")
+    assert [h["label"] for h in _risk_hits(frames, reduce)] == ["J减仓"]
+    frames[20].bar = replace(frames[20].bar, bar=replace(frames[20].bar.bar, observation_eligible=False))
+    assert not _risk_hits(frames, reduce)

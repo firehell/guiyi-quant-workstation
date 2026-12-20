@@ -14,7 +14,7 @@ const level = computed(() => renderLevelCard(newowLevelTimeframes(props)))
     <div class="level-cells">
       <div v-for="cell in level.cells" :key="cell.key" class="level-cell">
         <span>{{ cell.label }}</span>
-        <b :class="cell.status">{{ cell.state }}</b>
+        <b :class="cell.status">{{ workstation && cell.status === 'holding' ? '持仓' : cell.state }}</b>
         <small v-if="cell.detail">{{ cell.detail }}</small>
       </div>
     </div>

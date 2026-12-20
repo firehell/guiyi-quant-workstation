@@ -28,6 +28,12 @@ export interface StatusObservation {
   minutesToOpen?: number
   minutesToConfirm?: number
   buyToday: boolean | null
+  weekVersion?: string
+  weekKey?: string
+  weekClosed?: boolean
+  weekDistancePct?: string
+  buyThisWeek?: boolean
+  weekTriggeredAt?: string | null
   previewDailySignal?: 'buy' | 'hold' | 'sell' | 'wait' | null
   trendLine?: string
   missingMinuteEnds?: string[]
@@ -64,6 +70,12 @@ export function statusQuery(chart: Chart | null, kind: Kind | null, observationA
     status_kind: kind, status_at: at, status_period: identity.frequency, status_source: live && observationAt ? 'latest_completed' : 'canonical' }
 }
 
+function tradingWeek(day: string) {
+  const d = new Date(day + 'T00:00:00Z')
+  if (!Number.isFinite(d.getTime())) return ''
+  d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7)
+  return d.toISOString().slice(0, 10)
+}
 function validObservation(query: StatusQuery, o: StatusObservation | null) {
   return !!o && o.version === 'guiyi_futures_completed_minute_cross_v1' && o.symbol === query.symbol &&
     o.contract === query.status_contract && o.chartDay === query.trading_day && sameTime(o.asOf, query.status_at) &&
@@ -120,9 +132,18 @@ export function projectNewowPublicTradeFacts(chart: Chart | null, decision: Newo
   const officialState = daily?.state ?? (sameDayFrame ? { BUILD: 'buy', HOLD: 'hold', CLEAR: 'sell', FLAT: 'wait', UNAVAILABLE: null }[anchor.main_state] : null)
   const d = intraday ? o.previewDailySignal : o?.phase === 'post' &&
     !sameTime(daily?.bar_end ?? (sameDayFrame ? bar.bar_end : undefined), o.sessionCloseAt) ? null : officialState
-  const tooOldForClose = o?.phase === 'post' && (o.tradingDay !== bar.trading_day ||
+  const tooOldForClose = frequency !== '1w' && o?.phase === 'post' && (o.tradingDay !== bar.trading_day ||
     (o.sessionCloseAt == null || !through(o.sessionCloseAt, bar.bar_end)))
+  const week = kind === 'trend' && frequency === '1w' && !o?.reason && o?.weekVersion === 'newow_week_cross_futures_v1' &&
+    o.tradingDay && o.weekKey === tradingWeek(o.tradingDay) && typeof o.buyThisWeek === 'boolean' &&
+    typeof o.weekClosed === 'boolean' && price(o.trendLine) && through(o.baseBarEnd, o.asOf) &&
+    (o.weekClosed ? bar.trading_day === o.tradingDay : bar.trading_day < o.weekKey) &&
+    (o.buyThisWeek ? through(o.weekTriggeredAt, o.asOf) && through(o.baseBarEnd, o.weekTriggeredAt!) : o.weekTriggeredAt === null)
+    ? { key: o.weekKey, closed: o.weekClosed, distance: o.weekDistancePct, triggered: o.buyThisWeek, at: o.weekTriggeredAt,
+        signal: weekly?.state ?? (anchor?.status.status === 'ready' ?
+          { BUILD: 'buy', HOLD: 'hold', CLEAR: 'sell', FLAT: 'wait', UNAVAILABLE: null }[anchor.main_state] : null) } : null
   return {
+    week,
     tradingDay: o?.tradingDay ?? null, chartDay: bar.trading_day, missingMinuteEnds: o?.missingMinuteEnds,
     kind, period: frequency, ready: !!(daily || kind === 'osc' || decision || o || sameDayFrame),
     dailySignal: kind === 'trend' && (d === 'buy' || d === 'hold' || d === 'sell' || d === 'wait') ? d : null,
@@ -146,8 +167,15 @@ export function useNewowPublicTradeFacts(options: {
   fetch?: (query: StatusQuery, signal: AbortSignal) => Promise<StatusObservation>
 }) {
   const observation = shallowRef<StatusObservation | null>(null)
+  // Keep only the last verified final trigger in this panel. Historical reads
+  // never inherit it, and missing/negative evidence never becomes a trigger.
+  let final: { key: string; at: string } | null = null
+  const owner = () => {
+    const bar = options.chart()?.value?.bars.at(-1)
+    return [bar?.segment_id, bar?.calculation_segment_id]
+  }
   const query = computed(() => statusQuery(options.chart(), options.kind(), options.observationAt?.(), options.liveObservation?.()))
-  watch(() => JSON.stringify(query.value), (_, __, onCleanup) => {
+  watch(() => JSON.stringify([query.value, owner()]), (_, __, onCleanup) => {
     observation.value = null
     const request = query.value
     if (!request) return
@@ -155,7 +183,18 @@ export function useNewowPublicTradeFacts(options: {
     onCleanup(() => controller.abort())
     const fetch = options.fetch ?? (async (q, signal) => (await import('../api/market.ts')).getNewowStatusObservation(q, signal))
     void fetch(request, controller.signal).then(result => {
-      if (!controller.signal.aborted && validObservation(request, result)) observation.value = result
+      if (controller.signal.aborted || !validObservation(request, result)) return
+      if (request.status_source === 'latest_completed' && request.status_kind === 'trend' &&
+          request.status_period === '1w' && result.buyThisWeek === true && result.weekKey && !result.reason) {
+        const key = JSON.stringify([request.symbol, request.status_contract, ...owner(), result.weekKey,
+          result.baseBarEnd, result.trendLine, result.weekTriggeredAt])
+        if (result.weekClosed === false && final?.key === key && through(final.at, result.asOf)) {
+          result = { ...result, weekClosed: true }
+        }
+        const projected = projectNewowPublicTradeFacts(options.chart(), null, 'trend', result, undefined, request.status_at)
+        if (projected?.week?.closed) final = { key, at: result.asOf }
+      }
+      observation.value = result
     }).catch(() => { /* The phase and observation stay explicitly unknown. */ })
   }, { immediate: true, flush: 'sync' })
   return computed(() => projectNewowPublicTradeFacts(options.chart(), options.decision(), options.kind(), observation.value, options.latestTrade, options.observationAt?.()))

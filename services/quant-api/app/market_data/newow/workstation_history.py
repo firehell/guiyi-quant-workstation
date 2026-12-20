@@ -11,7 +11,7 @@ from app.market_data.operational_universe import load_active_products
 
 from .auxiliary_dispatch import calculate_auxiliary_component
 from .composition import NewowComposition
-from .product_release import FORMAL_HISTORICAL_REFERENCE_PRICE_POLICY, candidate_input_quality_policy
+from .product_release import WORKSTATION_REFERENCE_PRICE_POLICY, candidate_input_quality_policy
 from .product_query import NewowProductQuery
 from .product_reader import NewowProductReadCancelled
 from .product_service import AuxiliaryComponent, _shared_input_proof
@@ -43,7 +43,7 @@ def _composition(session, product, frequency, now, cancelled):
         build_database_coverage_source(session), load_active_products(),
         candidate_input_quality_policy(product, frequency, candidate_weekly=False), now=lambda: now,
         context_quality_policy=lambda symbol, period: candidate_input_quality_policy(symbol, period, candidate_weekly=False),
-        reference_price_policy=FORMAL_HISTORICAL_REFERENCE_PRICE_POLICY,
+        reference_price_policy=WORKSTATION_REFERENCE_PRICE_POLICY,
     )
 
 

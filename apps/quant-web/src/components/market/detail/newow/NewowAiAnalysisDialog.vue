@@ -2,8 +2,8 @@
 import { formatDisplayNumber } from '@/utils/marketDisplay'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import NewowDetailDialog from './NewowDetailDialog.vue'
-import { getNewowAiAnalysis, type AiAnalysis, type AiCombo } from '@/api/newowAiAnalysis'
-const props = withDefaults(defineProps<{ open: boolean; product: string; productLabel?: string; available?: boolean; asOf: string | null; identityKey: string }>(), { available: true })
+import { getNewowAiAnalysis, type AiAnalysis, type AiCombo, type ComparisonChart } from '@/api/newowAiAnalysis'
+const props = withDefaults(defineProps<{ open: boolean; product: string; productLabel?: string; chart?: ComparisonChart | null; available?: boolean; asOf: string | null; identityKey: string }>(), { available: true })
 const emit = defineEmits<{ close: []; adopt: [combo: AiCombo] }>()
 const result = ref<AiAnalysis | null>(null)
 const loading = ref(false)
@@ -37,7 +37,7 @@ async function run() {
   const current = generation
   pending = new AbortController(); loading.value = true
   try {
-    const value = await getNewowAiAnalysis(props.product, props.asOf, { signal: pending.signal })
+    const value = await getNewowAiAnalysis(props.product, props.asOf, { signal: pending.signal, chart: props.chart })
     if (current === generation && props.open) result.value = value
   } catch (failure) {
     if (current !== generation || !props.open) return
@@ -52,7 +52,7 @@ async function run() {
   } finally { if (current === generation) { loading.value = false; pending = null } }
 }
 function adopt() { if (!loading.value && best.value && props.open) emit('adopt', best.value) }
-watch(() => [props.open, props.product, props.asOf, props.identityKey, props.available] as const, () => {
+watch(() => [props.open, props.product, props.asOf, props.identityKey, props.available, props.chart] as const, () => {
   if (props.open) void run(); else stop()
 }, { immediate: true })
 onBeforeUnmount(stop)

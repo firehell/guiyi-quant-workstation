@@ -57,7 +57,13 @@ export interface AiAnalysis {
   combos: AiCombo[]
   four_step?: AiFourStep | null
 }
-type Transport = (path: string, config: { params: { product: string; as_of: string }; signal?: AbortSignal; timeout: number }) => Promise<unknown>
+export interface ComparisonChart {
+  strategy: string
+  frequency: string
+  trading_day: string
+  revision: string
+}
+type Transport = (path: string, config: { params: Record<string, string>; signal?: AbortSignal; timeout: number }) => Promise<unknown>
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const integer = (v: unknown): v is number => Number.isSafeInteger(v) && Number(v) >= 0
 const decimal = (v: unknown): v is string => typeof v === 'string' && /^-?\d+(?:\.\d+)?$/.test(v) && Number.isFinite(Number(v))
@@ -129,7 +135,7 @@ export function validateAiAnalysis(value: unknown, product: string, asOf: string
     && best === (value.combos.some(c => record(c) && record(c.summary) && Number(c.summary.trade_count) >= 3) ? 1 : 0)
 }
 
-export async function getNewowAiAnalysis(product: string, asOf: string, options: { signal?: AbortSignal; request?: Transport; historicalSnapshot?: boolean } = {}): Promise<AiAnalysis> {
+export async function getNewowAiAnalysis(product: string, asOf: string, options: { signal?: AbortSignal; request?: Transport; historicalSnapshot?: boolean; chart?: ComparisonChart | null } = {}): Promise<AiAnalysis> {
   if (options.historicalSnapshot) asOf = historicalAnalysisAsOf(asOf)
   const transport = options.request ?? (async (path, config) => {
     const { default: request } = await import('./request.ts')
@@ -137,7 +143,17 @@ export async function getNewowAiAnalysis(product: string, asOf: string, options:
   })
   let value: unknown
   try {
-    value = await transport('/market/newow/ai-analysis', { params: { product, as_of: asOf }, signal: options.signal, timeout: 35000 })
+    if (options.chart) {
+      const { strategy, frequency, trading_day, revision } = options.chart
+      const data = await transport('/market/newow/historical-chart', { params: {
+        product, strategy, frequency, trading_day, section: 'comparison',
+      }, signal: options.signal, timeout: 95000 })
+      if (!record(data) || !digest(revision) || data.revision !== revision || data.trading_day !== trading_day ||
+        !record(data.comparison) || data.comparison.schema_version !== 'newow_ai_analysis_v5') throw new Error('NEWOW_SNAPSHOT_GENERATION_CONFLICT')
+      value = data.comparison
+    } else {
+      value = await transport('/market/newow/ai-analysis', { params: { product, as_of: asOf }, signal: options.signal, timeout: 35000 })
+    }
   } catch (error) {
     const response = record(error) && record(error.response) ? error.response : null
     const detail = response && record(response.data) && record(response.data.detail) ? response.data.detail : null

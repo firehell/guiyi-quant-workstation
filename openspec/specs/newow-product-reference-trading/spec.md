@@ -1249,6 +1249,14 @@ Only combinations with at least three analysis trades enter scoring. Min-max nor
 
 When the replay selects `newow_gap_fill_price_v1`, analysis uses `newow_ai_analysis_v5` and `newow_ai_summary_ranking_gap_fill_page_v1`. The trend estimate uses the same completed Bar Open as the daily four-step and chart pricing policy. A valid Open above the entry threshold or below the exit threshold becomes the respective reference price. Invalid or missing Open falls back to the threshold. Oscillation estimates retain the separate public HHV/LLV analysis rules, and terminal valuation uses Close. The historical path consumes the replay's price policy and identifies it in its source. The last 20-Bar path window counts a visible OPEN entry before considering the eight-trade fallback.
 
+#### Scenario: Workstation comparison and reminders use one completed chart
+
+- **GIVEN** 工作站在 `historical-chart` 确定品种、周期、交易日、已完成截止和行情输入摘要
+- **WHEN** 用户查看 `status`、`fusion_status` 或按需打开 `comparison`
+- **THEN** 工作站新复算的趋势、主升浪采用 `newow_gap_fill_price_v1` 与 `newow_gap_fill_reference_zero_cost_v1`。融合使用 `newow_dual_fusion_gap_fill_reference_v1`。历史资产及研究中心保留原始身份。普通页面估算与真实配对清仓记录分列，段末估值不得新增 CLEAR。
+- **AND** `newow_chart_study_v1` 按合约、主力段和计算段匹配已完成末根。周、日、60 分钟使用各自最后动作与交易日，短分钟主图独立取价。解释 `newow_signal_guard_v3532_v1` 只将建仓改为等待，逃顶近六根优先，否则须同时满足小心近六根和 J 减仓近四根。禁止改变打分、Marker、配对及执行。
+- **AND** `newow_week_cross_futures_v1` 按交易周重建首次上穿。分钟依据不完整时 W0，未触发按已完成周线区分 W1/W2，触发且未收周 W3，收周 W4。同周已定稿且触发事实未变时保留 W4，禁止跨周、跨合约段及向历史回看继承。
+
 #### Scenario: Presentation-mode switch retains analysis cutoff
 - **WHEN** the user switches between loaded single-trend and dual mode without changing market input identity
 - **THEN** the analysis cutoff remains available, while an open analysis closes on route identity change

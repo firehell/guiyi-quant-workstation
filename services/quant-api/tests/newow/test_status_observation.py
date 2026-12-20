@@ -66,3 +66,63 @@ def test_live_prefix_preserves_gaps_only_from_same_owner_snapshot(monkeypatch, m
     expected_bars = bars[:1] if mismatch == "gap" else bars
     assert live.read_status_live_prefix(symbol="jm", contract="JM2701", trading_day=at.date(),
                                         at=at, expected=ends) == (expected_bars if mismatch in (None, "gap") else None)
+
+
+@pytest.mark.parametrize("state", ["open", "closed", "gap", "roll", "missing_base", "live"])
+def test_week_trigger_uses_trading_week_and_rebuilds_first_cross(state):
+    from dataclasses import replace
+    from app.market_data.market_data_service import MarketDataError
+    from app.market_data.newow.status_observation import _weekly_cross
+
+    prev = datetime(2026, 12, 11, 7, tzinfo=UTC)
+    monday = date(2026, 12, 14)
+    friday = date(2026, 12, 18)
+    night = prev + timedelta(hours=6)
+    close = prev + timedelta(days=7)
+    minute = timedelta(minutes=1)
+    windows = {
+        prev.date(): (SessionWindow(prev - 2*minute, prev),),
+        monday: (SessionWindow(night, night + 2*minute), SessionWindow(prev + timedelta(days=3) - 2*minute, prev + timedelta(days=3))),
+        friday: (SessionWindow(close - 2*minute, close),),
+    }
+    days = {monday: (100, 98, 103, 97), friday: (99, 98)}
+    weeks = [bar(prev - timedelta(weeks=i), 100) for i in range(9, 0, -1)] + [bar(prev, 99, low=99, high=102)]
+    def weekly(**kw):
+        assert kw["through"] == prev.date() and kw["cutoff"] == prev and kw["contract"] == "AG2706"
+        return (weeks[1:] if state == "missing_base" else weeks), ()
+
+    def prefix(day, ends):
+        return tuple(replace(bar(end, price), trading_day=day) for end, price in zip(ends, days[day]))
+
+    def query(q):
+        assert q.contract == "AG2706" and q.end <= at
+        day = monday if q.start == night else friday
+        if state == "live":
+            raise MarketDataError("PHYSICAL_DATA_MISSING")
+        ends = [w.start + i*minute for w in windows[day] for i in (1, 2) if w.start + i*minute <= q.end]
+        return SimpleNamespace(bars=prefix(day, ends)[int(state == "gap"):])
+
+    done = state == "closed"
+    at = close + minute if done else night + 2*minute
+    market = SimpleNamespace(
+        previous_trading_day=lambda *_: prev.date(), query_contract_weekly_replay_quality=weekly,
+        completed_calendar_week=lambda **_: (friday, close) if done else None,
+        calendar_week_facts=lambda **_: [(monday + timedelta(days=i), i in (0, 4)) for i in range(7)],
+        session_windows=lambda **kw: windows[kw["trading_day"]], query=query)
+    owner = SimpleNamespace(start_trading_day=friday if state == "roll" else date(2026, 1, 1))
+
+    def read():
+        return _weekly_cross(market, "ag", "AG2706", friday if done else monday, at, owner,
+                             "post" if done else "open",
+                             live_reader=lambda **kw: prefix(kw["trading_day"], kw["expected"]))
+
+    if state in ("gap", "roll", "missing_base"):
+        with pytest.raises(MarketDataError, match="STATUS_MINUTE_COVERAGE_MISSING" if state == "gap" else "STATUS_WEEKLY_BASE_MISSING"):
+            read()
+        return
+    result = read()
+    assert result == read()
+    assert result["weekKey"] == "2026-12-14" and result["weekClosed"] is done
+    assert result["weekTriggeredAt"] == night + minute and result["buyThisWeek"] is True
+    assert result["price"] == "98" and result["weekDistancePct"] == "2.04"
+    assert result["minuteSource"] == ("completed_live" if state == "live" else "canonical")

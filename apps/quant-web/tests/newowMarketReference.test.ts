@@ -211,3 +211,14 @@ test('workstation geometric caution uses matched canonical closes in each strate
     assert.deepEqual(project(bars.map((b, i) => i === 19 ? { ...b, ...mismatch } : b)), [])
   }
 })
+
+test('only versioned and strictly crossed opening prices carry gap labels', () => {
+  for (const [kind, anchor_price, text] of [['BUILD','9','跳空高开'], ['CLEAR','11','跳空低开'], ['BUILD','10','']]) {
+    const row = frame(first, { actions:[{ kind, signal_id:'s', reference_price:'10', anchor_price }],
+      formula_versions:['newow_gap_fill_price_v1'] })
+    const marker = project([row], [bar(first)]).markers[0]!
+    assert.equal(marker.label.includes('跳空'), !!text)
+    if (text) assert.ok(marker.tooltip?.includes(text))
+    assert.ok(!project([{...row, formula_versions:['v1']}], [bar(first)]).markers[0]!.label.includes('跳空'))
+  }
+})

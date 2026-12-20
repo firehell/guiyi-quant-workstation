@@ -107,7 +107,7 @@ from app.schemas.market_newow_product import (
     NewowProductResponse,
 )
 
-from app.api.newow_presentation import _json_value, _product_response
+from app.api.newow_presentation import _json_value as _json_value, _product_response, analysis_payload
 
 router = APIRouter(prefix="/api/v1/market/newow", tags=["market"])
 indicator_router = APIRouter(prefix=router.prefix, tags=["market"])
@@ -155,9 +155,6 @@ def newow_ai_analysis(request: Request, product: str = Query(...),
                       as_of: datetime = Query(...), session: Session = Depends(get_db)):
     """Six page-estimate summaries; no LLM, persistence or Runtime mutation."""
     from time import monotonic
-    from guiyi_quant.newow.ai_analysis import (
-        FUTURES_ADAPTER, GAP_FILL_PAGE_FORMULA, GAP_FILL_RANKING_SOURCE_SHA256, PAGE_FORMULA, PAGE_SOURCE_SHA256,
-    )
     from app.market_data.newow.ai_analysis import analyze_product
     if set(request.query_params) != {"product", "as_of"} or any(
         len(request.query_params.getlist(key)) != 1 for key in request.query_params
@@ -189,14 +186,7 @@ def newow_ai_analysis(request: Request, product: str = Query(...),
             result = analyze_product(product, as_of, reader_factory, cancelled,
                                      lambda frequency: _enforce_product_frequency(request, product, frequency),
                                      include_four_step=True, reference_price_policy=pricing)
-        gap_fill = pricing == GAP_FILL_PRICE_POLICY
-        return {"schema_version": "newow_ai_analysis_v5" if gap_fill else "newow_ai_analysis_v3", "product": product,
-                "as_of": _json_value(as_of), "formula_version": GAP_FILL_PAGE_FORMULA if gap_fill else PAGE_FORMULA,
-                "futures_adapter_version": FUTURES_ADAPTER,
-                "page_source_sha256": GAP_FILL_RANKING_SOURCE_SHA256 if gap_fill else PAGE_SOURCE_SHA256,
-                "page_kernel_parity": True, "page_parity": False, "executable": False,
-                "combos": _json_value(result.combos),
-                "four_step": _json_value(result.four_step)}
+        return analysis_payload(product, as_of, result, pricing)
     except HTTPException:
         raise
     except Exception as error:
@@ -559,7 +549,8 @@ def workstation_indicators(
 @indicator_router.get("/historical-chart")
 def workstation_historical_chart(
     request: Request, product: str, strategy: ProductStrategy, frequency: ProductFrequency,
-    trading_day: date | None = None, section: Literal["chart", "status"] = "chart", session: Session = Depends(get_db),
+    trading_day: date | None = None, section: Literal["chart", "status", "fusion_status", "comparison"] = "chart",
+    session: Session = Depends(get_db),
 ):
     """User-selected historical study with a single completed Canonical input for every pane."""
     from app.db.readonly import readonly_transaction
@@ -584,8 +575,16 @@ def workstation_historical_chart(
         _enforce_product_frequency(request, product, frequency.value)
         _require_strategy_frequency(request, strategy.value, frequency.value)
         with _PRODUCT_GATE.acquire(cancelled), readonly_transaction(session, timeout_seconds=90):
+            if section == "comparison":
+                if trading_day is None:
+                    raise HTTPException(422, detail={"code": "NEWOW_INVALID_QUERY"})
+                return historical_chart(
+                    session, product, strategy, frequency, trading_day, now=datetime.now(UTC), cancelled=cancelled,
+                    comparison_admission=lambda period: _enforce_product_frequency(request, product, period),
+                )
             return historical_chart(session, product, strategy, frequency, trading_day,
-                                    now=datetime.now(UTC), cancelled=cancelled, status_only=section == "status")
+                                    now=datetime.now(UTC), cancelled=cancelled, status_only=section != "chart",
+                                    fusion=section == "fusion_status")
     except HTTPException:
         raise
     except SQLAlchemyError:

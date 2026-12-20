@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import NewowPublicStatusPanels from './NewowPublicStatusPanels.vue'
 import { readNewowBasis, saveNewowBasis } from '@/utils/newowDecisionPreferences'
-import { deriveBasisDecision } from '@/utils/newowBasisDecision'
+import { guardedDecision } from '@/utils/newowChartStudy'
 import { newowErrorDisplay } from '@/utils/newowDataDiagnostics'
 import { previewInstant } from '@/utils/candidatePreviewInstant'
 import { historicalAnalysisAsOf } from '@/api/newowAiAnalysis'
@@ -75,7 +75,7 @@ onMounted(() => { if (typeof document !== 'undefined') document.addEventListener
 onBeforeUnmount(() => { if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', refreshBasis); if (typeof window !== 'undefined') window.removeEventListener('storage', syncBasis) })
 const displayStrategy = computed(() => props.displayStrategy ?? props.response.meta.identity.strategy)
 const hasBasisBucket = computed(() => ['trend','oscillation','dual'].includes(displayStrategy.value))
-const basisDecision = computed(() => displayStrategy.value === 'dual' && (!props.dominantReady || props.dominantAsOf !== result.value?.cdv2.as_of) ? null : deriveBasisDecision(result.value,displayStrategy.value,basis.value,props.dominant ?? null))
+const basisDecision = computed(() => displayStrategy.value === 'dual' && (!props.dominantReady || props.dominantAsOf !== result.value?.cdv2.as_of) ? null : guardedDecision(props.response, result.value, displayStrategy.value, basis.value, props.dominant ?? null))
 const cd = computed(() => result.value?.cdv2)
 const view = computed(() => cd.value ? cardPresentation(cd.value) : null)
 const copy = computed(() => cd.value?.presentation?.version === 'guiyi_cdv2_daily_weekly_hourly_presentation_v1' && cd.value.presentation.scope === 'daily_weekly_hourly' ? cd.value.presentation : null)

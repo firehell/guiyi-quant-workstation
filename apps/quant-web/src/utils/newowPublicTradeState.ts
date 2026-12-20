@@ -17,8 +17,9 @@ export interface NewowPublicTradeFacts {
   ready: boolean
   dailySignal: 'buy' | 'hold' | 'sell' | 'clear' | 'wait' | null
   buyToday: boolean | null
+  week?: { key: string; closed: boolean; distance?: string; triggered: boolean; at?: string | null; signal: string | null } | null
   /** undefined means projection unavailable, null means a verified empty reference list. */
-  latestTrade: { holding: boolean; buyPrice: number | null; buyBarIsLive?: boolean } | null | undefined
+  latestTrade: { holding: boolean; buyPrice: number | null; markChangePct?: string | null; buyBarIsLive?: boolean } | null | undefined
   price?: number | null
   trendLine?: number | null
   volumeConfirmed?: boolean | null
@@ -37,7 +38,7 @@ type OscId = 'OSC_UNKNOWN' | 'OSC_REFERENCE_UNKNOWN' | 'OSC_PRE' | 'OSC_CLOSED' 
 type CardTone = 'neutral' | 'warning' | 'info' | 'holding'
 type PriceRow = { label: string; value: number | null; note: string }
 interface TradeStateCard {
-  id: TrendId | OscId
+  id: TrendId | OscId | 'W0' | 'W1' | 'W2' | 'W3' | 'W4'
   badge: string
   tone: CardTone
   line: string
@@ -101,7 +102,9 @@ function addPrice(c: TradeStateCard, label: string, value: number | null | undef
 function addEntry(c: TradeStateCard, f: NewowPublicTradeFacts, note: string, pending = false) {
   const entry = pending ? null : f.latestTrade?.buyPrice
   addPrice(c, '建仓价', entry, note)
-  if (positive(entry) && positive(f.price)) c.floatingReturn = (f.price - entry) / entry * 100
+  if (f.latestTrade && 'markChangePct' in f.latestTrade) {
+    if (positive(entry) && f.latestTrade.markChangePct != null) c.floatingReturn = Number(f.latestTrade.markChangePct)
+  } else if (positive(entry) && positive(f.price)) c.floatingReturn = (f.price - entry) / entry * 100
 }
 
 function countdown(minutes: number | null | undefined) {
@@ -133,17 +136,21 @@ function oscCard(f: NewowPublicTradeFacts): TradeStateCard {
   let c: TradeStateCard
   if (phase === 'pre' || phase === 'closed' || phase === 'break') {
     c = phaseCard(f, phase === 'pre' ? 'OSC_PRE' : phase === 'closed' ? 'OSC_CLOSED' : 'OSC_BREAK', held)
+  } else if (phase === 'post' && f.period === '1w') {
+    c = held
+      ? card('OSC_POST_HOLD', '周线参考持仓', '最近已完成周线仍持有', '按已完成周线的震荡动作观察。', 'holding')
+      : card('OSC_POST_FLAT', '周线参考空仓', '最近已完成周线未持仓', '按已完成周线的震荡动作观察。', 'info')
   } else if (phase === 'post') {
     c = held
       ? card('OSC_POST_HOLD', '收盘已定稿持仓', '收盘定稿，持仓延续至下一交易日', '按最后一根已完成 K 线结算。', 'holding')
       : card('OSC_POST_FLAT', '空仓等待中', '收盘未建仓，已定稿', '按最后一根已完成 K 线定稿。', 'info')
   } else {
     c = held
-      ? card('OSC_OPEN_HOLD', '回测持仓中', '', '建仓价来自当前周期的历史参考记录，浮动盈亏随当前价格变化。', 'holding')
+      ? card('OSC_OPEN_HOLD', '参考持仓中', '', '建仓价来自当前周期的历史参考记录，浮动盈亏随当前价格变化。', 'holding')
       : card('OSC_OPEN_FLAT', '空仓观望', positive(f.oscLine) ? '回落至吸筹价 ' + f.oscLine.toFixed(2) + ' 即建仓' : '等待下次建仓触发', '当前周期的震荡策略为空仓。', 'info')
   }
-  if (held && positive(f.latestTrade?.buyPrice)) addEntry(c, f, '回测成交价')
-  else if (!held && positive(f.oscLine)) addPrice(c, '吸筹价', f.oscLine, '回测建仓基准')
+  if (held && positive(f.latestTrade?.buyPrice)) addEntry(c, f, '页面参考价')
+  else if (!held && positive(f.oscLine)) addPrice(c, '吸筹价', f.oscLine, '震荡建仓基准')
   const target = f.period === '1w' && positive(f.weeklyTarget) ? f.weeklyTarget : f.target
   if (held && f.targetType === 'target' && positive(target)) addPrice(c, '目标价', target, '触及即清仓')
   c.cycle = newowOscCycleCopy(f)
@@ -157,22 +164,22 @@ function trendCard(f: NewowPublicTradeFacts): TradeStateCard {
   if (id === 'PRE' || id === 'CLOSED' || id === 'BREAK') {
     const held = f.latestTrade === undefined ? undefined : f.latestTrade?.holding === true && positive(f.latestTrade.buyPrice)
     const c = phaseCard(f, id, held)
-    if (id === 'CLOSED' && held) addEntry(c, f, '回测成交价')
+    if (id === 'CLOSED' && held) addEntry(c, f, '页面参考价')
     return c
   }
   if (id === 'S1') {
-    const c = card(id, '回测持仓中', '', '已按回测口径建仓，建仓价见历史参考记录。', 'holding')
+    const c = card(id, '参考持仓中', '', '已按页面参考口径建仓，建仓价见历史参考记录。', 'holding')
     c.action = '建仓 买入'
-    addEntry(c, f, '触发价 · 回测口径', f.latestTrade?.buyBarIsLive === true)
+    addEntry(c, f, '触发价 · 页面参考口径', f.latestTrade?.buyBarIsLive === true)
     return c
   }
   if (id === 'S7_HOLD' || id === 'S7_WAIT') {
     const c = id === 'S7_HOLD'
-      ? card(id, '回测持仓中', '收盘已定稿持仓', '成交明细见历史参考记录。', 'holding')
-      : card(id, '空仓等待中', '收盘未建仓，已定稿', '成交明细见历史参考记录。', 'info')
+      ? card(id, '参考持仓中', '收盘已定稿持仓', '配对明细见历史参考记录。', 'holding')
+      : card(id, '空仓等待中', '收盘未建仓，已定稿', '配对明细见历史参考记录。', 'info')
     if (id === 'S7_HOLD' && f.latestTrade === null) {
       c.action = '建仓 买入'
-      addPrice(c, '建仓价', null, '触发价 · 回测口径')
+      addPrice(c, '建仓价', null, '触发价 · 页面参考口径')
     }
     if (id === 'S7_HOLD' && f.latestTrade === undefined) c.detail = '历史参考交易记录待确认。'
     if (typeof f.volumeConfirmed === 'boolean' && positive(f.volumeRatio)) {
@@ -183,29 +190,51 @@ function trendCard(f: NewowPublicTradeFacts): TradeStateCard {
   let c: TradeStateCard
   if (id === 'S2') {
     c = card(id, '盘中震荡', '今日尚未触发建仓条件', f.clock?.phase === 'near_close' ? '已进入收盘确认窗口，仍未触发建仓条件。' : '进入收盘确认窗口后判断建仓是否成立。')
-    addPrice(c, '趋势判定线', f.trendLine, '当日有效 · 今日未触发')
+    addPrice(c, '建仓触发价', f.trendLine, '当日有效 · 今日未触发')
   } else if (id === 'S3') {
     const left = countdown(f.clock?.minutesToConfirm)
     c = card(id, '待确认', left ? '距确认还有 ' + left : '等待临近收盘确认', '建仓条件已满足，确认前仍为参考。', 'warning')
     addPrice(c, '参考价', f.price, '参考 · 仍可能变')
   } else if (id === 'S4') {
     c = card(id, '今日曾触发', '今日曾触发，现价已回落至趋势判定线下方', '等待收盘确认窗口，今日触发记录保留至收盘。')
-    addPrice(c, '趋势判定线', f.trendLine, '当日有效 · 今日曾触发')
+    addPrice(c, '建仓触发价', f.trendLine, '当日有效 · 今日曾触发')
   } else if (id === 'S5') {
     c = card(id, '今日曾触发 · 未成立', '已进入收盘确认窗口，本次触发尚未成立', '收盘前若重回趋势判定线上方，仍可能转为待收盘定稿。')
-    addPrice(c, '趋势判定线', f.trendLine, '当日有效 · 尚未成立')
+    addPrice(c, '建仓触发价', f.trendLine, '当日有效 · 尚未成立')
   } else {
     c = card(id, '待收盘定稿', '已进入确认窗口，当前仍在趋势判定线上方', '按收盘数据定稿。', 'info')
     addPrice(c, '参考价', f.price, '参考')
   }
   if (id === 'S2' || id === 'S4' || id === 'S5') c.scope = '日线 · 趋势口径'
-  if (f.period !== '1d') c.scopeHint = '本卡为日线趋势口径，持仓与成交见所选周期历史参考记录。'
+  if (f.period !== '1d') c.scopeHint = '本卡为日线趋势口径，持仓与配对见所选周期历史参考记录。'
   if (id !== 'S2' && typeof f.volumeConfirmed === 'boolean' && positive(f.volumeRatio)) {
     c.volume = { label: (f.volumeConfirmed ? '放量 ' : '缩量 ') + f.volumeRatio.toFixed(2) + 'x', weak: !f.volumeConfirmed }
   }
   return c
 }
 
+function weekCard(f: NewowPublicTradeFacts): TradeStateCard {
+  const w = f.week
+  if (!f.ready || !w || !w.key || typeof w.triggered !== 'boolean' || typeof w.closed !== 'boolean' ||
+      !positive(f.trendLine) || (!w.triggered && !w.signal)) {
+    return card('W0', '周线待核验', '缺少本周完整触发依据', '需要交易日历、同合约周线和已完成分钟序列。')
+  }
+  const result = w.triggered
+    ? w.closed
+      ? card('W4', '本周触发已定稿', '已收周 · 保留本周建仓触发记录', '触发记录与实际周线参考仓位独立。', 'holding')
+      : card('W3', '本周曾触发', '等待收周确认 · 仅预览', '周内回落后仍保留记录，进入下一交易周重新判定。', 'warning')
+    : w.signal === 'hold'
+      ? card('W2', '周线持仓中', '已完成周线仍持有', '参考状态来自已完成周线。', 'holding')
+      : card('W1', '等待周线建仓', '本周尚未触发', '按已完成分钟收盘价是否上穿上周判定线观察。', 'info')
+  result.scope = '周线 · ' + w.key + ' 起'
+  addPrice(result, '建仓触发价', f.trendLine, '上周趋势判定线')
+  addPrice(result, '当前参考价', f.price, '已完成行情')
+  if (result.id === 'W1' && w.distance && /^-?\d+\.\d{2}$/.test(w.distance)) {
+    result.scopeHint = '距触发价 ' + w.distance + '%'
+  }
+  return result
+}
+
 export function newowPublicTradeCard(f: NewowPublicTradeFacts): TradeStateCard {
-  return f.kind === 'osc' ? oscCard(f) : trendCard(f)
+  return f.kind === 'osc' ? oscCard(f) : f.period === '1w' ? weekCard(f) : trendCard(f)
 }

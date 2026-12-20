@@ -53,6 +53,8 @@ export function cdtDecide(D: BasisRawState, X: BasisRawState): Pick<BasisDecisio
   return { row: 'UU', action: '建仓', strength: 'ok', conflict: false }
 }
 function rawState(fact: Fact): BasisRawState | null {
+  if (fact.last_signal === null) return fact.age === -1 ? 'idle' : null
+  if (fact.last_signal) return fact.last_signal.kind === 'BUILD' ? 'holding' : 'cleared'
   return fact.state === 'buy' || fact.state === 'hold' ? 'holding'
     : fact.state === 'sell' ? 'cleared' : fact.state === 'wait' ? 'idle' : null
 }

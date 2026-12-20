@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 from itertools import groupby
+from zoneinfo import ZoneInfo
 from hashlib import sha256
 import json
 
@@ -120,14 +121,24 @@ def analyze_product(
         if cancelled():
             from .product_reader import NewowProductReadCancelled
             raise NewowProductReadCancelled("NEWOW_READ_CANCELLED")
+        read = None
         try:
             enforce_frequency(frequency.value)
+            if since > as_of.astimezone(ZoneInfo("Asia/Shanghai")).date():
+                raise NewowProductReadError("NEWOW_COMPLETE_PERIOD_MISSING")
             reader = reader_factory(frequency)
             window = reader.resolve_performance_window(product, frequency, since, None, as_of)
             read = reader.load(NewowProductQuery(product, ProductStrategy.TREND, frequency,
                               since, window.actual_through, performance_since=since,
                               performance_through=window.actual_through, as_of=as_of), as_of)
-            bars = tuple(b for b in read.replay_bars if since <= b.bar.trading_day <= window.actual_through
+            inputs = read.replay_bars
+            if getattr(read, "data_interruptions", ()):
+                # Raw reader bars carry physical ownership. The replay adapter
+                # additionally splits them at each proved quality interruption.
+                identity = build_product_identity(product, ProductStrategy.TREND, frequency,
+                    input_quality_policy=read.input_quality_policy, reference_price_policy=reference_price_policy)
+                inputs = iter_label_calculation_segments(identity, inputs, read.data_interruptions)
+            bars = tuple(b for b in inputs if since <= b.bar.trading_day <= window.actual_through
                          and b.bar.bar_end <= as_of and b.bar.observation_eligible)
             if any(b.frequency != frequency or b.bar.product != product or not b.bar.completed for b in bars):
                 raise NewowProductReadError("NEWOW_DATA_IDENTITY_INVALID")
@@ -168,4 +179,7 @@ def analyze_product(
                     since.isoformat(), None, 0, None, None, None, code,
                     **_four_step_identity(reference_price_policy),
                 )
+        finally:
+            if getattr(read, "close", None):
+                read.close()
     return ProductAnalysis(rank_combos(combos), four_step)

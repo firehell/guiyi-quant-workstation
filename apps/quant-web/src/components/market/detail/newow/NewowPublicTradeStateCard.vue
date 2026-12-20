@@ -4,7 +4,7 @@ import { newowPublicTradeCard, type NewowPublicTradeFacts } from '@/utils/newowP
 
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 
-const props = defineProps<{ facts: NewowPublicTradeFacts }>()
+const props = defineProps<{ facts: NewowPublicTradeFacts; separateMark?: boolean }>()
 const state = computed(() => newowPublicTradeCard(props.facts))
 const expanded = ref(false)
 const detailId = useId()
@@ -17,7 +17,7 @@ watch(() => [props.facts.kind, props.facts.period, props.facts.clock?.tradingDay
     <header>
       <strong class="badge" :data-tone="state.tone">{{ state.badge }}</strong>
       <strong v-if="state.action" class="action">{{ state.action }}</strong>
-      <strong v-if="state.floatingReturn !== undefined" class="pnl" :class="{ loss: state.floatingReturn < 0 }">
+      <strong v-if="!separateMark && state.floatingReturn !== undefined" class="pnl" :class="{ loss: state.floatingReturn < 0 }">
         {{ state.floatingReturn >= 0 ? '+' : '' }}{{ state.floatingReturn.toFixed(2) }}% 浮动
       </strong>
       <small v-if="state.scope" class="tag">{{ state.scope }}</small>
@@ -27,6 +27,7 @@ watch(() => [props.facts.kind, props.facts.period, props.facts.clock?.tradingDay
     <p v-if="facts.missingMinuteEnds?.length">缺 {{ facts.missingMinuteEnds.length }} 根已完成分钟线（北京时间） · {{ facts.missingMinuteEnds.map(end => formatBeijingInstant(end).replace(' 北京时间', '')).join('、') }}</p>
     <p v-if="state.line" class="state-line">{{ state.line }}</p>
     <p v-if="facts.kind === 'trend' && /^S[1-6]$/.test(state.id)" class="preview-basis">盘中预览 · 当日已完成分钟线合成日线状态，按分钟收盘价判定是否上穿上一交易日的趋势判定线。</p>
+    <p v-if="facts.week?.at">首次触发 · {{ formatBeijingInstant(facts.week.at) }}</p>
     <p v-if="state.scopeHint">{{ state.scopeHint }}</p>
     <div v-for="row in state.prices" :key="row.label" class="price">
       <span>{{ row.label }}</span>

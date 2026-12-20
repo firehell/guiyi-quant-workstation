@@ -53,7 +53,7 @@ export interface Cdv2 {
   volatility_level?: 'low' | 'mid' | 'high' | null
   extra_sources: Record<string, string>
   missing_roles: string[]
-  facts: { role: string; state: string | null; age: number; frequency: string; bar_end: string | null; physical_contract: string | null; segment_id: string | null; calculation_segment_id?: string | null; last_signal?: { action_id: string; kind: 'BUILD' | 'CLEAR'; bar_end: string; price: string; calculation_segment_id: string } | null; source_category: string; status: string; reason: string | null }[]
+  facts: { last_signal_trading_day?: string | null; formula_versions?: string[]; role: string; state: string | null; age: number; frequency: string; bar_end: string | null; physical_contract: string | null; segment_id: string | null; calculation_segment_id?: string | null; last_signal?: { action_id: string; kind: 'BUILD' | 'CLEAR'; bar_end: string; price: string; calculation_segment_id: string } | null; source_category: string; status: string; reason: string | null }[]
   presentation?: {
     version: string
     scope: 'daily_weekly' | 'daily_weekly_hourly'
@@ -61,7 +61,7 @@ export interface Cdv2 {
     first_action: { rule_token: string; level: 'ok' | 'warn' | 'violate' | 'unknown'; title: string; detail: string; source_formula_version: string | null }
   }
 }
-export interface NewowDecisionV2 { cdv2: Cdv2; prices: CrossPeriodPrices | null; daily_weekly_path?: DailyWeeklyPath }
+export interface NewowDecisionV2 { main_rise_facts?: Cdv2['facts']; cdv2: Cdv2; prices: CrossPeriodPrices | null; daily_weekly_path?: DailyWeeklyPath }
 
 export interface DailyWeeklyPathPeriod {
   frequency: '1d' | '1w' | '60m'

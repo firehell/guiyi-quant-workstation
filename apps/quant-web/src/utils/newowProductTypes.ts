@@ -283,8 +283,8 @@ function normalizeSectionValue(section: NewowProductSection, payload: unknown, m
 
 function normalizeChart(payload: unknown, meta: NewowProductMeta): NewowChartValue {
   const source = record(payload, 'chart.value')
-  const value = exactRecord({ next_older_window: null, price_reference: null, caution_events: [], display_events: [], breakout_events: [], ...source }, 'chart.value', [
-    'chart_from', 'chart_through', 'page_identity', 'price_unavailable_days', 'breakout_events', 'display_events', 'caution_events', 'bars', 'frames', 'actions', 'hints',
+  const value = exactRecord({ next_older_window: null, price_reference: null, reduce_ends: [], caution_events: [], display_events: [], breakout_events: [], ...source }, 'chart.value', [
+    'chart_from', 'chart_through', 'page_identity', 'price_unavailable_days', 'reduce_ends', 'breakout_events', 'display_events', 'caution_events', 'bars', 'frames', 'actions', 'hints',
     'trend_channel', 'price_reference', 'diagnostics', 'next_before', 'next_older_window', 'repainting', 'formal_signal_eligible', 'allowed_uses',
   ])
   const chartFrom = day(value.chart_from, 'chart_from')
@@ -330,6 +330,12 @@ function normalizeChart(payload: unknown, meta: NewowProductMeta): NewowChartVal
     return {...e,bar_end:bar!.bar_end} as unknown as import('../types/newowProduct').NewowCautionEvent
   })
   return {
+    reduce_ends: uniqueStrings(value.reduce_ends, 'chart.reduce_ends').map(raw => {
+      const end = instant(raw, 'chart.reduce_end')
+      const bar = bars.find(b => previewInstant(b.bar_end) === previewInstant(end))
+      if (!bar?.observation_eligible) throw new Error('unowned main-rise reduction')
+      return bar.bar_end
+    }),
     breakout_events: normalizeBreakoutEvents(value.breakout_events, bars, meta.identity.frequency, meta.as_of, meta.identity.product),
     display_events: normalizeDisplayEvents(value.display_events, bars, meta.identity.frequency, meta.as_of),
     caution_events: cautionEvents,
@@ -1167,8 +1173,12 @@ function normalizeDecisionV2(payload: unknown, meta: NewowProductMeta): import('
   }
   const facts = array(cd.facts,'cdv2.facts')
   if (facts.length !== 6) throw new Error('cdv2 facts missing')
-  facts.forEach(raw => {
-    const f = record(raw,'cdv2.fact'); text(f.role,'cdv2.role')
+  const main = value.main_rise_facts === undefined ? [] : array(value.main_rise_facts, 'main_rise_facts')
+  if (main.length && main.length !== 3) throw new Error('main rise period facts missing')
+  for (const raw of [...facts, ...main]) {
+    const f = record(raw,'cdv2.fact')
+    if (f.last_signal_trading_day != null) day(f.last_signal_trading_day, 'cdv2.signal_day')
+    text(f.role,'cdv2.role')
     if (!Number.isInteger(f.age) || Number(f.age)<-1) throw new Error('cdv2 age')
     if (f.bar_end !== null) requireNotAfter(instant(f.bar_end,'cdv2.bar_end'),meta.as_of,'cdv2.bar_end','meta.as_of')
     if (f.last_signal !== undefined && f.last_signal !== null) {
@@ -1183,7 +1193,7 @@ function normalizeDecisionV2(payload: unknown, meta: NewowProductMeta): import('
       text(signal.calculation_segment_id,'cdv2.signal_segment')
       requireExact(signal.calculation_segment_id,f.calculation_segment_id,'cdv2.signal_segment')
     }
-  })
+  }
   if (cd.period_conflict !== undefined) {
     const p=exactRecord(cd.period_conflict,'period_conflict',['version','hit','code','week_state','day_state'])
     requireExact(p.version,'newow_period_conflict_v3379_v1','period_conflict.version')

@@ -111,7 +111,7 @@ test('candidate four-step accepts only the gap-fill model and its exact public s
   assert.equal(validateAiAnalysis(response, 'jm', asOf), false)
 })
 
-test('gap-fill ranking binds the new summary version and source to the gap-fill four-step model', () => {
+test('gap-fill ranking binds the new summary version and source to the gap-fill four-step model', async () => {
   const response = { ...output(), schema_version: 'newow_ai_analysis_v5',
     formula_version: 'newow_ai_summary_ranking_gap_fill_page_v1',
     page_source_sha256: '624f8216ebafd26f911665bef6473ec188326c87c9b0b772783b7d3cf408d836',
@@ -124,6 +124,14 @@ test('gap-fill ranking binds the new summary version and source to the gap-fill 
     },
   }
   assert.equal(validateAiAnalysis(response, 'jm', asOf), true)
+  const chart = { strategy:'main_rise', frequency:'5m', trading_day:'2026-09-24', revision:'a'.repeat(64) }
+  const request = async (path, config) => {
+    assert.equal(path, '/market/newow/historical-chart')
+    assert.deepEqual(config.params, { product:'jm', strategy:'main_rise', frequency:'5m', trading_day:chart.trading_day, section:'comparison' })
+    return { revision:chart.revision, trading_day:chart.trading_day, comparison:response }
+  }
+  assert.equal(await getNewowAiAnalysis('jm', asOf, { request, chart }), response)
+  await assert.rejects(getNewowAiAnalysis('jm', asOf, { request, chart:{...chart, revision:'b'.repeat(64)} }))
   assert.equal(validateAiAnalysis({ ...response, formula_version: output().formula_version }, 'jm', asOf), false)
   assert.equal(validateAiAnalysis({ ...response, page_source_sha256: output().page_source_sha256 }, 'jm', asOf), false)
 })

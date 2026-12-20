@@ -70,7 +70,8 @@ const localDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', 
 /** Adapt normalized same-owner completed replay facts to the page's LAST signal states. */
 export function newowLevelTimeframes(input: NewowLevelInput): LevelTimeframes | null {
   const { decision, owner } = input
-  const family = levelFamily(input.strategy, input.dominant)
+  const main = input.strategy === 'main_rise' && decision?.main_rise_facts
+  const family = main ? 'main_rise' : levelFamily(input.strategy, input.dominant)
   const cutoff = previewInstant(input.asOf)
   if (!family || !decision?.cdv2 || !owner?.physicalContract || !owner.segmentId || cutoff === null ||
       previewInstant(decision.cdv2.as_of) !== cutoff) return null
@@ -78,7 +79,7 @@ export function newowLevelTimeframes(input: NewowLevelInput): LevelTimeframes | 
 
   const tf: LevelTimeframes = {}
   for (const { key, role, frequency } of periods) {
-    const matches = decision.cdv2.facts.filter(f => f.role === family + '_' + role)
+    const matches = (main || decision.cdv2.facts).filter(f => f.role === family + '_' + role)
     if (matches.length > 1) return null
     const fact = matches[0]
     // An unavailable period could outrank every verified holding. Withhold its exit call.
@@ -99,7 +100,7 @@ export function newowLevelTimeframes(input: NewowLevelInput): LevelTimeframes | 
     if (at === null || at > end || !signal.action_id || !fact.calculation_segment_id ||
         signal.calculation_segment_id !== fact.calculation_segment_id || (signal.kind !== 'BUILD' && signal.kind !== 'CLEAR')) return null
     tf[key] = { status: signal.kind === 'BUILD' ? 'holding' : 'cleared', price: signal.price,
-      date: localDate.format(new Date(signal.bar_end)) }
+      date: fact.last_signal_trading_day ?? localDate.format(new Date(signal.bar_end)) }
   }
   return tf
 }
