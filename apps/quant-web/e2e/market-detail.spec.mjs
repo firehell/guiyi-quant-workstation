@@ -332,7 +332,7 @@ test('shared K-line keeps its automatic target when earlier history arrives befo
     await nextTick()
     const readyBefore = root.querySelector('[data-chart-viewport-ready]').dataset.chartViewportReady
     const countBefore = session.length()
-    chart.value.prependBars(bars.slice(0, 10))
+    chart.value.prependWindow(bars)
     window.__prependBeforeStable = {
       read: () => native.timeScale().getVisibleLogicalRange(),
       stop: () => { app.unmount(); session.dispose(); root.remove() },
@@ -583,6 +583,26 @@ test('HTDY joins all three lines across a roll without horizontal last-price lin
   await expect.poll(strokes).toEqual([[2, 2], [2, 2], [2, 2]])
   await replaceWindow('preview')
   await expect.poll(strokes).toEqual([[1, 2], [1, 2], [1, 2]])
+})
+
+test('HTDY keeps one path per channel when paging within the same physical contract', async ({ page }) => {
+  const days = Array.from({ length: 300 }, (_, i) => new Date(Date.UTC(2025, 0, 1 + i, 7)))
+    .filter(day => ![0, 6].includes(day.getUTCDay())).slice(0, 200)
+  const bars = days.map((day, i) => ({
+    ...detailBar('jm', i), trading_day: day.toISOString().slice(0, 10), bar_end: day.toISOString(),
+  }))
+  await mockMarketDetail(page, { barsPage: ({ url }) => {
+    if (url.searchParams.get('frequency') !== '1d') return
+    return url.searchParams.has('before') ? { bars: bars.slice(0, 50) } : {
+      bars: bars.slice(50), page: { has_more_before: true, next_before: bars[50].bar_end },
+    }
+  } })
+  const strokes = await trackStudyPaths(page, ['#60c9b4', '#74cce7', '#ebad62'])
+  await page.goto('/market/chart?symbol=jm&view=htdy&series_kind=actual_dominant&frequency=1d')
+  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-chart-viewport-ready', 'true')
+  for (let i = 0; i < 7; i++) await page.getByRole('button', { name: '缩小', exact: true }).click()
+  await expect(page.getByText('已到最早可用数据', { exact: true })).toBeVisible()
+  await expect.poll(async () => (await strokes()).map(paths => Math.max(...paths))).toEqual([199, 199, 199])
 })
 
 test('Free EMA21 joins adjacent valid points across a contract price gap', async ({ page }) => {

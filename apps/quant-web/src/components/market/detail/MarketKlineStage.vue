@@ -128,7 +128,7 @@ watch(() => props.mutation, async (mutation) => {
   await nextTick()
   if (!chart.value) return
   if (mutation.kind === 'replace') chart.value.replaceBars(props.bars, !followLatest.value)
-  else if (mutation.kind === 'prepend') chart.value.prependBars(mutation.bars)
+  else if (mutation.kind === 'prepend') chart.value.prependWindow(props.bars)
   else {
     chart.value.updateLiveBars(props.bars)
     if (followLatest.value) chart.value.scrollToLatest()
