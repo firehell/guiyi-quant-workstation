@@ -17,9 +17,9 @@ from .historical_plus_costs import (
     CFFEX_COST_INDEX_SHA256, CFFEX_COST_PROFILE,
     CFFEX_HOURLY_TREND_COST_INDEX_SHA256, CFFEX_HOURLY_TREND_COST_PROFILE,
     COMBINED_COST_INDEX_SHA256, COMBINED_COST_PROFILE, COST_PROFILE as HISTORICAL_COST_PROFILE,
-    HistoricalCostSlice, read_cost_slice,
+    HistoricalCostSlice, INTRADAY_INDEX_SHA256, INTRADAY_PROFILE, read_cost_slice,
 )
-from .native_products import CFFEX_INDEX_PRODUCTS, GUIDED_INTRADAY_PERIODS, GUIDED_PRODUCTS, registered_product
+from .native_products import CFFEX_INDEX_PRODUCTS, GUIDED_INTRADAY_PERIODS, GUIDED_PRODUCTS, index_combination_admitted, registered_product
 
 if TYPE_CHECKING:
     from .plus_inputs import Session
@@ -34,6 +34,7 @@ CZCE_NO_PUBLISHED_DAILY_LIMIT = "czce_clear_and_reference_trade_limit_v1"
 CZCE_DATED_DAILY_LIMIT = "czce_clear_and_reference_trade_limit_v2"
 GFEX_DATED_DAILY_LIMIT = "gfex_dated_daily_opening_limits_v1"
 PS_SAME_SESSION_OPENING_BUDGET = "gfex_ps_verified_30m_opening_slots_v1"
+DCE_INTRADAY_BUDGET = "dce_202611_one_lot_no_separate_cap_listed_v1"
 PS_GROSS_OPENING_BUDGET = "gfex_ps_verified_gross_daily_opening_cap_v1"
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 ROWS_SHA256 = "b7c8a54d7c586198e39e8eaa736fbe82ba6ace3d2874891172a3490d04f5beb9"
@@ -582,7 +583,9 @@ def _read(path: Path) -> bytes:
 
 
 def uses_minimum_size(product: str, strategy: str, frequency: str) -> bool:
-    minimum_size = product in CFFEX_INDEX_PRODUCTS or product in MINIMUM_SIZE_PRODUCTS or (product == "si" and strategy == "newow_trend")
+    if product in CFFEX_INDEX_PRODUCTS:
+        return index_combination_admitted(product, strategy, frequency)
+    minimum_size = product in MINIMUM_SIZE_PRODUCTS or (product == "si" and strategy == "newow_trend")
     return (minimum_size and strategy in {"newow_trend", "newow_oscillation"}
             and frequency in {"15m", "30m", "60m"})
 
@@ -882,6 +885,7 @@ class DatedCosts:
             "rows": [dated_archive[day] for day in sorted(dated_archive)],
         })
         profile = {
+            INTRADAY_INDEX_SHA256: INTRADAY_PROFILE,
             COMBINED_COST_INDEX_SHA256: COMBINED_COST_PROFILE, CFFEX_COST_INDEX_SHA256: CFFEX_COST_PROFILE,
             CFFEX_HOURLY_TREND_COST_INDEX_SHA256: CFFEX_HOURLY_TREND_COST_PROFILE,
         }.get(historical.index_sha256, HISTORICAL_COST_PROFILE)
@@ -902,7 +906,7 @@ class DatedCosts:
             historical = cls.read_historical_costs(path, contract, required)
             # CFFEX stock index futures use size 1–10 for market orders and
             # cap speculative daily opening per contract at 500 lots.
-            slots = 240 // int(signal_frequency[:-1]) if signal_frequency in {"15m", "30m", "60m"} else 0
+            slots = 240 // int(signal_frequency[:-1]) if signal_frequency in GUIDED_INTRADAY_PERIODS else 0
             if not slots:
                 raise BacktestError("PLUS_CFFEX_TERMS_UNVERIFIED")
             archived = historical.historical_costs.rows
@@ -951,6 +955,10 @@ class DatedCosts:
         index = path if path and path.name == "index.json" else None
         supplement_silicon_warmup = minimum_order_size and contract.startswith("SI") and contract in REVIEWED_MINIMUM_COSTS
         historical = cls.read_historical_costs(index, contract, required) if index and not supplement_silicon_warmup else None
+        if historical and historical.profile_id == INTRADAY_PROFILE:
+            if minimum_order_size:
+                raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
+            return _dce_intraday_costs(historical, signal_frequency, verified_sessions)
         if historical and contract == ec_transition.CONTRACT and set(required) <= ec_transition.ORDER_DAYS:
             ec_transition.check_limit_order_terms(required, historical.historical_costs.rows,
                                                   historical.margin_at_settlement, signal_frequency)
@@ -1180,6 +1188,13 @@ class DatedCosts:
             snapshot["limit_order_trading_days"] = [day.isoformat() for day in self.rows]
         return snapshot
 
+    def validate_activation(self, start: date) -> None:
+        # Pre-activation rows in the November archive warm the indicator only.
+        if self.profile_id == INTRADAY_PROFILE:
+            activation = {"JD2701": date(2026, 11, 17), "EB2701": date(2026, 11, 23)}
+            if start < activation.get(self.contract, date(2026, 11, 16)) or start not in self.rows:
+                raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
+
     def verify_unchanged(self) -> None:
         if self.order_policy == ao_listing.POLICY:
             ao_listing.verify_unchanged()
@@ -1193,6 +1208,26 @@ class DatedCosts:
             unchanged = False
         if not unchanged:
             raise BacktestError("PLUS_COST_PROFILE_CHANGED_DURING_RUN")
+
+
+def _dce_intraday_costs(costs: DatedCosts, frequency, sessions) -> DatedCosts:
+    # These six physical contracts have no separate opening cap listed in the
+    # reviewed schedule. Keep the null separate from the one-order maximum.
+    if (frequency not in GUIDED_INTRADAY_PERIODS or not sessions or costs.historical_costs is None
+            or costs.contract not in {"A2701", "EB2612", "EB2701", "EG2701", "JD2612", "JD2701"}):
+        raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
+    maximum = 300 if costs.contract.startswith("JD") else 1000
+    expected = {"minimum_quantity": 1, "maximum_quantity": maximum, "gross_day_open_limit": None}
+    for row in costs.historical_costs.rows.values():
+        if (row.get("market_order") != expected or row["max_order_quantity"] is not None
+                or Decimal(row["min_order_quantity"]) != 1
+                or row.get("reporting_fee") != {"fee_schedule": "dce_20260601_first_4000_zero_v1"}):
+            raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
+    # One lot per signal, at most three messages per native minute including
+    # cancellation and switch close. No additional reporting fee below 4000.
+    slots = _verified_daily_opening_slots(costs.rows, sessions, 345, frequency)
+    budget = OpeningBudget(DCE_INTRADAY_BUDGET, {day: (count, None) for day, count in slots.items()})
+    return replace(costs, opening_budget=budget)
 
 
 class DatedCostDataSource:

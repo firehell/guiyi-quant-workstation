@@ -177,6 +177,21 @@ def read_reconstructions(path: Path, product: str, *, expected_sha256: str | Non
     return records
 
 
+_CFFEX_INDEX_PINS = frozenset({
+    CFFEX_REPLAY_INDEX_SHA256,
+    "467d78d0eea545aa03f5ee11715c7058763083d3024e868fa6e4e82a77f04ab3",
+})
+
+
+def approved_index_digest(root: Path) -> str:
+    if not root.is_absolute():
+        raise ValueError("BACKTEST_RANK1_REPLAY_INVALID")
+    checksum = sha256((root / REPLAY_INDEX).read_bytes()).hexdigest()
+    if checksum not in _CFFEX_INDEX_PINS:
+        raise ValueError("BACKTEST_RANK1_REPLAY_INVALID")
+    return checksum
+
+
 def read_approved_reconstructions(root: Path, index_sha256: str, product: str) -> dict[date, Rank1Reconstruction]:
     if not root.is_absolute() or not _SHA256.fullmatch(index_sha256) or not re.fullmatch(r"[a-z]{1,8}", product):
         raise ValueError("BACKTEST_RANK1_REPLAY_INVALID")
@@ -186,7 +201,7 @@ def read_approved_reconstructions(root: Path, index_sha256: str, product: str) -
     index = json.loads(index_data)
     if (index["policy"] != REPLAY_POLICY
             and (index["policy"] != CFFEX_REPLAY_POLICY or product not in {"ic", "im"}
-                 or index_sha256 != CFFEX_REPLAY_INDEX_SHA256)):
+                 or index_sha256 not in _CFFEX_INDEX_PINS)):
         raise ValueError("BACKTEST_RANK1_REPLAY_INVALID")
     checksum = index["products"].get(product)
     if checksum is None:

@@ -44,7 +44,9 @@ from .native_signal_bars import (
     published_schedule,
 )
 from .native_strategy import strategy_for
-from .plus_costs import DatedCostDataSource, DatedCosts, MINIMUM_SIZE_EXECUTION_POLICY, PS_GROSS_OPENING_BUDGET
+from .plus_costs import (
+    DCE_INTRADAY_BUDGET, DatedCostDataSource, DatedCosts, MINIMUM_SIZE_EXECUTION_POLICY, PS_GROSS_OPENING_BUDGET,
+)
 from .plus_inputs import MINUTE, InputSlice, Minute, NativeConfig, finite, local, native_trading_hours, preflight
 from .plus_reconcile import (
     ACCOUNT_BINARY_TOLERANCE,
@@ -294,8 +296,8 @@ class NativeRun(CheckedRun):
         )
         self.ao_dated_orders = costs is not None and costs.order_policy == ao_execution.POLICY
         opening_budget = costs.opening_budget if costs is not None else None
-        self.gross_opening_budget = (opening_budget.days
-                                     if opening_budget is not None and opening_budget.policy in {PS_GROSS_OPENING_BUDGET, CFFEX_OPENING_LIMIT_POLICY} else None)
+        tracked = {PS_GROSS_OPENING_BUDGET, CFFEX_OPENING_LIMIT_POLICY, DCE_INTRADAY_BUDGET}
+        self.gross_opening_budget = opening_budget.days if opening_budget and opening_budget.policy in tracked else None
         self.native_checkpoint: dict | None = None
         self.first_evaluation_state: dict | None = None
         self.contract = config.contract
@@ -1000,6 +1002,7 @@ def execute(config: dict, run_id: str, bundle: Path, expected_snapshot: dict | N
         cost_profile, native.contract, execution_days(native, packet), signal_frequency=native.signal_frequency,
         minimum_order_size=native.minimum_order_size, verified_sessions=packet.sessions,
     )
+    costs.validate_activation(native.start)
     if expected_snapshot is not None and (
         expected_snapshot.get("data_revision") != packet.dataset_revision
         or expected_snapshot.get("input_sha256") != _input_identity(packet, costs, native.signal_publications)

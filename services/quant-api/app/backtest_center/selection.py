@@ -47,7 +47,7 @@ from .native_signal_bars import PUBLISHED_FREQUENCIES, SignalPublicationBlocked
 from .native_strategy import strategy_for
 from .plus_costs import uses_minimum_size
 from .provenance import signal_authority_digest
-from .rank1_replay import CFFEX_REPLAY_INDEX_SHA256, read_approved_reconstructions
+from .rank1_replay import approved_index_digest, read_approved_reconstructions
 from .rollover_identity import product_policy
 from .incremental import TIMELINE_VERSION
 
@@ -422,7 +422,7 @@ def load_selection_plan(selection: BacktestSelection, *, checkpointed: bool = Fa
             replay_index = os.getenv("GUIYI_BACKTEST_RANK1_REPLAY_SHA256")
             if selection.product in CFFEX_INDEX_PRODUCTS:
                 replay_directory = os.getenv("GUIYI_BACKTEST_CFFEX_RANK1_REPLAY_DIR")
-                replay_index = CFFEX_REPLAY_INDEX_SHA256 if replay_directory else None
+                replay_index = approved_index_digest(Path(replay_directory)) if replay_directory else None
             replay_rows = None
 
             def replay_for_day(day):
