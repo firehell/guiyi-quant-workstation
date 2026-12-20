@@ -73,31 +73,11 @@ def test_retained_cleanup_is_exact_and_independent_of_failed_mutable_status(tmp_
     assert retained_cleanup_receipt(**{**scope, "day": DAY + timedelta(days=1)}) is None
 
 
-def test_reference_intake_resumes_unfinished_routes_and_acknowledges_once(tmp_path):
-    from app.market_data.newow.market_reference_after_close import consume_receipt
-
-    receipt = archive_receipt(_status(), now=FINISHED)
-    state = {"tick": 0}
-    ids = ("reference-stream:" + "1" * 64, "reference-stream:" + "2" * 64)
-    def refresh(receipt, completed, cancelled):
-        assert not cancelled()
-        state["tick"] += 1
-        completed.add(ids[0])
-        if state["tick"] >= 2:
-            completed.add(ids[1])
-        return ids
-
-    assert consume_receipt(tmp_path, receipt, refresh=refresh)["status"] == "completed"
-    assert consume_receipt(tmp_path, receipt, refresh=refresh)["status"] == "already_consumed"
-    assert state["tick"] == 2
-
-
-def test_reference_intake_never_acknowledges_empty_or_changed_scope(tmp_path):
-    from app.market_data.newow.market_reference_after_close import consume_receipt
-
-    receipt = archive_receipt(_status(), now=FINISHED)
-    assert consume_receipt(tmp_path, receipt, refresh=lambda *_: ())["status"] == "no_routes"
-    assert not list(tmp_path.rglob("*.json"))
+def test_legacy_strategy_intake_is_retired():
+    from app.market_data.newow import market_reference_after_close as archive
+    assert not hasattr(archive, "consume_receipt")
+    assert not hasattr(archive, "run_receipt")
+    assert not hasattr(archive, "serve_formal_receipts")
 
 
 def test_web_selection_reads_only_the_latest_committed_historical_reference(monkeypatch):
@@ -338,7 +318,7 @@ def test_formal_reference_waits_for_current_scope_after_product_retirement():
     from types import SimpleNamespace
 
     import pytest
-    from app.market_data.newow.market_reference_after_close import _current_scope_receipt
+    from app.market_data.market_archive import current_scope_receipt
     from app.market_data.operational_universe import load_operational_products
     from app.market_data.product_retirement import predecessor_44_market_scope, predecessor_51_market_scope, predecessor_59_market_scope
 
@@ -351,13 +331,13 @@ def test_formal_reference_waits_for_current_scope_after_product_retirement():
     earlier = SimpleNamespace(revisions={**former.revisions, "rs": "verified"})
     unexpected = SimpleNamespace(revisions={**current.revisions, "hc": "verified"})
 
-    assert _current_scope_receipt(current, products) is current
-    assert _current_scope_receipt(immediate, products) is None
-    assert _current_scope_receipt(prior, products) is None
-    assert _current_scope_receipt(former, products) is None
-    assert _current_scope_receipt(earlier, products) is None
+    assert current_scope_receipt(current, products) is current
+    assert current_scope_receipt(immediate, products) is None
+    assert current_scope_receipt(prior, products) is None
+    assert current_scope_receipt(former, products) is None
+    assert current_scope_receipt(earlier, products) is None
     with pytest.raises(ValueError, match="MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID"):
-        _current_scope_receipt(unexpected, products)
+        current_scope_receipt(unexpected, products)
 
 
 

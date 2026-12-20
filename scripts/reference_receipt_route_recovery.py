@@ -10,7 +10,7 @@ from sqlalchemy import select
 from app.db.readonly import readonly_transaction
 from app.market_data.live_recovery_guard import _file_guard
 from app.market_data.market_archive import current_retained_receipt, formal_archive_root, reference_catalog_revision
-from app.market_data.newow.market_reference_after_close import _current_scope_receipt
+from app.market_data.market_archive import current_scope_receipt
 from app.reference_trading.advance_recovery import recover_cancelled_advance
 from app.reference_trading.completed_refresh_recovery import _lock_generation, reconcile_completed_refresh
 from app.reference_trading.endpoint_refresh_recovery import reconcile_endpoint_refresh, verify_endpoint_generation
@@ -203,7 +203,7 @@ def main():
     root = formal_archive_root()
     products = set(load_operational_products())
     def current():
-        receipt = _current_scope_receipt(current_retained_receipt(root, now=datetime.now(UTC)), products)
+        receipt = current_scope_receipt(current_retained_receipt(root, now=datetime.now(UTC)), products)
         require(receipt and receipt.identity == args.receipt, 'MARKET_ARCHIVE_SOURCE_CHANGED')
         return receipt
 

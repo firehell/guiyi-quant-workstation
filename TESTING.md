@@ -828,7 +828,7 @@ HTDY 再读取 32 Bar 上下文；其测试适配器把历史夹具包装成完�
 
 ## Unified Reference Trading P9 工程准备
 
-牛哇指标归档由正式分钟服务托管，不使用旧的独立安装入口。
+确认旧归档接口、服务注册和启动入口均已移除，四副图在当前与历史窗口均能按需复算。
 本地工程验证只运行临时 HOME、假 launchctl 和只读 manifest 测试，不加载真实服务。
 
 ```bash
@@ -1919,7 +1919,7 @@ PYTHONPATH=services/quant-api:packages/quant-core uv run --project services/quan
   services/quant-api/tests/reference_trading/test_refresh_priority.py \
   services/quant-api/tests/reference_trading/test_historical_refresh_priority.py \
   services/quant-api/tests/reference_trading/test_historical_service_read_interrupt.py \
-  services/quant-api/tests/reference_trading/test_worker_entry.py \
+  services/quant-api/tests/test_reference_worker_retired.py services/quant-api/tests/test_workstation_historical_chart.py \
   services/quant-api/tests/test_handover_consumers.py
 ```
 

@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from threading import Barrier, Event
 from types import SimpleNamespace
 import asyncio
@@ -54,31 +54,6 @@ def test_active_directory_uses_existing_public_entrypoints(client):
         response = client.get(f"{PREFIX}/newow_trend/bindings?product={product}&frequency=60m")
         assert response.status_code == 410
         assert response.json()["detail"]["code"] == "PRODUCT_RETIRED"
-
-
-def test_formal_runtime_keeps_receipt_and_heartbeat_identities(monkeypatch):
-    from app import runtime_bindings, runtime_handover
-
-    now = datetime.now(UTC)
-    monkeypatch.setattr(runtime_bindings, "resolve_service_binding",
-                        lambda _: SimpleNamespace(enabled=True, generation=96, tag="v1.16.152", commit="a" * 40))
-    state = dict(generation=96, phase="active", at=now.isoformat(), ready=True,
-                 proof={"reference_receipts": "waiting_archive", "canonical_compute": "pending"})
-    monkeypatch.setattr(runtime_handover, "read_service_state", lambda _: state)
-    adapter = newow.Newow(lambda: None, receipt_only=True, formal=True)
-    read = adapter.runtime()
-    assert read["status"] == "WAITING"
-    assert read["domain_status"] == "waiting_archive"
-    assert read["worker_status"] == "ready"
-    assert read["heartbeat_at"] == now.isoformat()
-    assert read["generation"] == 96
-    assert read["diagnostics"]["canonical_compute"] == "pending"
-    state["at"] = (now - timedelta(seconds=61)).isoformat()
-    state["proof"] = {"reference_receipts": "current"}
-    read = adapter.runtime()
-    assert read["status"] == "STALE"
-    assert read["domain_status"] == "current"
-    assert read["source_as_of"] == state["at"]
 
 
 def test_formal_evidence_fallback_keeps_history_and_current_result_distinct(monkeypatch):
@@ -423,19 +398,6 @@ def test_workstation_catalog_is_consistent_with_backtest_admission(client, monke
     assert set(rows) == set(CATALOG)
 
 
-@pytest.mark.parametrize(("worker", "archive", "expected"), [
-    ("ready", "partial", "OBSERVATION_ONLY"), ("not_ready", "unavailable", "BLOCKED"),
-])
-def test_indicator_worker_does_not_imply_strategy_execution(monkeypatch, worker, archive, expected):
-    monkeypatch.setattr(newow, "read_worker_health_summary", lambda **kw: {
-        "status": worker, "binding_status": "ENABLED", "reference_receipts": "calculation_paused",
-        "indicator_archive": archive, "indicator_archive_unavailable": 3,
-    })
-    read = newow.Newow(lambda: None, receipt_only=True, formal=True).runtime()
-    assert read["status"] == expected
-    assert read["diagnostics"] == {"indicator_archive": archive, "indicator_archive_unavailable": 3}
-
-
 @pytest.mark.parametrize(("status", "current", "expected"), [
     ("WAITING_SESSION", True, "WAITING_SESSION"), ("WAITING_SESSION", False, "UNVERIFIED"),
     ("MANUAL_REQUIRED", True, "UNVERIFIED"), ("STALE", True, "STALE"),
@@ -480,3 +442,14 @@ def test_htdy_endpoint_archive_is_independent_and_pinned(client, monkeypatch, tm
     assert client.get(path).json()["diagnostic"] == "HTDY_STUDY_UNAVAILABLE"
     htdy.ARCHIVE.write_text("{}")
     assert client.get(path).json()["diagnostic"] == "HTDY_STUDY_CHANGED"
+
+
+@pytest.mark.parametrize("options", [{}, {"formal": True, "receipt_only": True}, {"develop": True}])
+def test_newow_is_on_demand_observation_without_worker_state(monkeypatch, options):
+    from app import runtime_handover
+
+    monkeypatch.setattr(runtime_handover, "read_service_state", lambda _: pytest.fail("unexpected worker probe"))
+    read = newow.Newow(lambda: None, **options).runtime()
+    assert read["status"] == "OBSERVATION_ONLY"
+    assert read["executable"] is False
+    assert "worker_status" not in read and "heartbeat_at" not in read

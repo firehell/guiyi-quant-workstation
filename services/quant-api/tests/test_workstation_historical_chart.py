@@ -128,3 +128,12 @@ def test_archived_trade_query_checks_stream_scope_before_snapshot(monkeypatch, a
     with pytest.raises(query.QueryConflict, match="REFERENCE_TRADE_ENDPOINT_UNAVAILABLE"):
         reader.trades("stream", since=DAY, through=DAY, cutoff=CLOSE, expected_product="pr")
     snapshot.assert_not_called()
+
+
+def test_workstation_registers_on_demand_indicators_without_background_archive():
+    from app.api.market_newow import router
+
+    paths = {route.path for route in router.routes}
+    assert "/api/v1/market/newow/indicators" in paths
+    assert "/api/v1/market/newow/historical-chart" in paths
+    assert "/api/v1/market/newow/archived-indicators" not in paths

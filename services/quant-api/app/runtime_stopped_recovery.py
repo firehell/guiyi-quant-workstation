@@ -14,7 +14,7 @@ from pathlib import Path
 from time import sleep
 
 from app import runtime_cohort_recovery as recovery
-from app.runtime_handover import deployment_lock, owner_lock_available
+from app.runtime_handover import deployment_lock
 from app.reference_trading.recovery_campaign import digest
 
 KIND = "consumer_stopped_confirmation_v1"
@@ -829,113 +829,6 @@ def close_disabled_calendars(host, source, audit, budget, record):
             require(disabled_calendars(host, source) == pending)
         budget()
         return expected
-
-
-def observe_stopped(host, source, budget, *, feed_pids, feed_parked=False, retained_backlog=False, terminal=False):
-    """Verify current controls and fresh OS/data facts; never restore old controls."""
-    from app.reference_trading.receiving_liveness import (
-        receiving_context_identity,
-        receiving_snapshot_identity,
-    )
-
-    intent = host.feed_close_intent(source, budget) if feed_parked else None
-    owner_options = {"feed_parked": True} if feed_parked else {}
-    with host._resume_owner_guards():
-        fixed = host._fixed(source, budget)
-        owners = host._parked_owners(source, held=True, **owner_options)
-        controls = host._controls(source)
-        calendars = {}
-        if terminal:
-            calendars = disabled_calendars(host, source)
-        else:
-            require(all(
-                host.definition_absent(recovery.registry(source["new"]).services[name])
-                for name in recovery.CALENDARS
-            ))
-        if feed_parked:
-            require(host._feed_pids(source) == intent["observed_pids"])
-        else:
-            require(host._feed_exited(source, feed_pids, budget))
-        require(host._calculation_boundary() is True)
-        original = recovery._resolution_source(
-            host.directory / "cohort-attempts" / source["plan_sha256"] / "state.json"
-        )[1]
-        from app.runtime_deployment import observation_progress, recovery_progress_reached
-
-        for name in ("market-feed", "live"):
-            require(
-                recovery_progress_reached(
-                    observation_progress(name),
-                    original["effects"]["drain"]["progress"][name],
-                    service=name,
-                )
-            )
-        snapshot = host._snapshot(source, budget)
-        require(retained_backlog or (
-            snapshot["old_tail_reached"] is True
-            and all(
-                row["ack"] == row["current_tail"] == row["final_tail"]
-                for row in snapshot["days"].values()
-            )
-        ))
-        if retained_backlog:
-            require(not feed_parked and all(
-                row["current_tail"] == row["final_tail"] == row["old_tail"]
-                for row in snapshot["days"].values()
-            ))
-            frontier = host._feed_frontiers(source, budget, retained_backlog=True)
-            require(host._feed_frontiers(source, budget, retained_backlog=True) == frontier
-                    and frontier["completed_sha256"] == receiving_snapshot_identity(snapshot))
-        else:
-            frontier = host._feed_frontiers(source, budget)
-            require(host._feed_frontiers(source, budget) == frontier)
-        require(
-            owners == host._parked_owners(source, held=True, **owner_options)
-            and controls == host._controls(source)
-        )
-        if feed_parked:
-            require(
-                host._feed_pids(source) == intent["observed_pids"]
-                and digest(frontier) == intent["frontiers_sha256"]
-                and digest(owners) == intent["owners_sha256"]
-                and digest(controls) == intent["controls_sha256"]
-            )
-        else:
-            require(host._feed_exited(source, feed_pids, budget))
-        # Kernel locks above cover the current owners throughout the readback.
-        require(
-            owner_lock_available("market-feed", runtime_dir=host.directory) is False
-        )
-        budget()
-        result = {
-            "registry_sha256": host.binding_hash(),
-            "installed_sha256": digest(fixed),
-            "old_exited_sha256": host._old_exited(source),
-            "protected": source["protected"],
-            "new_protected": host._new_protected,
-            "owners": owners,
-            "controls": controls,
-            "receiving": receiving_snapshot_identity(snapshot),
-            "receiving_context": receiving_context_identity(snapshot),
-            "window": host.recovery_window(),
-            "controller": host._controller(),
-            "frontiers_sha256": digest(frontier),
-        }
-        if terminal:
-            require(disabled_calendars(host, source) == calendars)
-            result["disabled_calendars"] = calendars
-        if feed_parked:
-            result.update(
-                feed_state="parked",
-                feed_close=intent,
-                feed_observed_pids=intent["observed_pids"],
-            )
-            require(valid_parked_feed_audit(result, source["new"]))
-        else:
-            result["feed_exited_pids"] = feed_pids
-        if retained_backlog:
-            result["retained_backlog"] = True
-        return result
 
 
 def reconcile_stopped(host, path):

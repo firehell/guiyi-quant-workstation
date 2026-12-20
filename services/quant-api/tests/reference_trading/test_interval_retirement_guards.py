@@ -3,16 +3,11 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
-from importlib import import_module
-from pathlib import Path
-import sys
-from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
 
-from app import runtime_bindings, runtime_handover
 from app.db.base import Base
 from app.models import Exchange, Instrument, TradingCalendar
 from app.reference_trading import interval_retirement as retirement
@@ -23,20 +18,12 @@ from app.reference_trading.models import (
     ReferenceStream, ReferenceTradeRow,
 )
 from app.reference_trading.query import HistoricalReferenceQuery
-from app.reference_trading.recovery_campaign import write_once
 from app.reference_trading.repository import ReferenceRepository, RepositoryConflict
 from guiyi_quant.reference_trading import CompletedReferenceBar, reduce_reference
 from guiyi_quant.reference_trading.strategy_checkpoint import adapter_checkpoint_to_json
 from tests.reference_trading import test_interval_retirement as samples
 from tests.reference_trading.test_formula_transition import BAR
 from tests.reference_trading.test_interval_retirement import NOW, plan_for, scenario
-
-
-@pytest.fixture
-def cli(monkeypatch):
-    root = Path(__file__).resolve().parents[4]
-    monkeypatch.syspath_prepend(str(root / "scripts"))
-    return import_module("reference_interval_retirement")
 
 
 def test_first_h1_requires_each_calendar_date_through_target(tmp_path):
@@ -57,73 +44,6 @@ def test_first_h1_requires_each_calendar_date_through_target(tmp_path):
                 retirement.first_session_endpoint(session, "rb", cut, data_root=tmp_path)
     finally:
         engine.dispose()
-
-
-def test_private_plan_larger_than_settings_budget_roundtrips(cli, tmp_path):
-    path = tmp_path / "plan.json"
-    plan = {"originals": ["a" * 64] * 17000}
-    write_once(path, plan)
-    assert path.stat().st_size > 1024 * 1024
-    assert cli.read_plan(path) == plan
-
-
-@pytest.mark.parametrize("mode, code", [
-    ("old_registration", "INTERVAL_RETIREMENT_ORIGINAL_INPUT_UNPROVEN"),
-    ("found", "INTERVAL_RETIREMENT_ORIGINAL_FOUND"),
-    ("append_before_commit", "INTERVAL_RETIREMENT_ORIGINAL_INPUT_UNPROVEN"),
-])
-def test_jd_operator_requires_stable_advanced_journal(cli, monkeypatch, mode, code):
-    from app import redis_connections
-    from app.market_data import observation_stream
-
-    day = retirement.JD_MISSING_H1.date()
-    fake = SimpleNamespace(close=lambda: None, journal_tail="1-0")
-    row = SimpleNamespace(stream_id="1-0", channel="live:bar:jd:60m",
-        data={"bar_end": (retirement.JD_MISSING_H1 + timedelta(minutes=mode != "found")).isoformat()})
-    journal = SimpleNamespace(
-        tail=lambda _: fake.journal_tail, cursor=lambda *_: "1-0",
-        registered_day=lambda _: day + timedelta(days=mode != "old_registration"),
-        read=lambda *a, **kw: (row,),
-    )
-    monkeypatch.setattr(redis_connections, "get_redis_connection", lambda: fake)
-    monkeypatch.setattr(observation_stream, "ObservationStream", lambda *a, **kw: journal)
-    with pytest.raises(RuntimeError, match=code):
-        proof = cli.check_jd_original_absent()
-        fake.journal_tail = "2-0"
-        cli.check_jd_journal_witness(*proof)
-
-
-def test_existing_drain_remains_owned_by_original_caller(cli, tmp_path, monkeypatch):
-    binding = SimpleNamespace(root=str(cli.ROOT), commit="c" * 40, generation=7, enabled=True)
-    monkeypatch.setattr(runtime_bindings, "resolve_service_binding", lambda service: binding)
-    monkeypatch.setattr(runtime_handover, "runtime_directory", lambda: tmp_path)
-    runtime_handover._write(tmp_path / "reference-worker.owner.json", {
-        "schema_version": 1, "service": "reference-worker", "generation": 7, "phase": "active",
-    })
-    old_request = runtime_handover.request_drain("reference-worker", generation=7, runtime_dir=tmp_path)
-    handover = tmp_path / "reference-worker.handover.json"
-    original = handover.read_bytes()
-    monkeypatch.setattr(cli, "verify_code", lambda *args: None)
-    monkeypatch.setattr(cli, "load_dependencies", lambda path: "a" * 64)
-    monkeypatch.setattr(cli, "business_claim_path", lambda: tmp_path / "claim.json")
-    monkeypatch.setattr(cli.signal, "signal", lambda *_: None)
-    from app.db import session as database
-    monkeypatch.setattr(database, "SessionLocal", SimpleNamespace(kw={
-        "bind": SimpleNamespace(dialect=SimpleNamespace(name="postgresql")),
-    }))
-    inventory = tmp_path / "inventory.json"
-    write_once(inventory, {})
-    monkeypatch.setattr(retirement, "INVENTORY_SHA256", sha256(inventory.read_bytes()).hexdigest())
-    monkeypatch.setattr(sys, "argv", [
-        "retire", "--phase", "execute", "--exact-root", str(cli.ROOT),
-        "--exact-commit", binding.commit, "--inventory", str(inventory),
-        "--plan", str(tmp_path / "plan.json"), "--attempt", str(tmp_path / "attempt"),
-    ])
-    with pytest.raises(RuntimeError, match="INTERVAL_RETIREMENT_OWNER_BUSY"):
-        cli.main()
-    cli.cancel_owned(tmp_path, binding, "different-request")
-    assert runtime_handover._read(handover)["request_id"] == old_request
-    assert handover.read_bytes() == original
 
 
 def test_idle_scheduling_cost_and_terminal_receipt_binding(monkeypatch):

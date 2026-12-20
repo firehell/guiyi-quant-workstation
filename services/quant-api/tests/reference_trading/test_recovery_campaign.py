@@ -89,55 +89,6 @@ def test_campaign_retains_known_activation_prefix_before_later_failure(tmp_path)
     assert events[-1]['stage'] == 'stopped_no_retry'
 
 
-def test_parked_owner_guard_holds_real_os_lock_without_rewriting_owner(tmp_path, monkeypatch):
-    from scripts.reference_observation_recovery import parked_reference_guard
-    import app.runtime_bindings as bindings
-    from app.runtime_handover import owner_lock_available
-    expected = {'generation':16}
-    monkeypatch.setattr(bindings,'resolve_service_binding',lambda _service:SimpleNamespace(generation=16))
-    monkeypatch.setattr(bindings,'bindings_sha256',lambda:'a'*64)
-    import scripts.reference_observation_recovery as entry
-    monkeypatch.setattr(entry, 'asdict', lambda _:expected)
-    directory = tmp_path.resolve()
-    owner = directory/'reference-worker.owner.json'
-    owner.write_text(json.dumps({'schema_version':1,'service':'reference-worker','generation':16,'phase':'parked','ready':False}))
-    handover = directory/'reference-worker.handover.json'
-    handover.write_text(json.dumps({'generation':16,'phase':'drain'}))
-    lock = directory/'reference-worker.owner.lock'
-    lock.touch(mode=0o600)
-    owner.chmod(0o600)
-    handover.chmod(0o600)
-    before = owner.read_bytes()
-    with parked_reference_guard(directory=directory, expected_binding=expected) as (guard, _hash):
-        assert not owner_lock_available('reference-worker',runtime_dir=directory)
-        guard()
-    assert owner_lock_available('reference-worker',runtime_dir=directory)
-    assert owner.read_bytes() == before
-
-
-from tests.alembic.conftest import isolated_postgres_engine  # noqa: F401, E402
-from tests.reference_trading.test_newow_worker_recovery import forward_postgresql  # noqa: F401, E402
-
-
-def test_cli_components_compose_real_pg_guards_without_starting_threads(forward_postgresql, tmp_path, monkeypatch):  # noqa: F811
-    from sqlalchemy.orm import sessionmaker
-    import app.db.session as database
-    import app.market_data.composition as composition
-    import app.redis_connections as connections
-    from scripts.reference_observation_recovery import components
-    factory = sessionmaker(forward_postgresql, expire_on_commit=False)
-    monkeypatch.setattr(database, 'SessionLocal', factory)
-    monkeypatch.setattr(composition, 'build_market_data_service', lambda _:SimpleNamespace())
-    monkeypatch.setattr(composition, 'canonical_root', lambda:tmp_path)
-    pubsub = SimpleNamespace(close=lambda:None)
-    redis = SimpleNamespace(pubsub=lambda **kwargs:pubsub, close=lambda:None)
-    monkeypatch.setattr(connections, 'get_redis_connection', lambda:redis)
-    with components(lambda:None) as (_repository, _recovery, _authority, worker, wake):
-        assert worker.scan_live is False
-        assert wake._stream.kind == 'completed'
-        assert worker.source_envelope is None
-
-
 def test_attempt_directory_entries_are_durable_before_return(tmp_path, monkeypatch):
     import os
     import stat

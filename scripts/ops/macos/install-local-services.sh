@@ -6,17 +6,13 @@ TEMPLATE_DIR="$PROJECT_ROOT/deploy/launchd"
 RENDER_DIR="$PROJECT_ROOT/.run/launchd"
 MARKET_RUNTIME_MARKER="$PROJECT_ROOT/.run/market-runtime-enabled"
 WEEKLY_AUDIT_MARKER="$PROJECT_ROOT/.run/weekly-audit-enabled"
-REFERENCE_WORKER_MARKER="$PROJECT_ROOT/.run/reference-worker-enabled"
 AGENT_DIR="$HOME/Library/LaunchAgents"
 RUNTIME_DIR="$HOME/Library/Application Support/GuiyiQuant"
 LOG_DIR="$HOME/Library/Logs/GuiyiQuant"
 PYTHON_BIN="$PROJECT_ROOT/services/quant-api/.venv/bin/python"
 MODE="${1:---render-only}"
-OPTIONAL_WORKER_SERVICE="reference-worker"
-if [[ "$MODE" == "--confirm-home-projection" ]]; then
-  OPTIONAL_WORKER_SERVICE="home-projection"
-  REFERENCE_WORKER_MARKER="$PROJECT_ROOT/.run/home-projection-enabled"
-fi
+OPTIONAL_WORKER_SERVICE="home-projection"
+PROJECTION_MARKER="$PROJECT_ROOT/.run/home-projection-enabled"
 
 # These entrypoints do not render files or mutate a service until an apply mode.
 case "$MODE" in
@@ -55,15 +51,13 @@ base_labels=(com.guiyi.quant-api com.guiyi.quant-web com.guiyi.quant-log-rotate)
 # authority is restored from its bounded install preimage.
 market_runtime_labels=(com.guiyi.quant-after-market com.guiyi.quant-late-provider-recovery com.guiyi.quant-live)
 weekly_audit_labels=(com.guiyi.quant-weekly-audit)
-reference_worker_labels=(com.guiyi.quant-reference-worker)
-render_labels=("${base_labels[@]}" "${market_runtime_labels[@]}" "${weekly_audit_labels[@]}" "${reference_worker_labels[@]}" com.guiyi.quant-home-projection)
+render_labels=("${base_labels[@]}" "${market_runtime_labels[@]}" "${weekly_audit_labels[@]}" com.guiyi.quant-home-projection)
 load_labels=("${base_labels[@]}")
 
-[[ "$MODE" == "--render-only" || "$MODE" == "--confirm-load" || "$MODE" == "--confirm-market-runtime" || "$MODE" == "--confirm-weekly-audit" || "$MODE" == "--confirm-reference-worker" || "$MODE" == "--confirm-home-projection" ]] || { printf 'usage: %s [--render-only|--confirm-load|--confirm-market-runtime|--confirm-weekly-audit|--confirm-reference-worker|--confirm-home-projection]\n' "$0" >&2; exit 2; }
-if [[ "$MODE" == "--confirm-weekly-audit" || "$MODE" == "--confirm-reference-worker" || "$MODE" == "--confirm-home-projection" ]]; then
+[[ "$MODE" == "--render-only" || "$MODE" == "--confirm-load" || "$MODE" == "--confirm-market-runtime" || "$MODE" == "--confirm-weekly-audit" || "$MODE" == "--confirm-home-projection" ]] || { printf 'usage: %s [--render-only|--confirm-load|--confirm-market-runtime|--confirm-weekly-audit|--confirm-home-projection]\n' "$0" >&2; exit 2; }
+if [[ "$MODE" == "--confirm-weekly-audit" || "$MODE" == "--confirm-home-projection" ]]; then
   api_plist="$AGENT_DIR/com.guiyi.quant-api.plist"
   identity_subject="weekly audit"
-  [[ "$MODE" != "--confirm-reference-worker" ]] || identity_subject="reference worker"
   [[ "$MODE" != "--confirm-home-projection" ]] || identity_subject="home projection"
   if [[ ! -f "$api_plist" || -L "$api_plist" ]] \
     || [[ "$(plutil -extract EnvironmentVariables.GUIYI_PROJECT_ROOT raw -o - "$api_plist" 2>/dev/null)" != "$PROJECT_ROOT" ]] \
@@ -72,19 +66,19 @@ if [[ "$MODE" == "--confirm-weekly-audit" || "$MODE" == "--confirm-reference-wor
     exit 1
   fi
 fi
-if [[ "$MODE" == "--confirm-reference-worker" || "$MODE" == "--confirm-home-projection" ]] \
+if [[ "$MODE" == "--confirm-home-projection" ]] \
   && { [[ ! -f "$RUNTIME_DIR/run-local-service.sh" || -L "$RUNTIME_DIR/run-local-service.sh" ]] \
     || ! cmp -s "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" "$RUNTIME_DIR/run-local-service.sh"; }; then
-  printf '[install-local-services] reference worker shared launcher mismatch\n' >&2
+  printf '[install-local-services] home projection shared launcher mismatch\n' >&2
   exit 1
 fi
-if [[ "$MODE" == "--confirm-reference-worker" || "$MODE" == "--confirm-home-projection" ]] \
-  && [[ -e "$REFERENCE_WORKER_MARKER" || -L "$REFERENCE_WORKER_MARKER" ]] \
-  && { [[ ! -f "$REFERENCE_WORKER_MARKER" || -L "$REFERENCE_WORKER_MARKER" ]] \
-    || [[ "$(stat -f '%Lp' "$REFERENCE_WORKER_MARKER" 2>/dev/null)" != "600" ]] \
-    || [[ "$(stat -f '%u' "$REFERENCE_WORKER_MARKER" 2>/dev/null)" != "$(id -u)" ]] \
-    || ! cmp -s "$REFERENCE_WORKER_MARKER" <(printf 'enabled\n'); }; then
-  printf '[install-local-services] reference worker activation marker invalid\n' >&2
+if [[ "$MODE" == "--confirm-home-projection" ]] \
+  && [[ -e "$PROJECTION_MARKER" || -L "$PROJECTION_MARKER" ]] \
+  && { [[ ! -f "$PROJECTION_MARKER" || -L "$PROJECTION_MARKER" ]] \
+    || [[ "$(stat -f '%Lp' "$PROJECTION_MARKER" 2>/dev/null)" != "600" ]] \
+    || [[ "$(stat -f '%u' "$PROJECTION_MARKER" 2>/dev/null)" != "$(id -u)" ]] \
+    || ! cmp -s "$PROJECTION_MARKER" <(printf 'enabled\n'); }; then
+  printf '[install-local-services] home projection activation marker invalid\n' >&2
   exit 1
 fi
 mkdir -p "$RENDER_DIR"
@@ -131,7 +125,7 @@ if [[ "$MODE" == "--confirm-market-runtime" ]]; then
   load_labels=("${market_runtime_labels[@]}")
 elif [[ "$MODE" == "--confirm-weekly-audit" ]]; then
   load_labels=("${weekly_audit_labels[@]}")
-elif [[ "$MODE" == "--confirm-reference-worker" || "$MODE" == "--confirm-home-projection" ]]; then
+elif [[ "$MODE" == "--confirm-home-projection" ]]; then
   load_labels=("com.guiyi.quant-$OPTIONAL_WORKER_SERVICE")
 fi
 
@@ -316,60 +310,60 @@ restore_market_install_preimage() {
   discard_market_install_preimage
 }
 
-reference_preimage_dir=""
-reference_preimage_existed=0
-reference_preimage_loaded=0
+projection_preimage_dir=""
+projection_preimage_existed=0
+projection_preimage_loaded=0
 
-prepare_reference_install_preimage() {
+prepare_projection_install_preimage() {
   local label="com.guiyi.quant-$OPTIONAL_WORKER_SERVICE"
   local plist="$AGENT_DIR/${label}.plist" state
-  [[ "$MODE" == "--confirm-reference-worker" || "$MODE" == "--confirm-home-projection" ]] || return 0
-  reference_preimage_dir="$(mktemp -d "$RENDER_DIR/reference-install-preimage.XXXXXX")" || return 1
-  chmod 700 "$reference_preimage_dir" || return 1
+  [[ "$MODE" == "--confirm-home-projection" ]] || return 0
+  projection_preimage_dir="$(mktemp -d "$RENDER_DIR/projection-install-preimage.XXXXXX")" || return 1
+  chmod 700 "$projection_preimage_dir" || return 1
   if [[ -e "$plist" || -L "$plist" ]]; then
     [[ -f "$plist" && ! -L "$plist" ]] || return 1
-    cp -p "$plist" "$reference_preimage_dir/plist" || return 1
-    reference_preimage_existed=1
+    cp -p "$plist" "$projection_preimage_dir/plist" || return 1
+    projection_preimage_existed=1
   fi
   if launchd_service_state "$label"; then
-    reference_preimage_loaded=1
+    projection_preimage_loaded=1
   else
     state=$?
     [[ "$state" == "1" ]] || return 1
   fi
-  if [[ "$reference_preimage_loaded" == "1" ]]; then
-    [[ "$reference_preimage_existed" == "1" ]] || return 1
-    [[ -f "$REFERENCE_WORKER_MARKER" && ! -L "$REFERENCE_WORKER_MARKER" ]] || return 1
-    [[ "$(stat -f '%Lp' "$REFERENCE_WORKER_MARKER" 2>/dev/null)" == "600" ]] || return 1
-    [[ "$(stat -f '%u' "$REFERENCE_WORKER_MARKER" 2>/dev/null)" == "$(id -u)" ]] || return 1
-    cmp -s "$REFERENCE_WORKER_MARKER" <(printf 'enabled\n') || return 1
+  if [[ "$projection_preimage_loaded" == "1" ]]; then
+    [[ "$projection_preimage_existed" == "1" ]] || return 1
+    [[ -f "$PROJECTION_MARKER" && ! -L "$PROJECTION_MARKER" ]] || return 1
+    [[ "$(stat -f '%Lp' "$PROJECTION_MARKER" 2>/dev/null)" == "600" ]] || return 1
+    [[ "$(stat -f '%u' "$PROJECTION_MARKER" 2>/dev/null)" == "$(id -u)" ]] || return 1
+    cmp -s "$PROJECTION_MARKER" <(printf 'enabled\n') || return 1
   fi
 }
 
-restore_reference_install_preimage() {
+restore_projection_install_preimage() {
   local label="com.guiyi.quant-$OPTIONAL_WORKER_SERVICE"
   local plist="$AGENT_DIR/${label}.plist"
-  [[ "$MODE" == "--confirm-reference-worker" || "$MODE" == "--confirm-home-projection" ]] || return 0
-  [[ -n "$reference_preimage_dir" ]] || return 1
-  if [[ "$reference_preimage_existed" == "1" ]]; then
-    [[ -f "$reference_preimage_dir/plist" && ! -L "$reference_preimage_dir/plist" ]] || return 1
-    cp -p "$reference_preimage_dir/plist" "$plist" || return 1
+  [[ "$MODE" == "--confirm-home-projection" ]] || return 0
+  [[ -n "$projection_preimage_dir" ]] || return 1
+  if [[ "$projection_preimage_existed" == "1" ]]; then
+    [[ -f "$projection_preimage_dir/plist" && ! -L "$projection_preimage_dir/plist" ]] || return 1
+    cp -p "$projection_preimage_dir/plist" "$plist" || return 1
   else
     rm -f "$plist" || return 1
   fi
-  if [[ "$reference_preimage_loaded" == "1" ]]; then
+  if [[ "$projection_preimage_loaded" == "1" ]]; then
     reload_launch_agent "$label" "$plist" || return 1
     launchctl enable "gui/$UID/$label" || return 1
     launchctl kickstart -k "gui/$UID/$label" || return 1
   fi
-  discard_reference_install_preimage
+  discard_projection_install_preimage
 }
 
-discard_reference_install_preimage() {
-  [[ -n "$reference_preimage_dir" ]] || return 0
-  [[ "$reference_preimage_existed" == "0" ]] || rm -f "$reference_preimage_dir/plist" || return 1
-  rmdir "$reference_preimage_dir" || return 1
-  reference_preimage_dir=""
+discard_projection_install_preimage() {
+  [[ -n "$projection_preimage_dir" ]] || return 0
+  [[ "$projection_preimage_existed" == "0" ]] || rm -f "$projection_preimage_dir/plist" || return 1
+  rmdir "$projection_preimage_dir" || return 1
+  projection_preimage_dir=""
 }
 
 write_runtime_activation_marker() {
@@ -402,8 +396,8 @@ write_weekly_audit_activation_marker() {
   write_runtime_activation_marker "$WEEKLY_AUDIT_MARKER"
 }
 
-write_reference_worker_activation_marker() {
-  write_runtime_activation_marker "$REFERENCE_WORKER_MARKER"
+write_projection_activation_marker() {
+  write_runtime_activation_marker "$PROJECTION_MARKER"
 }
 
 activation_marker=""
@@ -419,9 +413,9 @@ prepare_runtime_activation_marker() {
   elif [[ "$MODE" == "--confirm-weekly-audit" ]]; then
     activation_marker="$WEEKLY_AUDIT_MARKER"
     writer=write_weekly_audit_activation_marker
-  elif [[ "$MODE" == "--confirm-reference-worker" || "$MODE" == "--confirm-home-projection" ]]; then
-    activation_marker="$REFERENCE_WORKER_MARKER"
-    writer=write_reference_worker_activation_marker
+  elif [[ "$MODE" == "--confirm-home-projection" ]]; then
+    activation_marker="$PROJECTION_MARKER"
+    writer=write_projection_activation_marker
   else
     return 0
   fi
@@ -478,14 +472,14 @@ load_selected_services() {
     attempted_load_labels+=("$label")
     reload_launch_agent "$label" "$target_plist" || return 1
     launchctl enable "gui/$UID/$label" || return 1
-    if [[ "$MODE" == "--confirm-load" || "$label" == "com.guiyi.quant-live" || "$label" == "com.guiyi.quant-reference-worker" || "$label" == "com.guiyi.quant-home-projection" ]]; then
+    if [[ "$MODE" == "--confirm-load" || "$label" == "com.guiyi.quant-live" || "$label" == "com.guiyi.quant-home-projection" ]]; then
       launchctl kickstart -k "gui/$UID/$label" || return 1
     fi
   done
 }
 
 perform_selected_service_install() {
-  if [[ "$MODE" != "--confirm-weekly-audit" && "$MODE" != "--confirm-reference-worker" && "$MODE" != "--confirm-home-projection" ]]; then
+  if [[ "$MODE" != "--confirm-weekly-audit" && "$MODE" != "--confirm-home-projection" ]]; then
     cp "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" "$RUNTIME_DIR/run-local-service.sh" || return 1
     chmod 700 "$RUNTIME_DIR/run-local-service.sh" || return 1
     cp "$PROJECT_ROOT/scripts/ops/macos/rotate-local-service-logs.sh" "$RUNTIME_DIR/rotate-local-service-logs.sh" || return 1
@@ -525,9 +519,9 @@ stop_attempted_services() {
 }
 
 prepare_market_install_preimage
-if ! prepare_reference_install_preimage; then
-  discard_reference_install_preimage || true
-  printf '[install-local-services] ERROR: reference worker preimage unavailable\n' >&2
+if ! prepare_projection_install_preimage; then
+  discard_projection_install_preimage || true
+  printf '[install-local-services] ERROR: home projection preimage unavailable\n' >&2
   exit 1
 fi
 
@@ -540,13 +534,13 @@ if ! perform_selected_service_install; then
     printf '[install-local-services] ERROR: market authority restore unknown; activation marker retained\n' >&2
     exit 1
   fi
-  if [[ "$MODE" == "--confirm-reference-worker" || "$MODE" == "--confirm-home-projection" ]]; then
+  if [[ "$MODE" == "--confirm-home-projection" ]]; then
     if ! restore_runtime_activation_marker; then
-      printf '[install-local-services] ERROR: reference worker marker rollback failed\n' >&2
+      printf '[install-local-services] ERROR: home projection marker rollback failed\n' >&2
       exit 1
     fi
-    if ! restore_reference_install_preimage; then
-      printf '[install-local-services] ERROR: reference worker restore unknown; do not retry\n' >&2
+    if ! restore_projection_install_preimage; then
+      printf '[install-local-services] ERROR: home projection restore unknown; do not retry\n' >&2
       exit 1
     fi
   elif ! restore_runtime_activation_marker; then
@@ -566,7 +560,7 @@ fi
 if ! discard_market_install_preimage; then
   post_commit_cleanup="unknown"
 fi
-if ! discard_reference_install_preimage; then
+if ! discard_projection_install_preimage; then
   post_commit_cleanup="unknown"
 fi
 if [[ "$post_commit_cleanup" == "unknown" ]]; then

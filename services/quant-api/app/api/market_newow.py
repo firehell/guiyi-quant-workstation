@@ -524,34 +524,6 @@ def _build_weekly_resolver(
     )
 
 
-@router.get("/archived-indicators")
-def archived_indicators(request: Request, product: str, frequency: ProductFrequency):
-    """Read only the four indicator panes archived from a verified Market receipt."""
-    from app.market_data.market_archive import formal_archive_root
-    from app.market_data.market_foundation_scope import formal_minute_requested
-    from app.market_data.newow.indicator_archive import (
-        INDICATOR_ARCHIVE_FREQUENCIES, read_indicator_archive,
-    )
-    from app.market_data.product_retirement import ProductRetiredError
-    from app.services.newow_reference_mode import after_market_only
-
-    if (not formal_minute_requested() or after_market_only()
-            or getattr(request.state, "candidate_preview_as_of", None) is not None):
-        raise HTTPException(409, detail={"code": "MARKET_INDICATOR_ARCHIVE_NOT_ENABLED"})
-    keys = [key for key, _ in request.query_params.multi_items()]
-    if len(keys) != 2 or set(keys) != {"product", "frequency"}:
-        raise HTTPException(422, detail={"code": "NEWOW_INVALID_QUERY"})
-    product = _normalize_public_product(product)
-    if frequency not in INDICATOR_ARCHIVE_FREQUENCIES:
-        raise HTTPException(409, detail={"code": "NEWOW_FREQUENCY_NOT_OPEN"})
-    try:
-        return read_indicator_archive(formal_archive_root(), product, frequency, now=datetime.now(UTC))
-    except ProductRetiredError:
-        raise HTTPException(409, detail={"code": "PRODUCT_RETIRED"}) from None
-    except (OSError, ValueError):
-        raise HTTPException(503, detail={"code": "NEWOW_INDICATOR_ARCHIVE_UNAVAILABLE"}) from None
-
-
 @router.get("/indicators")
 def workstation_indicators(
     request: Request, product: str, frequency: ProductFrequency,
@@ -578,7 +550,7 @@ def workstation_indicators(
         _enforce_product_frequency(request, product, frequency.value)
         with _PRODUCT_GATE.acquire(cancelled), readonly_transaction(session, timeout_seconds=90):
             return indicator_window(session, product, frequency, trading_day,
-                                    now=datetime.now(UTC), cancelled=cancelled, include_bars=True)
+                                    now=datetime.now(UTC), cancelled=cancelled)
     except HTTPException:
         raise
     except SQLAlchemyError:

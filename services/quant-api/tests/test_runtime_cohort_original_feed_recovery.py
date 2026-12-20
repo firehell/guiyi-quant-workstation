@@ -62,44 +62,6 @@ def test_closed_day_only_registered_future_session_is_proven_without_day_write(
         assert proof["natural_bar_verified"] is False
 
 
-@pytest.mark.parametrize("tag", ("v1.16.53", "not-a-release"))
-def test_controller_uses_exact_tag_authority_in_managed_worktree(
-    tmp_path, monkeypatch, tag
-):
-    from app import runtime_bindings
-
-    calls = []
-
-    def git(root, *args):
-        calls.append(args)
-        return "a" * 40 if args == ("rev-parse", "HEAD") else tag
-
-    monkeypatch.setattr(runtime_bindings, "_git", git)
-    monkeypatch.setattr(
-        runtime_bindings,
-        "_tracked",
-        lambda root: {
-            "services/quant-api/app/runtime_cohort_recovery.py": "b" * 40,
-            "services/quant-api/app/reference_trading/receiving_liveness.py": "c" * 40,
-        },
-    )
-    host = object.__new__(recovery.ForwardRecoveryHost)
-    host.directory = tmp_path
-    verified = []
-    host.verify_release = lambda root, actual_tag, commit: verified.append(
-        (root, actual_tag, commit)
-    )
-    if tag == "not-a-release":
-        with pytest.raises(ValueError, match="CONTROLLER_RELEASE_REQUIRED"):
-            host._controller()
-        assert not verified
-    else:
-        result = host._controller()
-        assert result["tag"] == tag
-        assert verified == [(recovery.Path(result["root"]), tag, "a" * 40)]
-        assert calls[0] == ("describe", "--exact-match", "--match", "v[0-9]*", "HEAD")
-
-
 def original_fixture(tmp_path, monkeypatch, *, new_ready_timeout=False):
     host, source, path, attempt, _old_state, base_audit = fixture(tmp_path)
     _write(attempt / "plan.json", source)
@@ -361,82 +323,6 @@ def test_original_source_requires_exact_failure_and_all_retained_bytes(
             original_verified_feed_halt=True,
             close_feed_only=True,
         )
-
-
-@pytest.mark.parametrize(
-    "old_tail,ack,valid",
-    ((False, "1-0", False), (True, "0-0", False), (True, "1-0", True)),
-)
-def test_original_host_audit_requires_old_tail_and_current_complete_ack(
-    tmp_path,
-    monkeypatch,
-    old_tail,
-    ack,
-    valid,
-):
-    from app.reference_trading import receiving_liveness
-
-    host, source, _path, _attempt, _bytes, identity = original_fixture(
-        tmp_path,
-        monkeypatch,
-    )
-    intent = host.audit_forward(
-        source,
-        lambda: None,
-        original_identity=identity,
-        close_feed_only=True,
-        predecessor=None,
-    )["feed_close"]
-    host._fixed = lambda *_args: {"installed": "matched"}
-    host._old_exited = lambda *_args: "a" * 64
-    host._controls = lambda *_args: {"live": {}}
-    phases = []
-
-    def parked(_source, **kwargs):
-        phases.append(kwargs.get("feed_parked"))
-        return {name: {"phase": "parked"} for name in recovery.CONTINUOUS}
-
-    host._parked_owners = parked
-    host.definition_absent = lambda _binding: True
-    host._calculation_boundary = lambda *_args, **_kwargs: None
-    host._snapshot = lambda *_args, **_kwargs: {
-        "old_tail_reached": old_tail,
-        "days": {
-            "2026-10-25": {"ack": ack, "current_tail": "1-0", "final_tail": "1-0"}
-        },
-    }
-    host.recovery_window = lambda: {"window": "verified"}
-    host._new_protected = {"scope": "new-frozen"}
-    host.feed_close_intent = lambda *_args: intent
-    monkeypatch.setattr(
-        recovery, "observation_progress",
-        lambda _name: {"2026-10-25": {"cursor": "1-0", "tail": "1-0"}},
-    )
-    monkeypatch.setattr(
-        receiving_liveness, "receiving_context_identity", lambda _snapshot: "e" * 64
-    )
-    monkeypatch.setattr(
-        receiving_liveness, "receiving_snapshot_identity", lambda _snapshot: "f" * 64
-    )
-    if valid:
-        result = recovery.ForwardRecoveryHost.audit_forward(
-            host,
-            source,
-            lambda: None,
-            original_identity=identity,
-            close_feed_only=True,
-        )
-        assert result["feed_close"] == intent
-    else:
-        with pytest.raises(ValueError, match="LEGACY_FRONTIER_UNPROVEN"):
-            recovery.ForwardRecoveryHost.audit_forward(
-                host,
-                source,
-                lambda: None,
-                original_identity=identity,
-                close_feed_only=True,
-            )
-    assert phases == [True]
 
 
 def test_unrelated_unknown_recovery_blocks_original_second_stage(tmp_path, monkeypatch):

@@ -20,7 +20,7 @@ def setup_host(tmp_path, monkeypatch):
     root1 = tmp_path / "release-v1.16.1"
     root1.mkdir()
     old_services = {}
-    candidates = {"api": "a", "web": "b", "reference-worker": "c"}
+    candidates = {"api": "a", "web": "b"}
     for name, value in base.old.services.items():
         if name in {"market-feed", "live"}:
             value = replace(
@@ -132,8 +132,8 @@ def test_actual_restored_pid_is_allowed_and_transient_ready_time_does_not_change
     first = host.verify_old_restored(plan)
     assert first["owners"]["market-feed"]["pid"] == 47191
     assert first["identity"]["services"]["market-feed"]["generation"] == 25
-    assert len(first["identity"]["new_labels_absent"]) == 3
-    assert len(first["identity"]["services"]) == 9
+    assert set(first["identity"]["new_labels_absent"]) == {"com.guiyi.quant-api", "com.guiyi.quant-web"}
+    assert set(first["identity"]["services"]) == set(plan["old"]["services"])
     for state in states.values():
         state.update(at=(NOW + timedelta(seconds=1)).isoformat(), ready=True)
     host.now = lambda: NOW + timedelta(seconds=1)

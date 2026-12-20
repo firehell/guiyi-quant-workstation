@@ -10,7 +10,7 @@ import { reserveNewowLabel } from '@/utils/newowProcessHintDisplay'
 import { breakoutBand, type BreakoutPoint } from '@/utils/newowBreakoutEvents'
 import { layoutNewowDualCallouts } from '@/utils/newowDualChartDisplay'
 import type { WorkstationNewowMain, WorkstationNewowVolume } from '@/utils/newowWorkstationOverlays'
-import { PANE_HEIGHTS, type ArchivePane, type WorkstationStyles } from '@/utils/workstationChartPanes'
+import { PANE_HEIGHTS, type WorkstationPane, type WorkstationStyles } from '@/utils/workstationChartPanes'
 import { SubingVolumeTierPrimitive } from './subingVolumeTierPrimitive'
 import { CHART_PROFILES, DISPLAY_CATALOG, mountChartHost, type ChartHost, type ChartLayer, type ChartProfileId } from '@guiyi/quant-chart'
 import { volumePresentation, validVolume, VOLUME_DISPLAY_VERSION, VOLUME_SCALE_OPTIONS, type DisplayVolumeBar } from '@guiyi/quant-chart/volume'
@@ -99,7 +99,7 @@ function latestStudyPoint(
 
 const props = withDefaults(defineProps<{
   chartProfile?: ChartProfileId
-  workstationPanes?: ArchivePane[]
+  workstationPanes?: WorkstationPane[]
   workstationStyles?: WorkstationStyles
   logPrice?: boolean
   dynamicRange?: DynamicRangeDisplay | null
@@ -163,14 +163,14 @@ const emit = defineEmits<{
 
 const paneRenderer = createWorkstationPaneRenderer()
 const workstationHeaders = ref<ReturnType<typeof paneRenderer.headers>>([])
-const enlargedAuxiliary = ref<ArchivePane['id'] | null>(null)
+const enlargedAuxiliary = ref<WorkstationPane['id'] | null>(null)
 const paneToolbarHeight = ref(0)
 const workstationExtraHeight = computed(() => {
   const panes = props.workstationPanes
   if (!panes?.length) return 0
   return panes.reduce((total, pane) => total + pane.height, 0) - PANE_HEIGHTS[1]
 })
-function toggleAuxiliarySize(component: ArchivePane['id']) {
+function toggleAuxiliarySize(component: WorkstationPane['id']) {
   enlargedAuxiliary.value = enlargedAuxiliary.value === component ? null : component
   syncPaneLayout()
   requestAnimationFrame(syncMacdLabelTop)

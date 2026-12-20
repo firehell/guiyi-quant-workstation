@@ -1,6 +1,6 @@
 """归一量化 FastAPI 应用入口。
 
-当前挂载 Market 行情、Newow 消息、快期模拟账户监控与 Runtime 运维只读 API。
+当前挂载 Market 行情、牛哇按需副图、快期模拟账户监控与 Runtime 运维只读 API。
 存活探针（liveness）与详细运维健康检查分层：本模块提供轻量
 `/health` 别名，完整组件状态见 `/api/runtime/health`。
 """
@@ -97,7 +97,7 @@ async def isolate_legacy_newow_calculation(request, call_next):
         allowed = {prefix + "product-capabilities", prefix + "home-projection"}
         if not after_market_only():
             allowed.update({prefix + "historical-chart", prefix + "ai-analysis", prefix + "indicators",
-                            prefix + "archived-indicators", prefix + "archived-trade-endpoint"})
+                            prefix + "archived-trade-endpoint"})
         if path not in allowed:
             return JSONResponse({"detail": {"code": "NEWOW_AFTER_MARKET_ONLY"}}, status_code=409)
     return await call_next(request)

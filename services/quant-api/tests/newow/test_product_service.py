@@ -2407,3 +2407,33 @@ def test_workstation_status_uses_same_daily_replay_and_revision(product_cases, m
     assert decision["executable"] is False
     daily = next(fact for fact in decision["facts"] if fact["role"] == "trend_day")
     assert daily["last_signal"]["action_id"] == clear.signal_id
+
+
+def test_indicator_window_keeps_legacy_auxiliary_proof_without_strategy_replay(product_cases, monkeypatch):
+    from types import SimpleNamespace
+
+    from guiyi_quant.newow.product_contracts import ProductFrequency
+    from app.market_data.newow import workstation_history as history
+
+    service, reader, _build, clear = _service(product_cases)
+    cutoff = clear.bar_end
+    reader.historical_snapshot_candidates = lambda *args, **kwargs: [(cutoff.date(), cutoff)]
+    original = service.query(ProductServiceQuery("rb", "trend", "1d", section="auxiliary",
+                                                 component="main_force_control", as_of=cutoff))
+    initial_reads = len(reader.loads)
+    monkeypatch.setattr(history, "_composition", lambda *args, **kwargs: SimpleNamespace(
+        reader=lambda **_: reader, quality_policy=service._quality_policy,
+        reference_price_policy=service._reference_price_policy,
+    ))
+    monkeypatch.setattr(NewowProductService, "_replay_strategy",
+                        lambda *args, **kwargs: pytest.fail("Strategy replay reached the indicator window"))
+
+    result = history.indicator_window(None, "rb", ProductFrequency.DAILY, cutoff.date(),
+                                      now=cutoff, cancelled=lambda: False)
+    assert len(reader.loads) == initial_reads + 1
+    assert result["revision"] == original.meta.shared_input_proof.market_input_sha256
+    assert set(result["pane_data"]) == {
+        "zhaoyao_mirror", "main_force_control", "up_down_energy", "trend_reversal",
+    }
+    assert result["bars"][-1]["trading_day"] == cutoff.date().isoformat()
+    assert {"frames", "closed_trades", "strategy"}.isdisjoint(result)

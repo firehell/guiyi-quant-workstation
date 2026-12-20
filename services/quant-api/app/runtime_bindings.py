@@ -53,7 +53,7 @@ class ServiceBinding:
                 raise ValueError
             path = Path(self.root)
             if (self.service not in SERVICES and not (
-                    self.service == RETIRED_ALERT_SERVICE and historical
+                    self.service in {RETIRED_ALERT_SERVICE, "reference-worker"} and historical
                 ) or not path.is_absolute()
                     or (self.launchd_label is not None and (not isinstance(self.launchd_label, str)
                         or re.fullmatch(rf"com\.guiyi\.quant-{re.escape(self.service)}-candidate-[0-9a-f]{{32}}", self.launchd_label) is None))
@@ -86,7 +86,7 @@ def historical_binding(value, *, directory=None, verifier=None):
     """
     try:
         if Path(value["root"]).is_dir():
-            capability = _HISTORY_CAPABILITY if value["service"] == RETIRED_ALERT_SERVICE else None
+            capability = _HISTORY_CAPABILITY if value["service"] in {RETIRED_ALERT_SERVICE, "reference-worker"} else None
             result = ServiceBinding(**value, _history=capability)
             if verifier is not None:
                 verifier(result.root, result.tag, result.commit, directory)
@@ -107,7 +107,7 @@ class BindingRegistry:
     def __post_init__(self, _history=None) -> None:
         allowed = SERVICES
         if _history is _HISTORY_CAPABILITY:
-            allowed = allowed | {RETIRED_ALERT_SERVICE}
+            allowed = allowed | {RETIRED_ALERT_SERVICE, "reference-worker"}
         if (type(self.schema_version) is not int or self.schema_version != 1
                 or not self.services or self.services.keys() - allowed
                 or any(key != value.service for key, value in self.services.items())):
@@ -306,7 +306,7 @@ def verify_release(root: Path, tag: str, commit: str) -> None:
 
 # Conservative file classification is frozen in this version. Unknown changes affect all services.
 ALL = SERVICES
-BUSINESS = frozenset({"api", "live", "market-feed", "reference-worker", "after-market", "weekly-audit", "late-provider-recovery", "home-projection"})
+BUSINESS = frozenset({"api", "live", "market-feed", "after-market", "weekly-audit", "late-provider-recovery", "home-projection"})
 MARKET_ENVIRONMENT_INPUTS = frozenset({
     "services/market-foundation/pyproject.toml",
     "services/market-foundation/uv.lock",
@@ -337,7 +337,7 @@ def _owners(path: str) -> frozenset[str]:
     if path.startswith("apps/") or path == "services/quant-api/app/version.py":
         return frozenset({"api", "web"})
     if path.startswith(("packages/quant-core/", "services/quant-api/app/reference_trading/", "services/quant-api/app/strategies/")):
-        return frozenset({"api", "reference-worker", "home-projection"})
+        return frozenset({"api", "home-projection"})
     if path.startswith(("services/quant-api/app/api/", "services/quant-api/app/routers/", "services/quant-api/app/services/")):
         return frozenset({"api"})
     if path.startswith("services/quant-api/app/market_data/"):

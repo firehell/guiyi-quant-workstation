@@ -132,21 +132,6 @@ def test_retained_originals_are_deferred_until_the_capture_needs_them():
     assert calls == []
 
 
-def test_historical_refresh_permission_is_withheld_for_real_foreground_backlog():
-    from app.reference_trading.refresh_priority import RefreshPriority
-    from app.reference_trading.worker_entry import defer_historical_refresh
-    pending, starts = [True], []
-    gate = RefreshPriority()
-    worker = SimpleNamespace(has_foreground_work=lambda: pending[0])
-    refresh = SimpleNamespace(start=lambda: starts.append(1))
-    defer_historical_refresh(worker, refresh, should_stop=lambda: False, priority=gate)
-    worker.after_healthy_round()
-    assert not gate.can_run() and starts == []
-    pending[0] = False
-    worker.after_healthy_round()
-    assert gate.can_run() and starts == [1]
-
-
 def test_stage_timings_are_bounded_and_never_contain_exception_text():
     from app.reference_trading.work_control import StageTimings
     clock = iter((1.0, 1.25, 2.0, 2.5))
@@ -337,16 +322,6 @@ def test_shared_bridge_readback_still_checks_each_original_time_and_sequence():
         with pytest.raises(ValueError):
             _verify_bridge_chain(old, target, receipts, captures, calculations,
                                  before_end=wrong_end, before_seq=row.calculation_seq, cache=cache)
-
-
-def test_resources_cannot_report_closed_while_background_thread_remains_alive():
-    from app.reference_trading.worker_entry import close_worker_resources
-    calls = []
-    with pytest.raises(RuntimeError, match="REFERENCE_BACKGROUND_DRAIN_INCOMPLETE"):
-        close_worker_resources(
-            SimpleNamespace(stop=lambda **_: None, is_alive=lambda: True),
-            SimpleNamespace(close=lambda: calls.append("wake_closed")), warmup=False)
-    assert calls == ["wake_closed"]
 
 
 def test_durable_intake_requests_refresh_yield_before_persisting_original():

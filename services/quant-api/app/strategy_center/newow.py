@@ -5,12 +5,11 @@ from datetime import UTC, date, datetime, timedelta
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.market_data.newow.market_reference_after_close import (
-    REFERENCE_CALCULATION_PAUSED, latest_formal_reference, latest_reference, present_saved_chart,
+    latest_formal_reference, latest_reference, present_saved_chart,
 )
 from app.market_data.newow.product_release import CAPABILITY_SCHEMA_VERSION, OPEN_INTRADAY_PRODUCTS, OPEN_WEEKLY_PRODUCTS
 from app.market_data.newow.capability_contracts import capability_response
 from app.market_data.operational_universe import load_active_products, load_operational_products
-from app.reference_trading.health import read_worker_health_summary
 from app.reference_trading.historical_refresh import canonical_newow_history_identity
 from app.reference_trading.query import HistoricalReferenceQuery, QueryConflict
 from app.reference_trading.recording_scope import FREQUENCIES
@@ -18,7 +17,7 @@ from app.reference_trading.recording_scope import FREQUENCIES
 from .reads import projection, version
 
 CAPABILITY = "Newow Product / ReferenceTrading scope"
-RUNTIME = "ReferenceTrading worker health"
+RUNTIME = "Newow historical observation"
 BINDINGS = "ReferenceTrading stream registration"
 EVIDENCE = "ReferenceTrading saved result"
 
@@ -72,40 +71,7 @@ class Newow:
         }
 
     def runtime(self):
-        if self.receipt_only and not self.formal:
-            return projection(RUNTIME, "UNKNOWN", diagnostic="ISOLATED_WORKER_STATUS_UNAVAILABLE")
-        data = read_worker_health_summary(include_receipts=True)
-        worker_status = data["status"]
-        receipt_status = data.get("reference_receipts")
-        auth = data["binding_status"]
-        if data.get("heartbeat_stale"):
-            status = "STALE"
-        elif auth == "UNKNOWN":
-            status = "UNKNOWN"
-        elif worker_status == "unverified":
-            status = "UNVERIFIED"
-        elif receipt_status == REFERENCE_CALCULATION_PAUSED:
-            status = ("BLOCKED" if worker_status == "not_ready" or data.get("indicator_archive") == "unavailable"
-                      else "OBSERVATION_ONLY")
-        elif receipt_status is not None or self.formal and auth == "ENABLED":
-            status = {"waiting_archive": "WAITING", "calculating": "WAITING",
-                      "pending": "WAITING", "current": "AVAILABLE",
-                      "unavailable": "BLOCKED"}.get(receipt_status, "UNKNOWN")
-        else:
-            status = {"disabled": "DISABLED", "not_ready": "BLOCKED",
-                      "ready": "AVAILABLE"}.get(worker_status, "UNKNOWN")
-        return projection(
-            "独立指标归档" if receipt_status == REFERENCE_CALCULATION_PAUSED else RUNTIME,
-            status, source_as_of=data.get("observed_at"),
-            heartbeat_at=data.get("observed_at"), domain_status=receipt_status or worker_status,
-            diagnostic=data.get("failure_code") or data.get("stage"),
-            generation=data.get("generation"), deployment=data.get("deployment"), commit=data.get("commit"),
-            authorization={"status": auth}, worker_status=worker_status,
-            watermark=data.get("last_success"),
-            diagnostics={key: data[key] for key in ("blocked_count", "blocked_counts", "pending_keys", "canonical_compute",
-                                                        "indicator_archive", "indicator_archive_unavailable")
-                         if key in data},
-        )
+        return projection(RUNTIME, "OBSERVATION_ONLY", executable=False)
 
     def bindings(self, strategy, product, frequency):
         if not product:

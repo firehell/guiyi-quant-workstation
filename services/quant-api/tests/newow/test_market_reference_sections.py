@@ -4,6 +4,7 @@ from fastapi import HTTPException
 import pytest
 
 from app.api.reference_trading import _run
+from app.market_data.after_market_history import publish_history
 from app.market_data.newow import market_reference_sections as sections
 
 
@@ -16,7 +17,7 @@ def test_archive_sections_bind_each_receipt_without_overwriting_legacy_proof(tmp
         payload = {**reference, "schema": sections._SCHEMA, "receipt": receipt,
                    "cutoff": reference["cutoff"].isoformat(), "chart": {}, "sections": {}}
         path = sections._path(tmp_path, identity)
-        sections.publish_history(path, {**payload, "sha256": sections._digest(payload)})
+        publish_history(path, {**payload, "sha256": sections._digest(payload)})
         return path
 
     previous_path = publish(reference, old)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, ExitStack
-from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from fnmatch import fnmatchcase
@@ -42,7 +41,6 @@ from app.runtime_market_environment import (
 
 IDENTITY_NAMES = {
     "live": "live_market",
-    "reference-worker": "reference_worker",
     "after-market": "after_market",
     "late-provider-recovery": "late_provider_recovery",
     "weekly-audit": "weekly_audit",
@@ -270,124 +268,6 @@ class CohortHost(FaultRecoveryHost):
         require(self.schema_compatibility(old, new) == plan["schema_compatibility"],
                 "COHORT_SCHEMA_PROOF_DRIFT")
 
-    @contextmanager
-    def _reference_receiving_context(self, target):
-        from app.reference_trading.receiving_handover import target_supports_receiving_handover
-        from app.reference_trading.inbox_protocol import build_receiving_protocol
-        from app.runtime_schema_compatibility import verify_installed_reference_inbox
-        from app.market_data.observation_stream import ObservationStream
-        from app.redis_connections import get_redis_connection
-        from app.db.session import SessionLocal
-        from app.db.readonly import readonly_transaction
-        from app.reference_trading.models import ReferenceStream, ReferenceInboxInput, ReferenceInboxDelivery
-        from app.reference_trading.inbox import _digest, _aware
-        from sqlalchemy import select, func, exists
-
-        require(target_supports_receiving_handover(Path(target.root)), "COHORT_REFERENCE_TARGET_UNSUPPORTED")
-        protocol = build_receiving_protocol()
-        if protocol.read() is None:
-            yield None
-            return
-        with SessionLocal() as session:
-            schema = verify_installed_reference_inbox(session)
-        redis = get_redis_connection()
-        try:
-            journal = ObservationStream(redis, kind="completed")
-            days = journal.days()
-            with SessionLocal() as session, readonly_transaction(session, timeout_seconds=20):
-                activations = session.execute(select(ReferenceStream.stream_id, ReferenceStream.identity_hash,
-                    ReferenceStream.active_revision_id, ReferenceStream.activation_generation,
-                    ReferenceStream.recording_start, ReferenceStream.activation_plan_hash).where(
-                    ReferenceStream.enabled.is_(True), ReferenceStream.recording_mode == "forward_observation")
-                    .order_by(ReferenceStream.stream_id)).all()
-                require(all(revision is not None and type(generation) is int and generation > 0 and start is not None
-                            and isinstance(plan_hash, str) and re.fullmatch(r"[0-9a-f]{64}", plan_hash)
-                            for _stream, _identity, revision, generation, start, plan_hash in activations),
-                        "COHORT_REFERENCE_ACTIVATION_UNPROVEN")
-                fixed = [(*row[:4], _aware(row[4]).astimezone(UTC).isoformat(), row[5]) for row in activations]
-                resolved = ()
-                if schema["revision"] == "20261028_0054":
-                    from app.reference_trading.inbox_recovery import verified_resolution_ids
-                    resolved = verified_resolution_ids(session)
-                unfinished = exists(select(1).where(ReferenceInboxDelivery.input_id == ReferenceInboxInput.input_id,
-                                                    ReferenceInboxDelivery.status != "COMPLETED",
-                                                    ReferenceInboxDelivery.delivery_id.not_in(resolved)))
-                used = session.scalar(select(func.coalesce(func.sum(ReferenceInboxInput.payload_bytes), 0)).where(unfinished))
-                by_day = session.execute(select(ReferenceInboxInput.trading_day, func.count()).where(
-                    ReferenceInboxInput.trading_day.in_(days)).group_by(ReferenceInboxInput.trading_day)).all()
-            authority = {"schema": schema, "activation_sha256": _digest(fixed), "enabled_count": len(fixed)}
-            capacity = {"unfinished_bytes": int(used), "day_inputs": {day.isoformat(): count for day, count in by_day}}
-            yield protocol, journal, authority, capacity
-        finally:
-            redis.close()
-
-    def freeze_reference_receiving_handover(self, new):
-        from app.reference_trading.receiving_handover import target_supports_receiving_handover, freeze_receiving_intent
-        target = new.services["reference-worker"]
-        if not target_supports_receiving_handover(Path(target.root)):
-            return None  # Legacy candidates retain every original backlog gate.
-        try:
-            with self._reference_receiving_context(target) as context:
-                if context is None:
-                    return None
-                protocol, journal, authority, _capacity = context
-                return freeze_receiving_intent(protocol, journal, target=asdict(target), schema_proof=authority)
-        except Exception:
-            raise CohortError("COHORT_REFERENCE_BACKLOG_UNPROVEN") from None
-
-    def check_reference_receiving_intent(self, plan):
-        if "reference_receiving_handover" not in plan:
-            return
-        from app.reference_trading.receiving_handover import verify_receiving_intent
-        target = registry(plan["new"]).services["reference-worker"]
-        try:
-            with self._reference_receiving_context(target) as context:
-                require(context is not None, "COHORT_REFERENCE_BACKLOG_UNPROVEN")
-                protocol, journal, authority, _capacity = context
-                verify_receiving_intent(protocol, journal, plan["reference_receiving_handover"],
-                                        target=asdict(target), schema_proof=authority)
-        except Exception:
-            raise CohortError("COHORT_REFERENCE_BACKLOG_UNPROVEN") from None
-
-    def _reference_handover_budget(self, plan):
-        require(monotonic() < self.deadline, "COHORT_DOWNTIME_EXCEEDED")
-        require(datetime.fromisoformat(plan["created_at"]) <= self.now() < datetime.fromisoformat(plan["expires_at"]),
-                "COHORT_PLAN_EXPIRED")
-
-    def seal_reference_receiving_handover(self, plan, progress):
-        from app.reference_trading.receiving_handover import seal_receiving_backlog
-        target = registry(plan["new"]).services["reference-worker"]
-        try:
-            self._reference_handover_budget(plan)
-            with self._reference_receiving_context(target) as context:
-                require(context is not None, "COHORT_REFERENCE_BACKLOG_UNPROVEN")
-                protocol, journal, authority, capacity = context
-                proof = seal_receiving_backlog(protocol, journal, plan["reference_receiving_handover"],
-                    target=asdict(target), schema_proof=authority, progress=progress, capacity=capacity,
-                    check_budget=lambda: self._reference_handover_budget(plan))
-            self._reference_handover_budget(plan)
-            self._reference_receiving_drain = proof
-            return proof
-        except Exception:
-            raise CohortError("COHORT_REFERENCE_BACKLOG_UNPROVEN") from None
-
-    def check_reference_receiving_handover(self, plan, proof):
-        if "reference_receiving_handover" not in plan:
-            return
-        from app.reference_trading.receiving_handover import verify_receiving_backlog
-        target = registry(plan["new"]).services["reference-worker"]
-        try:
-            self._reference_handover_budget(plan)
-            with self._reference_receiving_context(target) as context:
-                require(context is not None, "COHORT_REFERENCE_BACKLOG_UNPROVEN")
-                protocol, journal, authority, capacity = context
-                verify_receiving_backlog(protocol, journal, plan["reference_receiving_handover"],
-                    proof["reference_receiving_handover"], target=asdict(target), schema_proof=authority,
-                    capacity=capacity, check_budget=lambda: self._reference_handover_budget(plan))
-            self._reference_handover_budget(plan)
-        except Exception:
-            raise CohortError("COHORT_REFERENCE_BACKLOG_UNPROVEN") from None
-
     @staticmethod
     def check_preparation_handoff(target):
         live = target.services.get("live")
@@ -398,7 +278,6 @@ class CohortHost(FaultRecoveryHost):
 
     def check_plan(self, plan):
         self.check_preparation_handoff(registry(plan["new"]))
-        self.check_reference_receiving_intent(plan)
         self.check_schema_compatibility(plan)
         assert_no_unknown_deployment(cohort_plan_sha256=plan["plan_sha256"])
         old, new = registry(plan["old"]), registry(plan["new"])
@@ -474,7 +353,6 @@ class CohortHost(FaultRecoveryHost):
                 )
         marker_names = {
             "live": "market-runtime-enabled",
-            "reference-worker": "reference-worker-enabled",
             "weekly-audit": "weekly-audit-enabled",
             "home-projection": "home-projection-enabled",
         }
@@ -495,15 +373,10 @@ class CohortHost(FaultRecoveryHost):
             "api",
             "web",
             "live",
-            "reference-worker",
             "market-feed",
             *sorted(OPTIONAL_CONTINUOUS),
         ):
             if service not in old.services or not old.services[service].enabled:
-                continue
-            if service == "reference-worker" and "market_source_handover" in plan:
-                # The target receipt-only role is checked on the staged Tick
-                # source before CAS. The old Redis serves the forward role.
                 continue
             env = dict(os.environ)
             b = new.services[service]
@@ -652,51 +525,20 @@ class CohortHost(FaultRecoveryHost):
         self.session_proof()
         progress = {
             name: observation_progress(name)
-            for name in ("market-feed", "live", "reference-worker")
+            for name in ("market-feed", "live")
         }
         require(
             all(
                 value["cursor"] == value["tail"]
-                for name, values in progress.items() if name != "reference-worker"
+                for values in progress.values()
                 for value in values.values()
             ),
             "COHORT_OBSERVATION_BACKLOG",
         )
-        reference_handover = None
-        if "reference_receiving_handover" in plan:
-            reference_handover = self.seal_reference_receiving_handover(plan, progress["reference-worker"])
-        else:
-            require(all(value["cursor"] == value["tail"] for value in progress["reference-worker"].values()),
-                    "COHORT_OBSERVATION_BACKLOG")
-        from app.db.session import SessionLocal
-        from sqlalchemy import select, func
-        from app.reference_trading.models import ReferenceBatch, ReferenceStream
-
-        with SessionLocal() as session:
-            require(
-                session.scalar(
-                    select(func.count())
-                    .select_from(ReferenceBatch)
-                    .join(
-                        ReferenceStream,
-                        ReferenceStream.stream_id == ReferenceBatch.stream_id,
-                    )
-                    .where(
-                        ReferenceStream.enabled.is_(True),
-                        ReferenceBatch.revision_id
-                        == ReferenceStream.active_revision_id,
-                        ReferenceBatch.kind == "capture",
-                        ReferenceBatch.consumed_by_batch_id.is_(None),
-                    )
-                )
-                == 0,
-                "COHORT_PENDING_CAPTURE",
-            )
         return {
             "owners": {name: read_service_state(name) for name in continuous_services(old)},
             "progress": progress,
             "feed_close": value,
-            **({"reference_receiving_handover": reference_handover} if reference_handover is not None else {}),
         }
 
     @contextmanager
@@ -1030,9 +872,6 @@ class CohortHost(FaultRecoveryHost):
         for binding in new.services.values():
             self.verify_release(Path(binding.root), binding.tag, binding.commit)
         self.session_proof()
-        if "reference_receiving_handover" in plan:
-            self.check_reference_receiving_handover(plan,
-                {"reference_receiving_handover": getattr(self, "_reference_receiving_drain", None)})
         now = self.now()
         require(datetime.fromisoformat(plan["created_at"]) <= now < datetime.fromisoformat(plan["expires_at"]),
                 "COHORT_PLAN_EXPIRED")
@@ -1139,66 +978,9 @@ class CohortHost(FaultRecoveryHost):
         except Exception:  # Redis failures remain a bounded unhealthy proof.
             return False
 
-    def _receiving_snapshot(self, plan, proof, state, check_budget):
-        from app.db.session import SessionLocal
-        from app.reference_trading.receiving_liveness import (
-            ReceivingControlAbort,
-            ReceivingLivenessError,
-            snapshot_receiving,
-        )
-
-        target = registry(plan["new"]).services["reference-worker"]
-        control_error = None
-
-        def trusted_budget():
-            nonlocal control_error
-            try:
-                check_budget()
-            except CohortError as error:
-                control_error = error
-                raise ReceivingControlAbort from None
-
-        with self._reference_receiving_context(target) as context:
-            require(context is not None, "COHORT_REFERENCE_SOURCE_UNPROVEN")
-            protocol, journal, authority, _capacity = context
-            try:
-                snapshot = snapshot_receiving(
-                    SessionLocal,
-                    protocol,
-                    journal,
-                    intent=plan["reference_receiving_handover"],
-                    source_proof=proof["reference_receiving_handover"],
-                    target=asdict(target),
-                    schema_proof=authority,
-                    check_budget=trusted_budget,
-                    sampled_at=self.now(),
-                    owner_cycle_at=state["at"],
-                )
-            except ReceivingControlAbort:
-                if control_error is None:
-                    raise ReceivingLivenessError("REFERENCE_RECEIVING_LIVENESS_UNPROVEN") from None
-                raise control_error from None
-            check_budget()
-            return snapshot
-
     def _await_names(self, plan, names, proof, seconds):
-        from app.reference_trading.receiving_liveness import (
-            ReceivingCycleStale,
-            completed_receiving_report,
-            receiving_sample_is_fresh,
-            receiving_pair_candidate,
-            prove_receiving_liveness,
-        )
-
         new = registry(plan["new"])
         end = min(self.deadline, monotonic() + seconds)
-        before = previous = None
-        by_stage = {}
-
-        def check_budget():
-            self._reference_handover_budget(plan)
-            require(monotonic() < end, "COHORT_NEW_READY_TIMEOUT")
-
         while monotonic() < end:
             matched = True
             accepted = {}
@@ -1219,11 +1001,7 @@ class CohortHost(FaultRecoveryHost):
                     ).total_seconds()
                     <= 30
                 )
-                receiving_path = name == "reference-worker" and (
-                    "reference_receiving_handover" in plan
-                    or "receiving" in (state or {}).get("proof", {})
-                )
-                if valid and name in proof["progress"] and not receiving_path:
+                if valid and name in proof["progress"]:
                     valid = progress_reached(
                         observation_progress(name),
                         proof["progress"][name],
@@ -1234,58 +1012,11 @@ class CohortHost(FaultRecoveryHost):
                 if valid and name == "market-feed":
                     mode = "closed_idle"
                     valid = self._feed_closed_healthy(binding, state, window)
-                elif valid and name == "reference-worker":
-                    owner_proof = state.get("proof", {})
-                    if receiving_path:
-                        valid = (
-                            "reference_receiving_handover" in plan
-                            and completed_receiving_report(state)
-                            and not owner_lock_available(name)
-                        )
-                        if valid:
-                            try:
-                                current = self._receiving_snapshot(
-                                    plan, proof, state, check_budget
-                                )
-                            except ReceivingCycleStale:
-                                valid = False
-                            else:
-                                now = self.now()
-                                report_stage = owner_proof["reference_runtime"]["stage"]
-                                before = by_stage.get(report_stage)
-                                before, valid = receiving_pair_candidate(
-                                    before, previous, current, now=now
-                                )
-                                by_stage[report_stage] = before
-                                previous = current
-                                if valid:
-                                    mode = prove_receiving_liveness(
-                                        before, current, now=now
-                                    )["mode"]
-                    else:
-                        rp = owner_proof.get("reference_runtime", {})
-                        valid = (
-                            state.get("ready") is True
-                            and rp.get("stage") == "cycle"
-                            and rp.get("blocked_count") == 0
-                        )
                 elif valid:
                     valid = state.get("ready") is True
                 matched = matched and valid
                 accepted[name] = mode
             if matched:
-                if any(
-                    mode.startswith("durable_receiving") for mode in accepted.values()
-                ):
-                    require(monotonic() < end, "COHORT_NEW_READY_TIMEOUT")
-                    if not all(
-                        receiving_sample_is_fresh(value, now=self.now())
-                        for value in (before, previous)
-                    ):
-                        before = previous
-                        by_stage[report_stage] = previous
-                        sleep(0.2)
-                        continue
                 return accepted
             sleep(0.2)
         raise CohortError("COHORT_NEW_READY_TIMEOUT")

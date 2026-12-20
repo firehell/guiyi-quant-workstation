@@ -199,7 +199,7 @@ def _read_archived_minutes(database_url, schema, canonical, product, contract, o
         engine.dispose()
 
 
-def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(disposable_market, tmp_path, monkeypatch):  # noqa: F811
+def test_first_isolated_archive_supports_on_demand_panes_without_a_reference_worker(disposable_market, tmp_path, monkeypatch):  # noqa: F811
     from contextlib import contextmanager
     from datetime import time, timedelta
     from decimal import Decimal
@@ -217,7 +217,6 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(d
     from app.market_data.market_archive import (
         RECEIPT_DIRECTORY, read_archive_receipt, verified_archive_readback,
     )
-    from app.market_data.newow.market_reference_after_close import latest_reference, run_receipt
     from app.market_data.observation_stream import ObservationStream
     from app.models import MainContractMap, TradingCalendar, TradingSession
     from app.reference_trading.models import ReferenceStream
@@ -304,15 +303,12 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(d
         assert live.subscriptions(day) == {"jm": "JM2701"}
         path = sandbox / "after-market-status.json"
         outcomes = []
-        def reference_after_close(receipt_path, selected_day):
+        def capture_receipt(receipt_path, selected_day):
             assert receipt_path.parent == sandbox / RECEIPT_DIRECTORY
             receipt = read_archive_receipt(receipt_path, now=now)
             assert receipt.trading_day == selected_day
-            outcomes.append(run_receipt(sandbox, receipt, session_factory=factory))
-            if outcomes[0]["status"] == "completed":
-                repeated = run_receipt(sandbox, receipt, session_factory=factory)
-                assert repeated["status"] == "already_consumed"
-                assert repeated["sections"] == outcomes[0]["sections"]
+            outcomes.append(receipt)
+
         archive = AfterMarketUpdater(
             manager=manager, rqdata=SimpleNamespace(is_future_data_ready=lambda current: current == day),
             live_store=live, status_path=path, sleep=lambda _seconds: pytest.fail("supplier retry not expected"),
@@ -320,7 +316,7 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(d
             archive_readback=lambda products, trading_day, publications: verified_archive_readback(
                 open_readback, products, trading_day, publications,
             ),
-            research_update=reference_after_close,
+            research_update=capture_receipt,
         )
         assert archive.run().status == "passed"
         assert live.subscriptions(day) is None
@@ -329,18 +325,13 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(d
         assert len(archive_minutes) == 5
         run_headless_process(_read_archived_minutes, engine.url, schema, canonical, "jm", "JM2701", opened,
                              archive_minutes)
-        assert outcomes[0]["status"] == "completed", (outcomes, (sandbox / "newow-historical-refresh-state.json").read_text())
-        assert outcomes[0]["routes"] == 24
-        assert outcomes[0]["sections"] == {"status": "completed", "expected": 18, "complete": 18}
-        assert latest_reference("jm", "trend", "1d", session_factory=factory)["through"] == day.isoformat()
-        assert latest_reference("jm", "dual_fusion", "1w", session_factory=factory)["through"] == day.isoformat()
+        assert len(outcomes) == 1
+        assert outcomes[0].trading_day == day
+        assert not (sandbox / "newow-reference-consumed").exists()
 
-        from fastapi import FastAPI
         from fastapi.testclient import TestClient
         from app.api import market_newow
-        from app.api.reference_trading import router
         from app.market_data.newow import workstation_history
-        from app.market_data.newow.product_service import NewowProductService
 
         monkeypatch.setattr(workstation_history, "build_database_coverage_source", coverage_for)
         from app.main import app as workstation
@@ -369,48 +360,11 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(d
             assert len(result["auxiliaries"]) == 4
             assert result["chart"]["chart"]["value"]["bars"][-1]["trading_day"] == day.isoformat()
             assert result["frames"][-1]["physical_contract"] == "JM2701"
-
-        def unexpected_calculation(*_args, **_kwargs):
-            pytest.fail("archive section GET must only read saved results")
-
-        monkeypatch.setattr(NewowProductService, "query", unexpected_calculation)
-        app = FastAPI()
-        app.state.market_foundation_reference_sessions = factory
-        app.state.market_foundation_section_root = sandbox
-        app.include_router(router)
-        with TestClient(app) as client:
-            for strategy, section, extra in (
-                ("trend", "auxiliary", {"component": "macd"}),
-                ("oscillation", "comparator", {}),
-            ):
-                response = client.get("/api/v1/reference-trading/newow/after-close/section", params={
-                    "product": "jm", "strategy": strategy, "frequency": "1d", "section": section, **extra,
-                })
-                assert response.status_code == 200, response.json()
-                result = response.json()
-                assert result["status"] == "ready"
-                assert result["receipt"] == outcomes[0]["receipt"]
-                if section == "comparator":
-                    from guiyi_quant.newow.page_comparator import CANDIDATE_WINDOWS
-                    comparator = result["result"]["comparator"]
-                    assert comparator["status"]["status"] == "ready"
-                    value = comparator["value"]["result"]["value"]
-                    assert value["candidate_windows"] == list(CANDIDATE_WINDOWS)
-                    assert len(value["segments"][0]["results"]) == 5
-                assert result["result"]["meta"]["snapshot_token"] == result["chart"]["meta"]["snapshot_token"]
-                assert datetime.fromisoformat(result["result"]["meta"]["as_of"]) == latest_reference(
-                    "jm", strategy, "1d", session_factory=factory,
-                )["cutoff"]
-
-            from app.market_data.newow.market_reference_sections import _path
-
-            comparator_path = _path(sandbox, latest_reference("jm", "oscillation", "1d", session_factory=factory))
-            import json
-            corrupt = json.loads(comparator_path.read_text())
-            corrupt["chart"]["meta"]["snapshot_token"] = "0" * 64
-            comparator_path.write_text(json.dumps(corrupt))
-            response = client.get("/api/v1/reference-trading/newow/after-close/section", params={
-                "product": "jm", "strategy": "oscillation", "frequency": "1d", "section": "comparator",
+            result = client.get("/api/v1/market/newow/indicators", params={
+                "product": "jm", "frequency": "1d", "trading_day": day.isoformat(),
             })
-            assert response.status_code == 503
-            assert response.json() == {"detail": {"code": "MARKET_REFERENCE_SECTION_UNAVAILABLE"}}
+            assert result.status_code == 200, result.json()
+            assert set(result.json()["pane_data"]) == {
+                "zhaoyao_mirror", "main_force_control", "up_down_energy", "trend_reversal",
+            }
+            assert result.json()["bars"][-1]["trading_day"] == day.isoformat()

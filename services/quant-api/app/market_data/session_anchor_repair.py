@@ -32,7 +32,6 @@ _RUNTIME_LABELS = (
     "com.guiyi.quant-live",
     "com.guiyi.quant-after-market",
     "com.guiyi.quant-market-feed",
-    "com.guiyi.quant-reference-worker",
     "com.guiyi.quant-late-provider-recovery",
 )
 

@@ -57,9 +57,10 @@ def test_installed_and_loaded_exact_binding(tmp_path, monkeypatch, defect, expec
     result = deployment_identity_health(root=root, commit="malformed" if defect == "invalid_commit" else commit,
         home=home, service_reader=reader)
     assert result["status"] == expected
+    assert not ({"indicator_archive", "reference_worker", "reference-worker"} & result["services"].keys())
     if defect is None:
-        assert result["services"]["reference_worker"]["loaded_pid"] == 42
-        assert result["services"]["reference_worker"]["process_state"] == "running"
+        assert result["services"]["live_market"]["loaded_pid"] == 42
+        assert result["services"]["live_market"]["process_state"] == "running"
     if defect == "unloaded":
         assert result["services"]["live_market"]["process_state"] == "unloaded"
         assert "loaded_pid" not in result["services"]["live_market"]
@@ -101,7 +102,7 @@ def test_optional_missing_plist_but_loaded_service_is_unknown(tmp_path):
     result = deployment_identity_health(root=tmp_path, commit="a" * 40, home=tmp_path,
         service_reader=lambda *args, **kwargs: "loaded unverified definition")
     assert result["services"]["weekly_audit"]["status"] == "unknown"
-    assert result["services"]["reference_worker"]["status"] == "unknown"
+    assert result["services"]["live_market"]["status"] == "unknown"
 
 
 @pytest.mark.parametrize("marker", [None, "market-runtime-enabled", "alert-runtime-enabled"])

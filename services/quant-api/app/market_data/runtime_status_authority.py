@@ -43,7 +43,6 @@ _INSTALLABLE_LABELS = {
     "com.guiyi.quant-log-rotate",
     *_MARKET_LABELS,
     "com.guiyi.quant-weekly-audit",
-    "com.guiyi.quant-reference-worker",
     "com.guiyi.quant-market-feed",
 }
 

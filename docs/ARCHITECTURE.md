@@ -65,13 +65,9 @@ flowchart LR
 
   MDS --> RBUILD[ReferenceTrading historical build/rebuild]
   RBUILD --> RSTORE[Reference repository<br/>immutable revisions + checkpoints]
-  LIVE --> RWORKER[Reference forward worker<br/>explicit activation]
-  RWORKER --> RSTORE
   RSTORE --> RQUERY[Reference query + persisted adapters]
   RQUERY --> RAPI[read-only ReferenceTrading API]
   RAPI --> WEB
-  RSTORE --> MSG[Newow reference actions]
-  MSG --> WEB
 
   DCLI -. apply invalidates .-> PROJ
 
@@ -126,7 +122,7 @@ flowchart LR
 `app.reference_trading` 已有历史 build/resume/rebuild、前向 capture/recovery、revision/checkpoint 仓储、
 查询 API 与 Web 消费路径。`historical_replay` 和 `forward_observation` 身份、输入及起点不同；
 纯 Newow/SuBing 页面投影与持久化 stream 也不能仅因都显示“参考交易”就合并事实。
-正式牛哇指标归档只处理有效盘后凭证对应的四副图。旧策略计算不再运行，历史记录保留。
+牛哇四副图仅在看盘请求时计算。历史回看按固定截止时间和行情版本核验，不读取旧副图文件，不启动后台策略或参考交易计算。
 显式 activation、reconciliation、worker entry 和恢复入口具有独立用途；HTTP 路由存在不证明生产
 bootstrap 或 worker 已启用。当前生产状态与未完成验收见 `STATUS.md`。
 

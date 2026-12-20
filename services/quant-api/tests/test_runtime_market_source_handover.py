@@ -1210,17 +1210,16 @@ def test_component_drift_blocks_staged_handover_before_cas(tmp_path, monkeypatch
         )
 
 
-@pytest.mark.parametrize("mode, accepted", [("calculation_paused", True), ("unavailable", False)])
-def test_indicator_only_worker_handover_keeps_owner_checks(monkeypatch, tmp_path, mode, accepted):
+@pytest.mark.parametrize("ready", [True, False])
+def test_minute_handover_keeps_owner_checks_without_indicator_worker(monkeypatch, tmp_path, ready):
     from contextlib import nullcontext
     from types import SimpleNamespace
     from app import runtime_market_cohort_host as host
 
     now = datetime.now(UTC)
-    state = {"phase": "active", "ready": True, "generation": 2, "at": now.isoformat(),
-             "proof": {"reference_retired": True, "reference_receipts": mode}}
+    state = {"phase": "active", "ready": ready, "generation": 2, "at": now.isoformat()}
     owner = SimpleNamespace(now=lambda: now, directory=tmp_path)
-    new = SimpleNamespace(services={"reference-worker": SimpleNamespace(enabled=True, generation=2)})
+    new = SimpleNamespace(services={"api": SimpleNamespace(enabled=True, generation=2)})
     monkeypatch.setattr(host, "registry", lambda _: new)
     monkeypatch.setattr(host, "continuous_services", lambda _: list(new.services))
     monkeypatch.setattr(host, "_redis", lambda _: nullcontext(object()))
@@ -1236,6 +1235,6 @@ def test_indicator_only_worker_handover_keeps_owner_checks(monkeypatch, tmp_path
     def check():
         return host.MarketCohortHost._ready_on_target(owner, plan, {"REDIS_URL": ""}, args, feed=False)
 
-    assert check() == ({"reference-worker": mode} if accepted else None)
+    assert check() == ({"api": "active"} if ready else None)
     state["generation"] = 1
     assert check() is None

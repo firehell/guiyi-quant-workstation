@@ -311,6 +311,22 @@ def _open_formal_receipt(root: Path, pointer: dict, *, now: datetime) -> MarketA
     return read_archive_receipt(root / RECEIPT_DIRECTORY / f"{identity}.json", now=now)
 
 
+def current_scope_receipt(receipt: MarketArchiveReceipt | None, products: set[str]) -> MarketArchiveReceipt | None:
+    """Only a receipt for the entire current Market scope can prove publication."""
+    from app.market_data.product_retirement import (
+        INDEX_FUTURES_SCOPE_ADDITIONS, retained_predecessor_market_scopes,
+    )
+
+    if receipt is None or set(receipt.revisions) == products:
+        return receipt
+    if set(receipt.revisions) in retained_predecessor_market_scopes(products):
+        return None
+    if (len(products) == 59 and INDEX_FUTURES_SCOPE_ADDITIONS <= products
+            and set(receipt.revisions) == products - INDEX_FUTURES_SCOPE_ADDITIONS):
+        return None
+    raise ValueError("MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID")
+
+
 def current_retained_receipt(root: Path, *, now: datetime) -> MarketArchiveReceipt | None:
     from app.runtime_handover import _read
 
@@ -374,21 +390,11 @@ def build_isolated_archive(
             yield
 
     def refresh_consumers(path, day):
-        from app.market_data.newow.market_reference_after_close import run_receipt
-
         if canonical_compute is not None:
             try:
                 canonical_compute.accept(path, day)
             except (OSError, RuntimeError, ValueError, SQLAlchemyError):
                 logging.getLogger(__name__).warning("market_archive_compute_pending")
-        try:
-            receipt = read_archive_receipt(path, now=now())
-            if receipt.trading_day != day:
-                raise ValueError("MARKET_ARCHIVE_RECEIPT_INVALID")
-            run_receipt(sandbox, receipt, session_factory=lambda: Session(bind))
-        except (OSError, RuntimeError, ValueError, SQLAlchemyError):
-            # Market status and the immutable receipt survive a separate consumer failure.
-            logging.getLogger(__name__).warning("market_archive_reference_pending")
 
     @contextmanager
     def open_manager():

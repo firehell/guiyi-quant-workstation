@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ArchivePane, WorkstationStyles } from '@/utils/workstationChartPanes'
+import type { WorkstationPane, WorkstationStyles } from '@/utils/workstationChartPanes'
 import type { ChartProfileId } from '@guiyi/quant-chart'
 import type { DynamicRangeDisplay } from '@/utils/dynamicRange'
 import type { PatternGeometry } from '@/utils/newowPatternDisplay'
@@ -21,7 +21,7 @@ import { useMarketChartStudies } from '@/composables/useMarketChartStudies'
 
 const props = withDefaults(defineProps<{
   chartProfile?: ChartProfileId
-  workstationPanes?: ArchivePane[]
+  workstationPanes?: WorkstationPane[]
   workstationStyles?: WorkstationStyles
   logPrice?: boolean
   dynamicRange?: DynamicRangeDisplay | null

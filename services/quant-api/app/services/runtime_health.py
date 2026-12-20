@@ -138,10 +138,8 @@ def build_runtime_health(
         configured_enabled=after_market_enabled,
         use_formal_archive=use_formal_archive,
     )
-    # The top level describes service operation. Strategy input/readiness and
-    # retained evaluation failures remain on their existing component fields.
     overall = _overall_status(
-        {"status": _service_health_status(name, components[name])}
+        {"status": _service_health_status(components[name])}
         for name in ("db", "redis", "live_market", "after_market")
     )
     # Historical audit is optional and does not redefine operational service health.
@@ -175,13 +173,6 @@ def build_runtime_health(
             components["market_feed"] = _collect_market_feed_health(live_connection, feed_identity, current_time,
                                                                      expected_products=active_scope)
     _scope_preparation(components["live_market"], details=preparation_details)
-    components["reference_worker"] = _collect_reference_owner_health(now, runtime_identity)
-    observed_overall = _overall_status(
-        {"status": _service_health_status(name, components[name])}
-        for name in ("db", "redis", "live_market", "after_market", "reference_worker")
-    )
-    if observed_overall == RUNTIME_STATUS_FAILED or (observed_overall == RUNTIME_STATUS_DEGRADED and overall != RUNTIME_STATUS_FAILED):
-        overall = observed_overall
     return {
         "runtime_identity": runtime_identity,
         "status": overall,
@@ -228,121 +219,14 @@ def _collect_market_feed_health(connection, identity, now, *, expected_products=
     return {"status": status, "last_heartbeat_at": _iso(at), "error_type": error_type}
 
 
-def _service_health_status(name: str, component: Mapping[str, object]) -> str:
-    """Project service liveness without rewriting strict business diagnostics.
-
-    A short validated strategy prefix is waiting, never a computation success.
-    Unknown data errors, quarantines and prior failures still block their
-    component; they do not prove that its owning process has failed. Consumers
-    needing calculation readiness must inspect the component/proof as before.
-    """
+def _service_health_status(component: Mapping[str, object]) -> str:
     status = str(component.get("status", RUNTIME_STATUS_UNKNOWN))
     if status not in {RUNTIME_STATUS_OK, RUNTIME_STATUS_PENDING, RUNTIME_STATUS_DEGRADED,
                       RUNTIME_STATUS_FAILED, RUNTIME_STATUS_DISABLED}:
         # _overall_status historically ignores unknown; this new projection
         # must never turn missing/invalid service identity into operational ok.
         return RUNTIME_STATUS_DEGRADED
-    if status not in {RUNTIME_STATUS_OK, RUNTIME_STATUS_PENDING, RUNTIME_STATUS_DEGRADED}:
-        return status
-    if name == "reference_worker":
-        if component.get("error_type") in {None, "reference_routes_blocked"}:
-            return RUNTIME_STATUS_OK
     return status
-
-
-def _collect_reference_owner_health(now, runtime_identity):
-    """Read the installed worker's proof without loading the archive files."""
-    from app.market_data.market_foundation_scope import formal_minute_requested
-    from app.runtime_handover import read_service_state
-    formal = formal_minute_requested()
-    unavailable = "newow_indicator_archive_proof_unavailable" if formal else "reference_owner_proof_unavailable"
-    try:
-        binding = resolve_service_binding("reference-worker")
-        if binding is None:
-            marker = PROJECT_ROOT / ".run/reference-worker-enabled"
-            try:
-                enabled = marker.read_text() == "enabled\n"
-            except OSError:
-                enabled = False
-            return {"status": "degraded" if enabled else "disabled", "error_type": "reference_identity_unavailable" if enabled else None}
-        if not binding.enabled:
-            return {"status": "disabled", "error_type": None}
-        if formal and runtime_identity is None:
-            # Develop reads the installed archive owner without claiming its own deployment identity.
-            runtime_identity = deployment_identity_health(
-                root=Path(binding.root), commit=binding.commit, service_keys=frozenset({"reference_worker"}),
-            )
-        identity = (runtime_identity or {}).get("services", {}).get("reference_worker", {})
-        state = read_service_state("reference-worker")
-        return _reference_owner_health(binding, identity, state, now or datetime.now(UTC))
-    except Exception:
-        return {"status": "degraded", "error_type": unavailable}
-
-
-def _reference_owner_health(binding, identity, state, now):
-    from app.market_data.market_foundation_scope import formal_minute_requested
-    formal = formal_minute_requested()
-    unavailable = {"status": "degraded", "error_type": (
-        "newow_indicator_archive_proof_unavailable" if formal else "reference_owner_proof_unavailable"
-    )}
-    if (not isinstance(state, Mapping) or identity.get("status") != "matched"
-            or type(identity.get("loaded_pid")) is not int
-            or state.get("pid") != identity["loaded_pid"]
-            or state.get("generation") != binding.generation or state.get("phase") != "active"):
-        return unavailable
-    stamp = _optional_timestamp(state.get("at"))
-    if stamp is None or stamp > now or now - stamp > timedelta(seconds=300):
-        return {**unavailable, "error_type": (
-                    "newow_indicator_archive_proof_stale" if formal else "reference_owner_proof_stale"),
-                "last_heartbeat_at": _iso(stamp) if stamp is not None and stamp <= now else None}
-    outer_proof = state.get("proof")
-    if not isinstance(outer_proof, Mapping):
-        return unavailable
-    if formal:
-        if outer_proof.get("reference_retired") is not True:
-            return unavailable
-        stage = outer_proof.get("indicator_archive")
-        status = {"waiting_archive": "pending", "calculating": "pending", "current": "ok",
-                  "partial": "degraded", "unavailable": "degraded"}.get(stage) if isinstance(stage, str) else None
-        count = outer_proof.get("indicator_archive_unavailable")
-        if (status is None or count is not None and (type(count) is not int or count < 0)
-                or stage == "partial" and not count or stage == "current" and count != 0):
-            return unavailable
-        return {
-            "status": status, "last_heartbeat_at": _iso(stamp), "indicator_archive_stage": stage,
-            "indicator_archive_unavailable": count,
-            "error_type": {"partial": "newow_indicator_archive_partial",
-                           "unavailable": "newow_indicator_archive_unavailable"}.get(stage),
-        }
-
-    proof = outer_proof.get("reference_runtime")
-    if not isinstance(proof, Mapping):
-        return unavailable
-    blocked = proof.get("blocked_count", 0 if proof.get("stage") == "compose" else None)
-    if type(blocked) is not int:
-        return unavailable
-    counts = proof.get("blocked_counts", {})
-    if (blocked < 0 or not isinstance(counts, Mapping) or any(
-            not isinstance(k, str) or type(v) is not int or v < 0 for k, v in counts.items())
-            or sum(counts.values()) != blocked):
-        return unavailable
-    receiving = outer_proof.get("receiving")
-    intake_failed = receiving is not None and (
-        not isinstance(receiving, Mapping) or receiving.get("intake_error") is not None
-    )
-    worker_failed = (
-        proof.get("failure_code") is not None
-        # refresh may legitimately be deferred until foreground work is idle;
-        # alive=False alone cannot prove it started and then died.
-        or proof.get("historical_refresh_error") is not None
-        or intake_failed
-    )
-    fault = blocked > 0 or worker_failed
-    return {"status": "degraded" if fault else "ok" if state.get("ready") is True else "pending",
-            "error_type": "reference_worker_failed" if worker_failed else "reference_routes_blocked" if fault else None,
-            "last_heartbeat_at": _iso(stamp), "stage": proof.get("stage"),
-            "blocked_count": blocked, "blocked_counts": dict(counts),
-            "quarantined_route_count": counts.get("REFERENCE_CANONICAL_MISMATCH", 0)}
 
 
 def _market_runtime_activation_enabled() -> bool:

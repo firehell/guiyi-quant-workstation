@@ -79,7 +79,8 @@ def test_rendered_active_topology_has_no_retired_launcher(tmp_path):
     _run(repo, home, fake_bin, "--render-only")
     rendered = repo / ".run/launchd"
     assert not (rendered / "com.guiyi.quant-alert.plist").exists()
-    for service in ("api", "reference-worker"):
+    assert not (rendered / "com.guiyi.quant-reference-worker.plist").exists()
+    for service in ("api",):
         values = plistlib.loads((rendered / f"com.guiyi.quant-{service}.plist").read_bytes())
         assert "GUIYI_ALERT_NOTIFICATION_CONFIG_PATH" not in values["EnvironmentVariables"]
     result = _run(repo, home, fake_bin, "--confirm-alert-runtime", check=False)

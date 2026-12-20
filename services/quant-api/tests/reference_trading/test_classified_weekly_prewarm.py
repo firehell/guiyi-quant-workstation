@@ -1,5 +1,4 @@
 """A proved source interruption is not a computed Reference result."""
-from contextlib import contextmanager
 from datetime import UTC, datetime
 from dataclasses import replace
 from types import SimpleNamespace
@@ -8,7 +7,6 @@ import pytest
 
 from app.market_data.domain import ResolvedContractSegment
 from app.market_data.weekly_quality import WeeklySourceInterruption
-from app.reference_trading import worker_entry
 from app.reference_trading.forward_inputs import ForwardInputUnavailable
 from tests.reference_trading.test_subing_six_period_capture import identity as base_identity
 
@@ -89,78 +87,6 @@ def test_capture_proves_only_explicit_weekly_data_unavailable(enabled):
         capture_subing_canonical(s, identity('1w'), revision_id='r', generation=1,
             after=None, recording_start=END, now=END, prove_classified_weekly_unavailable=enabled)
     assert isinstance(caught.value, ClassifiedWeeklyUnavailable) is enabled
-
-
-@pytest.mark.parametrize('pending', [False, True])
-def test_unknown_or_pending_original_failure_still_blocks(monkeypatch, pending):
-    stream = identity('1w')
-    def fail(*_):
-        raise ForwardInputUnavailable('SUBING_REFERENCE_DATA_UNAVAILABLE')
-    repo = SimpleNamespace(read_pending_capture=lambda _: ('original', {}) if pending else None,
-        forward_source_context=lambda _: (stream,), load_checkpoint=lambda _: ('token', 'checkpoint'))
-    worker = SimpleNamespace(_repository=repo, scan_live=False,
-        _enabled_keys=lambda **k: ('key',) if k['after'] is None else (),
-        _work_routes=lambda _: (stream.stream_id,), _begin_unit=lambda: None, _end_unit=lambda: None,
-        _service_for=lambda _: SimpleNamespace(_evaluator=fail), _read_input=fail)
-    @contextmanager
-    def opened(**_):
-        yield worker, None, None
-    monkeypatch.setattr(worker_entry, 'open_forward_worker', opened)
-    with pytest.raises(ForwardInputUnavailable):
-        worker_entry.warmup_reference_worker(allow_classified_weekly_unavailable=True)
-
-
-@pytest.mark.parametrize('enabled', [False, True])
-def test_only_explicit_deployment_warmup_records_classified_route(monkeypatch, enabled):
-    from app.reference_trading.prewarm_quality import ClassifiedWeeklyUnavailable, prove_weekly_unavailable
-    stream = identity('1w')
-    proof = prove_weekly_unavailable(source(), stream, since=END.date(), through=END.date(), cutoff=END)
-    reads, evaluated = [], []
-    repository = SimpleNamespace(read_pending_capture=lambda _: None,
-        forward_source_context=lambda _: (stream,), load_checkpoint=lambda _: ('token', 'checkpoint'))
-    def read(*_):
-        reads.append(True)
-        raise ClassifiedWeeklyUnavailable(proof)
-    worker = SimpleNamespace(_repository=repository, scan_live=False,
-        _enabled_keys=lambda **k: ('key',) if k['after'] is None else (),
-        _work_routes=lambda _: (stream.stream_id,), _begin_unit=lambda: None, _end_unit=lambda: None,
-        _service_for=lambda _: SimpleNamespace(_evaluator=lambda *a: evaluated.append(a)), _read_input=read)
-    @contextmanager
-    def opened(**_):
-        yield worker, None, None
-    monkeypatch.setattr(worker_entry, 'open_forward_worker', opened)
-    monkeypatch.setattr(worker_entry, '_warmup_saved_capture', lambda *a: 'initialized')
-    if not enabled:
-        with pytest.raises(ForwardInputUnavailable):
-            worker_entry.warmup_reference_worker()
-    else:
-        result = worker_entry.warmup_reference_worker(allow_classified_weekly_unavailable=True)
-        assert result['calculated'] == 0
-        assert result['unavailable'] == [proof]
-    assert not evaluated and len(reads) == 1
-
-
-def test_classified_source_does_not_exempt_corrupt_saved_original(monkeypatch):
-    from app.reference_trading.prewarm_quality import ClassifiedWeeklyUnavailable, prove_weekly_unavailable
-    stream = identity('1w')
-    proof = prove_weekly_unavailable(source(), stream, since=END.date(), through=END.date(), cutoff=END)
-    def fail_read(*_):
-        raise ClassifiedWeeklyUnavailable(proof)
-    def corrupt(*_):
-        raise RuntimeError('REFERENCE_WARMUP_CAPTURE_CONFLICT')
-    repo = SimpleNamespace(read_pending_capture=lambda _: None,
-        forward_source_context=lambda _: (stream,), load_checkpoint=lambda _: ('token', 'checkpoint'))
-    worker = SimpleNamespace(_repository=repo, scan_live=False,
-        _enabled_keys=lambda **k: ('key',) if k['after'] is None else (),
-        _work_routes=lambda _: (stream.stream_id,), _begin_unit=lambda: None, _end_unit=lambda: None,
-        _service_for=lambda _: object(), _read_input=fail_read)
-    @contextmanager
-    def opened(**_):
-        yield worker, None, None
-    monkeypatch.setattr(worker_entry, 'open_forward_worker', opened)
-    monkeypatch.setattr(worker_entry, '_warmup_saved_capture', corrupt)
-    with pytest.raises(RuntimeError, match='REFERENCE_WARMUP_CAPTURE_CONFLICT'):
-        worker_entry.warmup_reference_worker(allow_classified_weekly_unavailable=True)
 
 
 @pytest.mark.parametrize("turnover", [0, None])

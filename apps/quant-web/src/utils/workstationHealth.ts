@@ -13,22 +13,15 @@ const labels: Record<string, string> = {
 export function healthLabel(status?: string | null) {
   return status ? labels[status] ?? status : '暂无读回'
 }
-export function indicatorArchiveLabel(value?: RuntimeHealthResponse['components']['reference_worker']) {
-  const labels = {
-    waiting_archive: '等待归档凭证', calculating: '正在生成副图', current: '归档已更新',
-    partial: '部分归档不可用', unavailable: '归档不可用',
-  }
-  return value?.indicator_archive_stage ? labels[value.indicator_archive_stage] ?? healthLabel(value.status) : healthLabel(value?.status)
-}
 const components = [
   ['db', 'PostgreSQL Catalog'], ['redis', 'Redis'], ['live_market', '盘中行情'],
   ['after_market', '盘后归档'], ['weekly_audit', '历史质量审计'],
-  ['reference_worker', '牛哇指标归档'], ['late_provider_recovery', '延迟行情恢复'],
+  ['late_provider_recovery', '延迟行情恢复'],
 ] as const
 
 export function componentRows(health?: RuntimeHealthResponse) {
   if (!health) return []
-  return components.filter(([key]) => key in health.components || !['late_provider_recovery', 'reference_worker', 'weekly_audit'].includes(key)).map(([key, title]) => {
+  return components.filter(([key]) => key in health.components || !['late_provider_recovery', 'weekly_audit'].includes(key)).map(([key, title]) => {
     const fact = health.components[key]
     const diagnostic = fact && 'error_type' in fact ? fact.error_type : null
     return { key, title, status: fact?.status, diagnostic: diagnostic === 'minute_source_unbound' ? '分钟行情源待接入' : diagnostic }

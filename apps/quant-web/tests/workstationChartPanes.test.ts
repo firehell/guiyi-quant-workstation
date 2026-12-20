@@ -70,17 +70,31 @@ test('workstation uses a historical-only Quant Core request, verifies fixed sett
   assert.throws(() => projectMarketChartStudyDisplay(body,request), /FEATURE_IDENTITY_MISMATCH/)
 })
 
-test('open chart receives a completed independent archive after an initial pending reply', async () => {
-  const { readNewowIndicatorArchive } = await import('../src/api/newowIndicatorArchive.ts')
-  const archive = { status: 'ready', receipt: hash, revision: hash, cutoff: time,
-    trading_day: '2025-05-20', pane_data: {} } as const
-  let requests = 0
-  const delays: number[] = []
-  const result = await readNewowIndicatorArchive('rb', '1d', new AbortController().signal, {
-    request: async () => ++requests === 1 ? { status: 'pending', receipt: null } : archive,
-    wait: async delay => { delays.push(delay) },
+test('four on-demand panes follow the verified current or historical window and clear on failure', async () => {
+  const { useWorkstationChartPanes } = await import('../src/composables/useWorkstationChartPanes.ts')
+  const { shallowRef, ref, effectScope } = await import('vue')
+  const ids = ['zhaoyao_mirror', 'up_down_energy', 'main_force_control', 'trend_reversal'] as const
+  const snapshot = (day: string) => ({
+    chart: { value: { bars: [{ ...row, trading_day: day }] } },
+    auxiliaries: Object.fromEntries(ids.map(id => [id, {
+      status: { status: 'warming' }, value: { component: id, segments: [] },
+    }])),
   })
-  assert.deepEqual(result, archive)
-  assert.equal(requests, 2)
-  assert.deepEqual(delays, [5000])
+  const current = snapshot('2026-12-18')
+  const previous = snapshot('2026-12-17')
+  const history = { enabled: ref(false), window: shallowRef<ReturnType<typeof snapshot> | null>(previous), error: ref('') }
+  const scope = effectScope()
+  try {
+    const { layers, panes } = scope.run(() => useWorkstationChartPanes(() => 'trend', () => current, history))!
+    layers.value.panes = ids.map(id => ({ id, height: 144 }))
+    assert.deepEqual(panes.value.map(p => p.auxiliary?.value?.component), ids)
+    assert.ok(panes.value.every(p => p.chart === current.chart && p.auxiliary === current.auxiliaries[p.id]))
+    history.enabled.value = true
+    assert.ok(panes.value.every(p => p.chart === previous.chart && p.auxiliary === previous.auxiliaries[p.id]))
+    history.window.value = null
+    history.error.value = '牛哇复算与行情输入身份不一致。'
+    assert.ok(panes.value.every(p => !p.chart && !p.auxiliary && p.message === history.error.value))
+  } finally {
+    scope.stop()
+  }
 })

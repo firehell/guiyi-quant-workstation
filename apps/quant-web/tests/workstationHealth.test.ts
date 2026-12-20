@@ -1,7 +1,7 @@
 import { deepEqual } from 'node:assert/strict'
 import { test } from 'node:test'
 import type { RuntimeHealthResponse } from '../src/api/runtime.ts'
-import { indicatorArchiveLabel, marketGapGroups } from '../src/utils/workstationHealth.ts'
+import { componentRows, marketGapGroups } from '../src/utils/workstationHealth.ts'
 
 test('market gaps group products by the first missing completed minute', () => {
   const first = '2026-11-27T13:01:00Z'
@@ -16,12 +16,12 @@ test('market gaps group products by the first missing completed minute', () => {
   deepEqual(marketGapGroups(snapshot), [[first, 2], [second, 1]])
 })
 
-test('archive progress distinguishes receipt wait, generation and completed readback', () => {
-  deepEqual(indicatorArchiveLabel({ status: 'pending', indicator_archive_stage: 'waiting_archive' }), '等待归档凭证')
-  deepEqual(indicatorArchiveLabel({ status: 'pending', indicator_archive_stage: 'calculating' }), '正在生成副图')
-  deepEqual(indicatorArchiveLabel({ status: 'ok', indicator_archive_stage: 'current' }), '归档已更新')
-  deepEqual(indicatorArchiveLabel({ status: 'degraded', indicator_archive_stage: 'partial' }), '部分归档不可用')
-  deepEqual(indicatorArchiveLabel(), '暂无读回')
+test('health only lists active services when presented with a retired archive diagnosis', () => {
+  const snapshot = { components: {
+    db: { status: 'ok' }, redis: { status: 'ok' }, live_market: { status: 'ok' }, after_market: { status: 'ok' },
+    indicator_archive: { status: 'degraded' }, reference_worker: { status: 'degraded' },
+  } } as unknown as RuntimeHealthResponse
+  deepEqual(componentRows(snapshot).map(row => row.key), ['db', 'redis', 'live_market', 'after_market'])
 })
 
 import { coverageLabel, displayCoverage, liveCoverageBreakdown, orderPreparation, preparationStatus } from '../src/utils/workstationHealth.ts'

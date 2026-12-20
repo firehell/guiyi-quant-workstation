@@ -258,7 +258,7 @@ def test_runtime_consumers_share_exact_service_contract():
     assert runtime_bindings.SERVICES is runtime_handover.SERVICES
     assert runtime_bindings.ALL is runtime_bindings.SERVICES
     assert runtime_bindings.SERVICES == frozenset({
-        'api', 'web', 'live', 'market-feed', 'reference-worker',
+        'api', 'web', 'live', 'market-feed',
         'after-market', 'weekly-audit', 'late-provider-recovery', 'log-rotate', 'home-projection',
     })
 
@@ -321,14 +321,15 @@ def test_workstation_plan_reuses_proven_port_generation_and_preserves_peer_contr
     assert plan({**services, "api": api, "web": replace(web, generation=19)})["status"] == "blocked"
 
 
-def test_retired_alert_binding_is_readable_only_as_explicit_history(tmp_path):
+@pytest.mark.parametrize("retired", ["alert", "reference-worker"])
+def test_retired_binding_is_readable_only_as_explicit_history(tmp_path, retired):
     from dataclasses import asdict
 
     from app.runtime_cohort import continuous_services, registry
 
     live = asdict(binding(tmp_path))
-    alert = {**live, "service": "alert"}
-    stored = {"schema_version": 1, "services": {"live": live, "alert": alert}}
+    row = {**live, "service": retired}
+    stored = {"schema_version": 1, "services": {"live": live, retired: row}}
 
     with pytest.raises(RuntimeBindingError, match="INVALID_SERVICE_BINDING"):
         registry(stored)

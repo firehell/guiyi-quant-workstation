@@ -300,8 +300,8 @@ const workstationChartScope = computed(() => {
     ? { product: identity.symbol, strategy: savedStrategy.value, frequency: identity.frequency } : null
 })
 const usingCanonicalChart = computed(() => !!automaticWindow.value)
-const { layers: workstationLayers, panes: workstationPanes, paneSource } = useWorkstationChartPanes(
-  () => workstationChartScope.value, () => automaticWindow.value, historical,
+const { layers: workstationLayers, panes: workstationPanes } = useWorkstationChartPanes(
+  () => workstationChartScope.value?.strategy, () => automaticWindow.value, historical,
 )
 const fillViewport = ref<KlineBarWindow | null>(null)
 const fillSelection = computed<NewowFillSelection | null>(() => {
@@ -925,7 +925,7 @@ onUnmounted(() => chartSession.dispose())
             <p v-if="!historyMode && routeResult.identity.newowTest" role="status">此历史策略入口不属于盘后系列。</p>
             <p v-else-if="!newowFrequencyOpen" role="status">当前周期没有牛哇盘后结果，保留行情底图。</p>
             <p v-if="strategyState && !pureNewow" class="market-detail-page__reference-note" role="status" data-testid="newow-strategy-state">
-              {{ strategyState }} · 策略观察 {{ strategyMarkers.length }} 处<template v-if="paneSource"> · {{ paneSource }}</template>
+              {{ strategyState }} · 策略观察 {{ strategyMarkers.length }} 处
             </p>
             <p v-else-if="automaticIdentity && automaticHistory.window.value && !automaticWindow" role="status">复算窗口与当前行情未对齐，暂不显示策略图层。</p>
           </template>

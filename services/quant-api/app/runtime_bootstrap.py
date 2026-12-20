@@ -22,9 +22,9 @@ from app.runtime_bindings import (BindingRegistry, RETIRED_ALERT_SERVICE, Servic
     read_bindings, verify_release, write_bindings, authorized_program_arguments)
 from app.runtime_handover import _write, runtime_directory
 
-_CONTINUOUS = ('api', 'web', 'live', 'reference-worker', 'home-projection')
+_CONTINUOUS = ('api', 'web', 'live', 'home-projection')
 _MARKERS = {'live': 'market-runtime-enabled',
-            'reference-worker': 'reference-worker-enabled', 'weekly-audit': 'weekly-audit-enabled', 'home-projection': 'home-projection-enabled'}
+            'weekly-audit': 'weekly-audit-enabled', 'home-projection': 'home-projection-enabled'}
 _SCHEMA = '20261009_0051'
 _RETIRED_ALERT_LABEL = f'com.guiyi.quant-{RETIRED_ALERT_SERVICE}'
 
@@ -52,12 +52,6 @@ def parse_disabled_states(output: bytes) -> dict[str, bool]:
 
 def _hash(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-
-
-def _require_reference_without_legacy_sender(root, service):
-    old_sender = root / 'services/quant-api/app/notifications/newow.py'
-    if service == 'reference-worker' and os.path.lexists(old_sender):
-        raise BootstrapError('BOOTSTRAP_LEGACY_REFERENCE_SENDER_PRESENT')
 
 
 def build_bootstrap_plan(candidate_root, tag, commit, *, backend=None):
@@ -201,7 +195,6 @@ class BootstrapBackend:
             commit = _git(root, 'rev-parse', 'HEAD')
             tag = env.get('GUIYI_RUNTIME_TAG') or _git(root, 'describe', '--exact-match', '--tags', 'HEAD')
             verify_release(root, tag, commit)
-            _require_reference_without_legacy_sender(root, service)
             expected_directory = Path.home() if service in ('api', 'web') else root
             expected_arguments = ('/bin/bash', str(runtime_directory() / 'run-local-service.sh'), service)
             if service == 'weekly-audit':
@@ -517,7 +510,7 @@ class BootstrapBackend:
             old = plan['installed'][service]
             label = old['label']
             target = f'gui/{os.getuid()}/{label}'
-            if service in ('live', 'reference-worker'):
+            if service == 'live':
                 if getattr(self, '_writer_guards_held', False) is not True:
                     raise BootstrapError('BOOTSTRAP_WRITER_GUARDS_REQUIRED')
             original = None
@@ -592,9 +585,6 @@ class BootstrapBackend:
                 raise BootstrapError('BOOTSTRAP_JOURNAL_NOT_EMPTY')
             # Explicit first baseline, before any publisher; no historical tail is skipped.
             source.initialize('live', day, cursor='0-0')
-            for service, consumer in (('reference-worker', 'reference'),):
-                if plan['bindings'].get(service, {}).get('enabled'):
-                    completed.initialize(consumer, day, cursor='0-0')
         finally:
             redis.close()
 
@@ -689,7 +679,7 @@ class BootstrapBackend:
 
     def start(self, plan):
         self._assert_rest_still_open()
-        ordered = ('api', 'web', 'live', 'reference-worker', 'home-projection', 'market-feed',
+        ordered = ('api', 'web', 'live', 'home-projection', 'market-feed',
                    'after-market', 'late-provider-recovery', 'weekly-audit', 'log-rotate')
         for service in ordered:
             raw = plan['bindings'].get(service)
@@ -724,14 +714,10 @@ class BootstrapBackend:
                 try:
                     day = date.fromisoformat(proof['trading_day'])
                     ObservationStream(redis, kind='source').cursor('live', day)
-                    completed = ObservationStream(redis, kind='completed')
-                    for service, consumer in (('reference-worker', 'reference'),):
-                        if service in expected:
-                            completed.cursor(consumer, day)
                     from app.services.deployment_identity import deployment_identity_health
                     identity = deployment_identity_health(root=Path(plan['candidate_root']), commit=plan['commit'])
                     rows = identity.get('services', {})
-                    mapping = {'live': 'live_market', 'reference-worker': 'reference_worker', 'market-feed': 'market-feed'}
+                    mapping = {'live': 'live_market', 'market-feed': 'market-feed'}
                     return all(rows.get(mapping.get(service, service), {}).get('status') == 'matched' for service in expected)
                 finally:
                     redis.close()
@@ -825,7 +811,6 @@ class BootstrapBackend:
                     or (env.get('GUIYI_RUNTIME_TAG') is not None and env['GUIYI_RUNTIME_TAG'] != old['tag'])):
                 raise BootstrapError('BOOTSTRAP_RECOVERY_PLIST_IDENTITY_DRIFT')
             verify_release(root, old['tag'], old['commit'])
-            _require_reference_without_legacy_sender(root, service)
             if launcher != _snapshot(root / 'scripts/ops/macos/run-local-service.sh')[0]:
                 raise BootstrapError('BOOTSTRAP_RECOVERY_LAUNCHER_DRIFT')
             loaded = _read_launchd_service(label, root=root)

@@ -466,11 +466,7 @@ def build_closed_cleanup_evidence(store, products, *, formal_minute=False):
 
                 archive_root = formal_archive_root()
                 evidence = verified_retained_cleanup(store, archive_root, day=day, products=products, now=now)
-                reference = resolve_service_binding("reference-worker")
-                receipt_only = reference is not None and reference.enabled
-                if receipt_only and resolve_service_binding("reference-worker") != reference:
-                    return None
-                if evidence is None and receipt_only:
+                if evidence is None:
                     from app.market_data.product_retirement import predecessor_44_market_scope, predecessor_51_market_scope, predecessor_59_market_scope
 
                     # An already-clean predecessor may establish the closed-day
@@ -481,10 +477,12 @@ def build_closed_cleanup_evidence(store, products, *, formal_minute=False):
                             break
                 if evidence is None or evidence["code_commit"] is None or resolve_service_binding('after-market') != binding:
                     return None
+                # Formal minute cleanup is proved by the retained Market receipt.
+                # Feed still checks the day and cursor of every registered consumer.
                 return dict(trading_day=day.isoformat(), cleanup_verified=True,
                             cleanup_checked_at=evidence['cleanup_checked_at'], source_commit=evidence['code_commit'],
                             evidence_kind='retained', after_market_generation=binding.generation,
-                            completed_receipt_only=receipt_only, remaining_bar_keys=0, subscription_present=False)
+                            completed_receipt_only=True, remaining_bar_keys=0, subscription_present=False)
             path = Path(binding.root) / '.run/after-market-status.json'
             current = os.path.lexists(path)
             if current:

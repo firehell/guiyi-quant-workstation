@@ -131,7 +131,7 @@ API/Web 配套影响。受影响范围按共享合同的实际使用者确定。
 候选取得新代次后，从原提交进度续接。现场核对 plist、loaded PID/env、心跳、实际 ready、冻结输入边界与消费进度；
 API/Web 还核对默认端口由已验证 owner 的子进程独占监听，API 读回发布版本，Web 对照构建的首页字节。定时服务仅在维护锁与无运行 PID 证明成立后重新注册日历，不 kickstart 业务任务。候选 label 晋升后继续由 KeepAlive 监督，直到下次被精确退休。
 采集器本身的交接仍限于权威休息段、实际 pending=0 与 source cursor=tail。
-API 始终一个进程，短暂重启会失效旧 snapshot token。UI/API 发布不会切换未受影响的 Feed/Live/Reference。
+API 始终一个进程，短暂重启会失效旧 snapshot token。UI/API 发布不会切换未受影响的 Feed/Live。
 正式 API 交接先核对旧 owner 启动时的回测库路径摘要，并确认回测和实验均已结束。排空期间持有默认 SQLite 两库的写入保留锁。旧 owner 缺少启动证明时，端口交接停止在排空前。
 同一工作台版本的 API/Web 使用同一代次。如果只完成其中一个端口，先读取现有交接记录和 owner 事实。终态明确后重建计划，已验证的端口保持原绑定，只交接剩余端口。
 
@@ -155,7 +155,6 @@ API 始终一个进程，短暂重启会失效旧 snapshot token。UI/API 发布
 
 `--render-only` 可用于本地无副作用验证。任何 launchd 加载/重载、Runtime switch、腾讯云配置应用或
 Nginx reload 都是真实外部操作，须属于交办目标并核对环境、服务范围与现场身份；无需逐项再次请示。
-牛哇指标归档沿用 `reference-worker` 内部身份，仅通过正式分钟交接安装。
 交办目标覆盖发布、切换及必要恢复时可连续完成，分别核验对应 Gate；跨会话恢复与有界重试按 `AGENTS.md`，
 不增加逐命令审批，不放宽 exact identity、preflight、兼容性或安装器失败恢复合同。
 
@@ -340,15 +339,6 @@ Market正常日切准备与Newow历史刷新分别使用既有稳定运行目录
 `inflight/blocked`仍须读回，不因新版本重新消费provider或重建资产；不兼容状态版本须显式迁移或阻断。
 本次首次启用没有旧运行状态需迁移，initial历史receipt继续保留在任务证据目录。
 
-Reference 历史刷新只在前台健康轮授予本地许可后领取一个工作单元，且 operational 品种
-均由既有 MarketPhaseResolver 确认为 BREAK/CLOSED、下一 Session 距今超过 140 秒时才开始。
-交易中、临近开盘或权威未知时保留 pending 意图并延后，线程等待不表示历史资产已完成。
-单次许可最多一个已提交批次，保存现有恢复状态后在既有批次边界让出；完整输入读取仍保持
-Canonical 维护锁。普通扫描不会反复取消长输入读取，真实 completed 观察与收尾会协作请求退出。
-本地许可和两秒等待不授权接管源锁，超时仍按真实 SOURCE_BUSY 阻断。
-只有服务明确证明在任何写入之前中断，才可恢复 pending；写入后的裸取消及未知状态保存
-保持阻断与原始意图，不凭已有旧 resume token 盲重试。
-
 首次拓扑切换的旧launchd KeepAlive可能在正常SIGTERM后复活；收尾必须确认原PID退出，在完整发送锁持有期间重新验证复活定义并卸载，不能把label出现新PID视为原PID仍在发送。真实print-disabled同时支持enabled/disabled及旧布尔格式，未知值阻断。
 
 仅当旧拓扑已经局部停用、schema仍0050且没有新registry/观察基线/owner/安装preimage时，`python -m app.runtime_bootstrap recover-readback --output <absolute-plan>`冻结有限恢复计划；`recover-legacy --plan <absolute-plan>`重新校验后恢复原loaded Web启用状态和原空闲日历服务，不kickstart。原未知journal按原字节保留，失败恢复attempt禁止盲重试；恢复终态通过后另生成新的拓扑计划。该入口不处理已经迁移、安装或候选发送过的未知结果。
@@ -385,11 +375,6 @@ CAS前失败仅在旧绑定明确未变时恢复原定义；CAS开始后未知�
 
 
 
-仅cohort Reference预热可对SuBing W1 v2 scan使用`subing_weekly_unavailable_deployment_v1`：
-MDS须证明每个owner完整物理前缀的有效W1与`weekly-d1-quality-v2`中断互斥覆盖全部权威端点，
-并与独立rank1质量读取一致。明确中断路由仅记录`DATA_UNAVAILABLE`及来源hash，不计calculated、不生成capture/交易；
-普通读取/预热、pending原件和evaluator不采用该例外；已保存seed/capture及evaluator完整性仍须通过原验证。
-未知缺口、冲突、超时或证明失败仍阻断整组部署。
 新的预热失败状态保留固定service/condition及白名单公开码，区分子进程超时、无效输出和候选拒绝；不保存异常原文。
 Newow与SuBing forward共用MDS发布边界：Session完成不等于Canonical已发布，18:05前仅当日未发布尾部可等待；
 旧欠期、物理源、owner及质量异常仍阻断，W1仍使用完整自然周。普通页面窗口及真实前像/seed预热不变。
@@ -398,91 +383,6 @@ Newow与SuBing forward共用MDS发布边界：Session完成不等于Canonical已
 
 若CAS前进入`restore_unknown`，先恢复并只读核对原态；`install-local-services.sh --resolve-cohort-restored --plan <original-plan>`仅审计历史计划身份，不执行过期计划。它要求exact旧registry/SHA、原plist及loaded前像、fresh owner/实际PID/OS锁、空闲日历、Scope/config哈希与本attempt不同目标label缺席，写唯一私有恢复receipt并fsync后才更新global指针。原attempt/state.json逐字保留；postCAS unknown、新registry或任何漂移均不能使用此入口。之后切换必须全新plan/attempt，全局工作树引用另按retention核查。
 
-
-### 已完成CAS后的同版本启动恢复
-
-版本CAS已被独立证明完成、但后续启动验收失败时，保留原cohort的 `outcome_unknown` attempt，使用独立 `postcas_forward_recovery_v1` 计划和receipt恢复当前已安装generation。该入口不安装、不CAS、不改配置、不回退版本或接收语义，只取消当前generation的精确drain并按消费者、Feed、原定时服务顺序恢复。混合安装、未知writer、身份/配置漂移或不能证明已完成CAS时拒绝。
-
-旧cohort的完整保护快照仍按原old根逐字校验；当前运行根的完整保护快照独立冻结进新audit并逐阶段固定，共同真实路径、私有配置、DB/Scope及已启用marker均须保持权威，不按basename抹平两个根的历史状态。
-
-恢复控制器从独立精确tag/commit的干净正式发布树执行，计划冻结控制器身份并逐阶段复验；控制器版本与运行服务版本分别记录，不能将控制器新发布冒充消费者已升级。
-
-原cohort已启动Feed、仅在verified以`ReceivingLivenessError`停驻且完整十项effect可证明时，可显式使用
-`plan --original-verified-feed-halt --close-feed-only`关闭原Feed，随后以同标志及`--feed-close-plan`生成新的同代恢复计划。
-两步各单次执行，绑定原public/private plan、state、global与effect字节；关闭必须证明精确Feed、全部PID退出、owner锁空闲及完整来源/ACK前缀。
-关闭receipt不表示恢复完成；只有后续正常恢复成功receipt才关联闭合原attempt与唯一关闭attempt。额外unknown、来源漂移或关闭结果不明均阻断，不循环接纳新失败、不修改原件。
-原cohort合法记录history_retained=false时，恢复只接受原保全索引散列一致、旧/新盘后status与history均缺席、原protected无此两路径的严格缺席分支；非布尔值、文件存在或证据缺失仍拒绝。原记录不改写，控制器与运行服务版本分别核对。
-
-
-当精确当前Live在固定drain下由launchd反复exit1重启、不能稳定停驻时，计划可显式冻结 `live_restart_intent`。只允许部署/维护锁内核对同一label、binding、安装/launcher、drain与实际进程身份后，先持久记录单次effect再发一次原生bootout；确认整个label absent、所有已观察PID退出、owner锁空闲，重验原件/数据库前缀及pending/UNKNOWN后，才可启动原Live和其他消费者。禁止kill、重复bootout、把active冒充parked，或根据未公开日志猜测内部异常。任何退出、锁或提交事实不明即停止相关恢复。
-
-同版本恢复若发现旧日订阅为明确缺席（None），仅接受原生 `_closed_cleaned_idle_proof` 重新验证的全品种 CLOSED、未来 Session、盘后清理证据及 source/completed 全消费者 cursor==tail；不重造订阅。输出独立 cleaned 启动证明，缺席订阅哈希保持 None，合约映射另存哈希；空字典/部分订阅及其他缺失继续拒绝。
-
-同版本恢复使用正常服务启动的权威Session/rank1/注册交易日校验，可处于TRADING、BREAK或CLOSED；不复用版本promotion的休市660秒条件，也不放宽原cohort条件。一般计划和仅关闭 Feed 的计划采用 15 分钟有效期、600 秒总预算。经停机证据确认后重新启动服务的计划采用 30 分钟有效期、1200 秒总预算。所有计划保留部署、维护和 owner 锁以及各阶段独立读回，只恢复原启用集合。
-
-`confirmed_intake_halt` 仅接纳两层原生失败记录：A为Live卸载前缀，B为已确认A后启动消费者、在intake失败并停驻的前缀。新计划同时绑定A/B的public/private plan、state和effect身份；重新证明全部当前消费者精确parked、owner锁可取、Feed与日历absent、pending capture及UNKNOWN为0、完整源/DB/routes和所有当前尾部已ACK追齐。旧接收摘要不可逆时不得用摘要不等推断漂移或直接忽略，须以完整当前前缀校验替代；新快照固定静态context并逐阶段复验。只接受此两层链，不循环接纳新的未知attempt，不执行bootout，成功receipt解析A/B且保留原字节。任一额外effect、第三未决、漂移或未ACK当前尾部均拒绝。
-
-`confirmed_feed_halt`只接纳该A/B之后的精确C：C必须为`confirmed_intake_halt`，仅有同generation的consumers、合法schema2 intake及精确label的Feed bootstrapped三个effect，在verified失败且没有成功receipt。完整冻结A/B/C公共与私有plan、state、effects和保护前像；其他或第四层unknown继续拒绝。
-首次用`plan --close-feed-only --predecessor-recovery-plan <C>`冻结`stop_after=feed_close`，该终点进入plan hash。当前Feed须精确loaded且parked，冻结binding/plist/launcher/drain、所有已观察PID/后代及完整source原件/identity索引和completed DB/routes前缀。apply持部署、维护及owner锁，先耐久记录意图，仅调用一次原生bootout；等待label absent、全部观察PID退出、owner锁free及两次前缀不变，期间新增观察PID必须先入effect再验证退出。结果不明保留unknown，不重复卸载、不接纳该unknown为新前驱。
-关闭成功只生成`feed_close_readback_v1`及`feed_closed`终态，不启动任何消费者、不修改全恢复成功指针，也不把A/B/C解析为已恢复。后续正常恢复须显式`plan --predecessor-recovery-plan <C> --feed-close-plan <关闭计划>`，冻结关闭计划公共/私有plan、state和receipt字节，并重新现场证明关闭与输入前缀；这些字节在每个后续阶段继续校验。只有正常恢复最终成功才由新receipt关联闭合A/B/C，原件保持不变。缺失heartbeat或单独parked状态不代替此次进程退出关闭证明。
-
-若该close-only D仅有已记录的Feed卸载请求，随后在`feed_stop_intent`以`RuntimeIdentityError/SERVICE_IDENTITY_INVALID`停为unknown且无成功receipt，可显式运行`confirm-feed-close --plan <D>`。这是原件历史审计及新鲜只读确认，不执行过期计划、不调用launch mutation、不生成新恢复attempt。它要求精确C/B/A及D公共/私有plan、state、effect不变，当前Feed label absent、全部观察PID退出、锁free、其他消费者仍精确parked、完整双输入前缀与D意图一致且无其他unknown。仅写一次`feed-close-confirmation.json`关联D原字节和独立控制器身份；D原state及unknown保留。后续E只通过显式D引用读取该确认并逐阶段pin其字节，D不能作为额外递归前驱，任意其他unknown继续阻断。
-卸载等待中的PID采样只核对精确root/commit/tag/generation、arguments及合法header PID，不把过渡state冒充ready；最终关闭仍须独立证明label缺席及PID全集退出。新代码不能倒推旧D未留存的具体launchd过渡状态。
-
-接收快照schema2记录采样初始current_tail与结束final_tail。两个新鲜独占接收轮只有在前缀/合同不回退且ACK和DB共同前进，或两轮每分区均ack=current_tail=final_tail时才证明存活；空闲不由Session CLOSED或调用者标志推导。合法零进展且仍有积压只在原预算内等待，完整性或时序错误立即失败。
-
-30秒活性样本过期不等于前缀损坏。等待循环逐次验证全部快照（包括同一owner cycle）的静态context、原件/routes、ACK及数据库前缀非回退；只有这条连续链通过后才能滚动活性采样窗口。两份样本采集时均须在各自owner cycle后30秒内，cycle严格递增且间隔不超过30秒，最终身份核验后最新样本仍须在30秒内；不接受任意旧基线。原120/240秒局部预算、600秒总预算及计划期限不延长。
-若owner检查后在完整快照采样前刚超过30秒，仅专用`ReceivingCycleStale`进入上述等待；未来时间、无效时间及任何完整性异常仍立即失败，已形成的快照仍必须通过连续前缀校验。
-接收等待先快速采样owner真实就绪，形成完整候选后重证Session、owner、身份及最新时效；Live正常poll暂时not_ready不清除已验证基线，也不授予就绪。
-完整候选只在最新30秒、原预算及权威Session/民用日/06:00和18:00边界内，在最多5秒内发起最多25次真实就绪重读；单次读取完成后仍须校验时效与预算。前后均须读到同一进程真实ready，不缓存或合成ready。进程身份变化清除旧候选，保留跨进程的输入/ACK连续性校验，重新取得同一进程的两个新鲜接收轮；换进程与样本过期同时发生也不得回填旧候选。局部120/240秒及总预算不延长。控制器预算中断与来源校验错误分别保留，不把预算回调异常改写为来源冲突。
-原cohort Feed关闭已完整证明后，若其正常恢复仅启动同代消费者、以明确intake READY_TIMEOUT停驻且Feed未启动，可复用`reconcile-stopped`生成新鲜停止确认。原close和失败normal的公共/私有plan、state、receipt逐字绑定，额外effect或未决记录拒绝；已闭合历史仅通过原生typed闭合证明排除。该确认不表示旧失败成功，也不执行启动；后续仍为独立的既有stopped恢复计划。
-若该恢复已经完成合法schema2 intake并启动精确Feed，仅在只读verified阶段以已知控制/接收错误停驻，则同一入口可确认`feed_state=parked`，不能把它当作已退出。必须显式`plan --stopped-confirmation <确认> --close-feed-only`并单次执行原生关闭；取得完整PID退出/锁/双前缀关闭回执后，再以同一确认及`--feed-close-plan <关闭计划>`生成普通stopped恢复计划。关闭结果不明、额外effect/unknown、来源或身份漂移均阻断，旧记录不改写。
-同一停止确认入口也接受严格的定时注册失败前缀：恰有consumers/intake/feed/verified四项完成效果，两个接收证明及verified完整且有效，失败恰为calendars阶段的REDACTED/COHORT_FORWARD_STEP_FAILED。原失败仍UNKNOWN；只有当前四个定时定义均absent、全部owner停驻、保护前像与数据/ACK前缀及pending检查仍通过时才可生成新停止确认。任何已加载定时定义、新盘后状态/历史漂移、额外效果或缺失证明均拒绝，不重放原计划，也不推断过去未发生副作用；后续沿用单次关闭Feed和独立同代恢复。
-若同代恢复完成全部五项效果并已写入哈希匹配的回执，仅在 `recovered` 阶段超出原预算而再次停驻，可对该终态执行 `reconcile-stopped`。它验证原结果指针、回执、此前停止确认和 Feed 关闭链，并现场确认全部定时定义禁用且空闲。close-only 计划逐项持久记录原生卸载意图，核验定时定义缺席后再关闭 Feed；任一结果不明阻断后续恢复。新的同代启动计划仍用 15 分钟期限和 600 秒预算，成功回执关联原失败，旧记录保持原样。
-
-新的verified失败在原生attempt中仅补充固定子步骤与合法带时区采样时间；接收异常仅保留精确类型的固定公开码，不记录异常原文或回溯。新诊断不能用于倒推旧attempt未记录的失败原因，也不增加对未决恢复前缀的接纳范围。
-
-接收存活由独立typed证明确定：原冻结SourceProof完整不变、active v2边界与原升级意图匹配、所有已ACK原件及冻结routes在数据库中逐条完整，其他分区不回退；有积压时须两次新鲜有界receiving cycle显示ACK与数据库前缀共同前进。计算等待及BLOCKED分别展示并继续逐流fence，不借此清除失败或重试；接收错误、原件/routes/身份异常、接收提交未知、恢复前未归属pending capture、失权或超时拒绝。旧尾部全部追齐是后续独立验收，不冒充启动完成条件。
-
-若恢复attempt在单次Live卸载后进入unknown，而独立原生读回已确认label缺席、全部观察PID退出、owner锁空闲及其余消费者仍停驻，可用显式 `--predecessor-recovery-plan` 冻结仅此已确认前缀的continuation。新计划绑定原cohort及前驱operator/private plan、state、effect字节hash，前驱effects必须仅为Live卸载意图，target必须同一当前generation；从consumers开始，路径不得调用bootout。其他未决attempt仍阻断。成功的新receipt通过精确关联事实闭环此唯一前驱，两个原unknown文件都不改，不能以通用allow-unknown、清记录或重跑旧计划代替。
-
-恢复成功写新receipt并更新全局恢复结果指针，不能把原attempt改为成功。结果未知时停止相关mutation并独立读回，不盲重试。恢复前缺失的自然原件显式记录，禁止用provider历史补成Live事实；不回放Alert或补发旧通知。
-
-### Reference receiving v2 交接
-
-先升级0053新增两表，发布兼容版时接收协议仍为旧版；`ReceivingProtocol.request` 只在schema可读后登记
-稳定的升级意图，不改Redis。原生独占所有权交接后的实际启动冻结现有各日游标/尾部，再原子启用v2。
-候选warmup只读，不写升级状态或生产intake_error。不得同时启动两个接收者。
-已声明 `reference_backlog_handover_v1` 的精确候选允许保留Reference未确认后缀：计划冻结v2意图、0053与启用流身份、全分区及游标前像；全部旧所有者与Feed停驻后逐条校验原件及identity索引，冻结完整hash、数量、容量与边界，并在停服前和CAS前独立重验。其他消费者仍须追尾，pending capture须为0；未知、冲突、缺原件、容量或原期限不满足仍取消。控制器不推进游标、不激活协议，由新实际所有者独占启动。
-首个v2持久接收后禁止回退到旧“计算完成才ACK”的语义；只能用兼容版本或前向修复。
-0053原件非空时downgrade拒绝，禁止删除原件以完成回滚。
-接收异常持久保留并停止intake；已提交的各流原件仍可计算，health分别呈现二者。
-
-首次激活但未有自然Bar的Reference流，预热只能在完整原始flat seed、receipt、manifest及散列链验证后记为initialized，
-不能记为calculated；已计算但缺前像继续拒绝。v2每轮有界接收可发布receiving_cycle，原计算ready/blocked不改。
-原生交接仅在独立只读复核protocol/schema/owner/游标及所有当前冻结head后，分别接受durable_receiving、
-backlog或waiting_history运行模式；普通PENDING必须无错误，历史等待与worker阻断逐项全等。
-身份漂移、BLOCKED/UNKNOWN、接收异常及未证明fusion依赖仍拒绝，所有旧身份与时限Gate不变。
-DB队列空不能证明Redis追尾，运行切换及自然业务验收仍分别记录。
-
-### 消费者恢复失败后的停驻确认
-
-控制器退出后若日志精确停在 `intake_complete`、接收已追平且尚未写入 Feed 阶段，可用
-`plan --continue-after-intake <interrupted-plan> --output <new-plan>` 只读冻结新计划。
-冻结和应用时复核原计划与日志字节、已运行消费者、Feed 缺席和定时任务窗口。
-应用从 Feed 接续，保留 Feed 与每项定时任务的意图和读回。接续自身中断后保留已记意图，禁止复跑同一计划。
-
-`python -m app.runtime_cohort_recovery reconcile-stopped --plan <failed-plan>` 仅接纳同一安装generation、
-完成consumers后在intake超时且从未启动Feed的失败边界。部署/维护及真实owner锁内重证当前parked、Feed与日历缺席、
-观察PID退出、安装/配置前像及完整原件/routes/ACK前缀；使用当前drain，不恢复旧控制文件。追加唯一
-`stopped-confirmation.json`，保留所有原unknown/state字节，不改全局成功指针。相同事实重复确认幂等，额外effect、
-未关联unknown或漂移拒绝。历史关联按有限扁平文件哈希集合验证，不递归增加特殊前驱模式。
-
-随后使用 `plan --source-plan <original-cohort> --stopped-confirmation <confirmation> --output <new-plan>`
-冻结新15分钟计划，预算仍600秒；`apply-plan`一次恢复当前generation的消费者、接收、Feed、综合校验及原定时服务。
-成功receipt关联闭合该事故，旧失败不改写。收尾确认本身不代表服务恢复，也不允许重跑旧attempt。
-正常cohort与同版本恢复共用完成接收报告及双fresh前缀验证；v14的`cycle`与`receiving_cycle`均可作为完成报告，
-不同stage不互相冒充两个轮次；计算pending/blocked独立于接收活性，UNKNOWN及完整性问题仍拒绝。
 
 ### 旧发布树清理
 
@@ -508,19 +408,8 @@ DB队列空不能证明Redis追尾，运行切换及自然业务验收仍分别�
 
 ### 正式工作站服务
 
-正式绑定为 API、Web、Feed、Live、盘后归档、晚到恢复、周审计及牛哇指标归档。首页投影和日志轮转已撤下，历史证据与日志保留。
+正式绑定为 API、Web、Feed、Live、盘后归档、晚到恢复和周审计。牛哇四副图按看盘请求复算。首页投影和日志轮转已撤下，历史证据与日志保留。
 实际部署工具和交接条件见[发布版说明](https://github.com/firehell/guiyi-quant-workstation/blob/v2.0.89/deploy/README.md)。开发预览的旧模板不用于正式安装。
-
-### 牛哇旧观察区间退役（11/19 owner选择）
-
-`scripts/reference_interval_retirement.py --phase execute --exact-root <现役exact发布树> --exact-commit <commit> --inventory <已批准triage.json> --plan <新私有plan.json> --attempt <新私有attempt目录>`
-只接纳固定库存hash、59品种236路。脚本要求已发布的新Reference读写端及PostgreSQL；单独请求Reference排空，
-持有本次request围栏与持续核验的Catalog租约，不停Feed/Live。计划内每品种首H1来自完整Calendar/Session；
-提交前严格校验原件、旧区间、35笔OPEN中断、新空种子/回执及真实期限。一事务全成或回滚，不伪造补算或通知。
-整个事故使用固定、排他的business claim；换attempt/plan路径不授予重复写入。写前失败可撤销自身排空；
-写入意图后结果未知保持停驻，先用同一脚本 `--phase readback --exact-root ... --exact-commit ... --inventory ... --plan ... --expected-plan-hash ...`
-在同一显式只读快照校验终态。独立读回不是再次apply，也不自动取消未知排空。成功写入后只允许有证据的向前修复，
-不能删除原件或回改历史交易；新流达到自然预热与产生参考交易须另看实际观察。
 
 ## Market Foundation 独立发布
 

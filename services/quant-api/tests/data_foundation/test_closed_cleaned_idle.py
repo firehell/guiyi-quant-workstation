@@ -114,8 +114,8 @@ def test_closed_cleaned_empty_completed_consumers_requires_receipt_only(monkeypa
     assert (proof is not None) == receipt_only
 
 
-@pytest.mark.parametrize("reference_enabled", [False, True])
-def test_formal_cleanup_reads_exact_predecessor_scope_for_enabled_reference(monkeypatch, reference_enabled):
+@pytest.mark.parametrize("defect", [None, "missing", "no_commit", "binding_drift"])
+def test_formal_cleanup_uses_only_verified_market_evidence(monkeypatch, defect):
     from app.market_data import composition, market_archive
     from app.market_data.operational_universe import load_operational_products
     from app.market_data.product_retirement import predecessor_44_market_scope, predecessor_51_market_scope, predecessor_59_market_scope
@@ -123,9 +123,16 @@ def test_formal_cleanup_reads_exact_predecessor_scope_for_enabled_reference(monk
     day = date(2026, 11, 30)
     now = datetime(2026, 11, 30, 10, 15, tzinfo=UTC)
     after_market = SimpleNamespace(enabled=True, generation=8)
-    reference = SimpleNamespace(enabled=reference_enabled)
-    bindings = {"after-market": after_market, "reference-worker": reference}
-    monkeypatch.setattr("app.runtime_bindings.resolve_service_binding", bindings.get)
+    seen = []
+
+    def resolve(service):
+        assert service == "after-market"
+        seen.append(service)
+        if defect == "binding_drift" and len(seen) > 1:
+            return SimpleNamespace(enabled=True, generation=9)
+        return after_market
+
+    monkeypatch.setattr("app.runtime_bindings.resolve_service_binding", resolve)
     archive_root = object()
     monkeypatch.setattr(market_archive, "formal_archive_root", lambda: archive_root)
     scopes = []
@@ -135,16 +142,47 @@ def test_formal_cleanup_reads_exact_predecessor_scope_for_enabled_reference(monk
     def retained_cleanup(store, root, *, day, products, now):
         assert root is archive_root
         scopes.append(products)
-        if products == predecessor:
-            return {"code_commit": "a" * 40, "cleanup_checked_at": now.isoformat()}
+        if products == predecessor and defect != "missing":
+            return {"code_commit": None if defect == "no_commit" else "a" * 40,
+                    "cleanup_checked_at": now.isoformat()}
         return None
 
     monkeypatch.setattr(market_archive, "verified_retained_cleanup", retained_cleanup)
     evidence = composition.build_closed_cleanup_evidence(object(), products, formal_minute=True)(day, now)
 
-    if reference_enabled:
+    if not defect:
         assert scopes == [products, predecessor_44_market_scope(products), predecessor_51_market_scope(products), predecessor]
         assert evidence["completed_receipt_only"] is True
     else:
-        assert scopes == [products]
         assert evidence is None
+
+
+@pytest.mark.parametrize("completed,lagging", [((), False), (("reference",), False), (("reference",), True)])
+def test_formal_retained_cleanup_checks_all_registered_completed_consumers(monkeypatch, completed, lagging):
+    from app.market_data import composition, market_archive
+
+    day = date(2026, 11, 30)
+    now = datetime(2026, 11, 30, 10, 15, tzinfo=UTC)
+    binding = SimpleNamespace(enabled=True, generation=8)
+    monkeypatch.setattr("app.runtime_bindings.resolve_service_binding", {"after-market": binding}.__getitem__)
+    monkeypatch.setattr(market_archive, "formal_archive_root", lambda: object())
+    monkeypatch.setattr(market_archive, "verified_retained_cleanup", lambda *a, **k: {
+        "code_commit": "a" * 40, "cleanup_checked_at": now.isoformat(),
+    })
+
+    def stream(client, *, kind):
+        return SimpleNamespace(redis=client, kind=kind, registered_day=lambda _: day,
+                               registered_consumers=lambda: ("live",) if kind == "source" else completed,
+                               cursor=lambda *_: "0-0" if lagging and kind == "completed" else "1-0",
+                               tail=lambda _: "1-0")
+
+    monkeypatch.setattr(feed, "ObservationStream", stream)
+    service = SimpleNamespace(_products=("rb",), _pending={}, _provider=None,
+        closed_cleanup_evidence=composition.build_closed_cleanup_evidence(object(), ("rb",), formal_minute=True))
+    phases = {"rb": ProductMarketPhase("rb", MarketPhase.CLOSED, day, None, now + timedelta(hours=2))}
+    proof = feed._closed_cleaned_idle_proof(service, stream(object(), kind="source"), now, phases)
+    if lagging:
+        assert proof is None
+    else:
+        assert proof["consumer_count"] == 1 + len(completed)
+        assert proof["natural_bar_verified"] is False
