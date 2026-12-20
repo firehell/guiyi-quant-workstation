@@ -760,14 +760,15 @@ function sameLogicalRange(left: LogicalRange | null, right: ChartViewportRange):
     && Math.abs(left.to - right.to) <= LOGICAL_RANGE_EPSILON
 }
 
-function prependBars(bars: BarData[]): void {
-  if (!chart || !bars.length) return
+function prependWindow(mergedBars: BarData[]): void {
+  if (!chart || !mergedBars.length) return
   const previousLength = renderedBars.length
   const visibleRange = chart.timeScale().getVisibleLogicalRange()
   const firstBar = renderedBars.at(0)
   const anchor = firstBar ? chartTime(firstBar) : null
   const previousIndex = detailSession && anchor !== null ? detailChartIndex(chart, anchor, 0) : 0
-  renderedBars = normalizeBarSeries([...bars, ...renderedBars])
+  // The resolver can also reassign the first existing segment when the cursor joins.
+  renderedBars = normalizeBarSeries(mergedBars)
   const prependedCount = renderedBars.length - previousLength
   if (!prependedCount) return
   // An initial warm-up page can arrive before the stability RAF finishes.
@@ -1825,7 +1826,7 @@ function resize() {
 
 defineExpose({
   replaceBars,
-  prependBars,
+  prependWindow,
   updateLiveBars,
   scrollToLatest,
   revealTime,
