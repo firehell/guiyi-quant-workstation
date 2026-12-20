@@ -133,13 +133,13 @@ test('Free, HTDY and Newow apply their specified colors on one price chart', asy
   await expect(chart.locator('[data-kline-count]')).toHaveAttribute('data-kline-count', '2')
   const initial = await readColors()
   expect(initial).toMatchObject({
-    up: '#f93c37', down: '#35c45f', priceLine: '#4db7a2', volume: ['#a13131', '#2b8247'],
+    up: '#f93c37', down: '#35c45f', priceLine: '#5e738d', volume: ['#a13131', '#2b8247'],
   })
   for (const name of ['火天大有', '牛哇参考', '自由看盘']) {
     await page.getByRole('tab', { name, exact: true }).click()
     await expect(page.getByRole('tab', { name, exact: true })).toHaveAttribute('aria-selected', 'true')
     const expected = name === '牛哇参考' ? {
-      ...initial, up: '#f74244', down: '#38c679', priceLine: '#38c679', volume: ['#a73d48', '#2e855b'],
+      ...initial, up: '#f74244', down: '#38c679', volume: ['#a73d48', '#2e855b'],
     } : initial
     await expect.poll(readColors).toEqual(expected)
   }
