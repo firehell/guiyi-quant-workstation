@@ -10,6 +10,11 @@ from .execution import INDEPENDENT, LEGACY, slippage_cost
 VERSION = "htdy_paper_v1"
 CAPITAL = Decimal("200000")
 PRODUCTS = ("al", "oi", "pk", "ta", "ur", "zn")
+FOUR = "FOUR644"
+FOUR_CAPS = {"eb": 1, "oi": 6, "pk": 4, "ur": 4}
+FOUR_MARGIN = Decimal("0.40")
+FOUR_STEP = Decimal("30000")
+FOUR_BRAKE = Decimal("0.02")
 SHARED_PRODUCTS = (*PRODUCTS, "jm")
 SHARED_LIMITS = {"CAP30": Decimal("0.30"), "UNCAPPED": Decimal(1)}
 SECTOR = {"al": "metals", "zn": "metals", "ta": "chemicals", "ur": "chemicals",
@@ -22,6 +27,8 @@ def require(condition, code):
 
 
 def frequencies(group: str) -> dict[str, str]:
+    if group == FOUR:
+        return {p: "60m" for p in FOUR_CAPS}
     if group in SHARED_LIMITS:
         return {p: "15m" if p == "jm" else "60m" for p in SHARED_PRODUCTS}
     require(group in ("A", "B", "B_SECTOR"), "PAPER_UNKNOWN_GROUP")
@@ -30,7 +37,7 @@ def frequencies(group: str) -> dict[str, str]:
 
 def product(contract: str) -> str:
     require(isinstance(contract, str) and re.fullmatch("[A-Z]{2}[0-9]{4}", contract)
-            and contract[:2].lower() in SHARED_PRODUCTS, "PAPER_UNKNOWN_CONTRACT")
+            and contract[:2].lower() in (*SHARED_PRODUCTS, "eb"), "PAPER_UNKNOWN_CONTRACT")
     return contract[:2].lower()
 
 
@@ -158,6 +165,11 @@ def decide(signal: Observation, *, activation: datetime, position: int, pending:
             and positive(margin_limit) and margin_limit <= 1, "PAPER_RISK_UNPROVEN")
     if available < opening_margin + opening_fee:
         return Decision(signal, "REJECT", 0, 0, "FREE_CASH")
+    if signal.group == FOUR:
+        require(positive(estimated_margin) and margin_limit == FOUR_MARGIN, "PAPER_FOUR_MARGIN_UNPROVEN")
+        if estimated_margin > equity * margin_limit:
+            return Decision(signal, "REJECT", 0, 0, "ESTIMATED_MARGIN_LIMIT")
+        return Decision(signal, "SIGNAL_OPEN", minimum * sign, minimum * sign, "FOUR644")
     if signal.group in SHARED_LIMITS:
         require(positive(estimated_margin) and margin_limit == SHARED_LIMITS[signal.group],
                 "PAPER_SHARED_MARGIN_UNPROVEN")

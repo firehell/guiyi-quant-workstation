@@ -11,6 +11,7 @@ import re
 from guiyi_quant.paper import FeeSchedule
 from . import CAPITAL, SECTOR, Decision, ExecutionMinute, Observation, decide, frequencies, local_fill
 from . import SHARED_LIMITS, JMObservation, _priced_fill, positive, product, require
+from . import FOUR, FOUR_BRAKE, FOUR_CAPS, FOUR_MARGIN, FOUR_STEP
 from .execution import LEGACY, INDEPENDENT, can_submit, slippage_cost
 
 ROLL_SOURCE = "htdy_roll_exit_v1:"
@@ -105,6 +106,10 @@ class Account:
 
     def __post_init__(self):
         frequencies(self.group)
+        if self.group == FOUR:
+            require(isinstance(self, FourAccount) and self.execution_policy == INDEPENDENT
+                    and self.slippage == 1 and self.margin_limit == FOUR_MARGIN,
+                    "PAPER_FOUR_PROFILE_INVALID")
         if self.group in SHARED_LIMITS:
             require(self.execution_policy == INDEPENDENT and self.slippage == 1
                     and self.margin_limit == SHARED_LIMITS[self.group], "PAPER_SHARED_PROFILE_INVALID")
@@ -235,11 +240,20 @@ class Account:
         priced = signal
         if opening_quote is not None:
             end, reference, source = opening_quote
-            require(self.group in SHARED_LIMITS and p != "jm" and not old and source
+            require((self.group in SHARED_LIMITS or self.group == FOUR) and p != "jm" and not old and source
                     and signal.end <= end <= now and now - end <= timedelta(seconds=30)
                     and positive(reference), "PAPER_ENTRY_QUOTE_UNBOUND")
             priced = replace(signal, reference_price=reference)
         estimated = None
+        if self.group == FOUR and signal.directions and not old:
+            require(opening_quote is not None, "PAPER_ENTRY_QUOTE_UNBOUND")
+            committed = self.margin + sum(
+                (_estimated(order.decision.observation, order.terms, abs(order.decision.delta))
+                 for order in self.pending if order.decision.role == "SIGNAL_OPEN"), D(0))
+            unit = _estimated(priced, terms, 1)
+            qty = four_quantity(p, self.previous, self.peak, terms.minimum, terms.maximum,
+                                self.equity * self.margin_limit - committed, unit)
+            estimated = committed + unit * qty
         if self.group in SHARED_LIMITS and signal.directions and not old:
             estimated = self.margin + _estimated(priced, terms, qty)
             for order in self.pending:
@@ -397,6 +411,30 @@ class Account:
         state = replace(self, positions=tuple(lots), balance=self.balance + (change if settlement else D(0)),
                         last_event=at, settled_day=day if settlement else self.settled_day,
                         open_day=None if settlement else day, reverse=() if settlement else self.reverse)
+        if settlement and self.group == FOUR:
+            state = replace(state, previous=state.equity, peak=max(self.peak, state.equity))
         return state, dict(source_id=source_id, day=day, at=at, settlement=settlement,
                            equity=state.equity, margin=state.margin, available=state.available,
                            positions=tuple(asdict(x) for x in state.positions))
+
+
+@dataclass(frozen=True)
+class FourAccount(Account):
+    """Journal these two levels only for the independent four-product account."""
+    previous: D = CAPITAL
+    peak: D = CAPITAL
+
+    def __post_init__(self):
+        super().__post_init__()
+        require(self.group == FOUR and self.peak >= max(CAPITAL, self.previous),
+                "PAPER_FOUR_PROFILE_INVALID")
+
+
+def four_quantity(symbol, previous, peak, minimum, maximum, room, unit):
+    """Same proposed quantity as the frozen native run. Admission can still reject the minimum."""
+    require(symbol in FOUR_CAPS and peak >= previous > 0 and 0 < minimum <= maximum
+            and positive(unit), "PAPER_FOUR_SIZE_UNPROVEN")
+    if minimum > 1 or peak - previous >= peak * FOUR_BRAKE:
+        return minimum
+    steps = int(max(D(0), previous - CAPITAL) // FOUR_STEP)
+    return max(1, min(1 + steps, FOUR_CAPS[symbol], maximum, int(max(D(0), room) // unit)))

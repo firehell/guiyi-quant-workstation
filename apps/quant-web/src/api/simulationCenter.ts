@@ -197,7 +197,8 @@ export const readPortfolioCommit = (run: string, sequence: number, signal: Abort
   request.get<unknown, PortfolioCommit>(`/subing-portfolio/runs/${encodeURIComponent(run)}/commits/${sequence}`, { signal })
 
 export const paperGroups = ['A', 'B'] as const
-export type PaperGroup = typeof paperGroups[number]
+export const forwardGroups = [...paperGroups, 'FOUR644'] as const
+export type PaperGroup = typeof forwardGroups[number]
 interface PaperReturn { equity: string; net: string; return_pct: string }
 interface PaperCosts {
   execution_policy?: 'htdy_range_v1' | 'htdy_independent_cost_v2'
@@ -209,6 +210,7 @@ export interface HtdyPaperAccount extends PaperCosts {
   margin_cap?: string | null
   margin_rejections?: number
   rejected?: number
+  runtime?: { status: string; heartbeat_at: string | null; ready: number | null }
   paired_days?: number
   pending?: number
   frozen?: string
