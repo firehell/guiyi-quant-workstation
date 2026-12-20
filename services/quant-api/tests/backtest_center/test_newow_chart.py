@@ -5,7 +5,7 @@ from datetime import datetime
 import pytest
 
 from app.backtest_center.native_strategy import strategy_for
-from app.backtest_center.newow_chart import chart_account, compare_runs
+from app.backtest_center.newow_chart import _execution_files, chart_account, compare_runs
 
 DAY = "2026-11-30"
 LAST = "2026-12-01"
@@ -32,8 +32,10 @@ def publication(strategy="newow_trend", period="60m"):
                          contract_selection="physical", start=DAY, end=LAST, initial_capital="100000",
                          slippage_ticks=1, commission_multiplier="1", sample_type="historical", rollover_policy="interrupt"),
         snapshot=dict(input_sha256="b" * 64, data_revision="c" * 64, physical_contract="JM2701",
+                      data_files={"JM2701.h5": "e" * 64, "dated_cost_profile.json": "d" * 64},
                       decision_policy=rule.decision_policy, execution_policy_version="e", money_policy="cny"),
-        trades=[trade], report=dict(native_fills=fills, evaluation_initial_position="FLAT", evaluation_trading_days=[DAY, LAST]),
+        trades=[trade], report=dict(native_fills=fills, evaluation_initial_position="FLAT", evaluation_trading_days=[DAY, LAST],
+                                   dated_cost_profile=dict(cost_artifact_sha256="d" * 64, cost_rows_sha256="f" * 64)),
         equity=[dict(trading_day=LAST, at=LAST+"T15:30:00+08:00")],
         summary=dict(metrics=dict(trade_count=dict(value=1), net_return=dict(value="0.00118"),
                                   max_drawdown=dict(value="0.009"), win_rate=dict(value="1"))),
@@ -85,12 +87,13 @@ def test_corrupt_or_mixed_run_rejected(issue):
 
 
 def test_six_combinations_only_rank_comparable_settled_samples():
-    def compare(when, ticks=1):
+    def compare(when, ticks=1, minute="e" * 64):
         def load(run):
             pub = publication(run["strategy"], "60m")
             pub["summary"]["metrics"]["trade_count"]["value"] = 4
             if run["strategy"] == "newow_oscillation":
                 pub["config"]["slippage_ticks"] = ticks
+                pub["snapshot"]["data_files"]["JM2701.h5"] = minute
                 pub["summary"]["metrics"]["net_return"]["value"] = "0.02"
             return pub
 
@@ -100,6 +103,23 @@ def test_six_combinations_only_rank_comparable_settled_samples():
 
     assert all(row["summary"] is None for row in compare("T15:00:00"))
     assert all(row["score"] is None for row in compare("T15:30:00", ticks=2))
+    for minute in (None, "a" * 64):
+        changed = compare("T15:30:00", minute=minute)
+        assert all(row["score"] is None for row in changed)
+        assert sum(bool(row["summary"]) for row in changed) == 2
     rows = compare("T15:30:00")
     assert len(rows) == 6 and sum(row["reason"] == "no_run" for row in rows) == 4
     assert [row["strategy"] for row in rows if row["is_best"]] == ["oscillation"]
+
+
+def test_rolling_cost_proof_covers_every_contract():
+    contracts = ["JM2701", "JM2705"]
+    snap = dict(data_files={name: "c" * 64 for c in contracts for name in (c+".h5", c+".dated_cost_profile.json")})
+    report = dict(dated_cost_profiles={c: dict(cost_artifact_sha256="c" * 64, cost_rows_sha256="d" * 64)
+                                       for c in contracts})
+    proof = _execution_files(snap, report, contracts)
+    assert proof
+    report["dated_cost_profiles"]["JM2705"]["cost_rows_sha256"] = "a" * 64
+    assert _execution_files(snap, report, contracts) != proof
+    del report["dated_cost_profiles"]["JM2705"]
+    assert _execution_files(snap, report, contracts) is None

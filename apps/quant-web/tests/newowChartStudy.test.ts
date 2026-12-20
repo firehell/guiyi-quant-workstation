@@ -201,3 +201,35 @@ test('only the selected path and reference policy can supply a short chart', () 
     assert.throws(() => verifyDecision(chart, decision), /路径与主图不一致/)
   }
 })
+
+
+test('a pinned account clips by native execution time and keeps short-period ownership at strict cutoff', () => {
+  const { chart, decision } = sample()
+  chart.meta.identity.product = 'ag'
+  const bar_end = chart.meta.as_of
+  const cutoff = bar_end.replace('.000Z', '.000001Z')
+  chart.meta.as_of = decision.cdv2.as_of = cutoff
+  const run = { runId:'one', source:'published', resultDigest:'a'.repeat(64), since:'2026-12-14', through:'2026-12-14',
+    contracts:['AG2706'], product:'ag', strategy:'trend',frequency:'5m' }
+  const row = { trade_id:'t', quantity:1, contract:'AG2706', fees:'2', net_pnl:null, exit:null,
+    entry:{id:'leg',at:bar_end,day:run.since,price:'201',fee:'2'} }
+  const account = { ...run, run_id:run.runId, result_digest:run.resultDigest, status:'ready', formula_version:'v',
+    profile_id:'native', input_sha256:'i', data_revision:'r', opened:row, closed:[], summary:null }
+  const study = { ...owner, account, risk_hits:[], guard_version:'newow_signal_guard_v3532_v1',
+    version:'newow_chart_study_v2', executable:false, strategy:'trend', frequency:'5m',
+    since:run.since, through:run.through, bar_end, first_end:chart.value.bars[0].bar_end }
+  assert.equal(checkedStudy(study,chart,false,run),study)
+  for (const patch of [{source:'local'}, {run_id:'wrong'}, {result_digest:'b'.repeat(64)},
+    {opened:{...row,entry:{...row.entry,at:cutoff}}}, {opened:{...row,contract:'AG2705'}}]) {
+    assert.throws(() => checkedStudy({...study,account:{...account,...patch}},chart,false,run))
+  }
+  const source = { ...owner, run_id:'one', source:'published', result_digest:run.resultDigest,
+    strategy:'trend', frequency:'5m', bar_end }
+  const history = { version:'guiyi_backtest_path_v1', holding:true, source }
+  decision.daily_weekly_path = { as_of:cutoff, periods:[], history }
+  assert.equal(verifyDecision(chart,decision,false,study),decision)
+  for (const patch of [{frequency:'60m'}, {source:'local'}, {bar_end:cutoff}, {result_digest:'d'.repeat(64)}]) {
+    history.source = {...source,...patch}
+    assert.throws(() => verifyDecision(chart,decision,false,study))
+  }
+})

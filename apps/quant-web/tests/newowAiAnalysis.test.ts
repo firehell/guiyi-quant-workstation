@@ -162,3 +162,37 @@ test('a fixed historical chart permits comparison but cannot switch to latest on
   assert.match(text(root),/固定历史观察/)
   app.unmount()
 })
+
+
+test('workstation comparison accepts only the pinned run and exposes no four-step page estimate', async () => {
+  const run = {runId:'sample',source:'local',resultDigest:'a'.repeat(64),frequency:'1d',strategy:'trend',
+    contracts:['JM2701'],since:'2026-09-01',through:'2026-09-23'}
+  const chart = { strategy:'trend', frequency:'1d', trading_day:'2026-09-24', revision:'a'.repeat(64), run }
+  const combos = output().combos.map(({strategy,frequency}) =>
+    ({strategy,frequency,reason:'no_run',summary:null,score:null,is_best:false}))
+  const selected = combos.find(r=>r.strategy==='trend' && r.frequency==='1d')
+  Object.assign(selected, {product:'jm',run_id:run.runId,source:run.source,result_digest:run.resultDigest,
+    contracts:run.contracts,formula_version:'formula',profile_id:'p',input_sha256:'b'.repeat(64),
+    data_revision:'c'.repeat(64),since:run.since,through:run.through,reason:null,
+    summary:{net_return:'0.01',max_drawdown:'0.02',trade_count:1,win_rate:'1',settled_at:'2026-09-23T15:30:00+08:00'}})
+  const comparison = {schema_version:'newow_backtest_comparison_v1',product:'jm',as_of:asOf,executable:false,
+    four_step_reason:'NO_NATIVE_STRATEGY',combos}
+  const request = async (_,config) => {
+    assert.equal(config.params.run_id,run.runId)
+    assert.equal(config.params.chart_source,run.source)
+    assert.equal(config.params.expected_result_digest,run.resultDigest)
+    return { revision:chart.revision, trading_day:chart.trading_day,comparison }
+  }
+  assert.equal(await getNewowAiAnalysis('jm', asOf, { request, chart }), comparison)
+  const Panel=await component(),root=element('root')
+  const app=createRenderer(host).createApp(Panel,{open:true,product:'jm',asOf,identityKey:'test',chart})
+  app.mount(root)
+  mock.calls.at(-1).resolve(comparison)
+  await nextTick()
+  await nextTick()
+  assert.match(text(root), /净收益率.*1\.00%.*日线四步法尚无回测中心独立策略/s)
+  assert.doesNotMatch(text(root), /累计参考收益|底仓 50%|期末参考估值/)
+  app.unmount()
+  selected.result_digest = 'e'.repeat(64)
+  await assert.rejects(getNewowAiAnalysis('jm', asOf, { request, chart }))
+})

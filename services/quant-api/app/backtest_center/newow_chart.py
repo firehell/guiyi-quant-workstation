@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+import re
 import sqlite3
 
 from guiyi_quant.newow.ai_analysis import AnalysisCombo, AnalysisSummary, rank_combos
@@ -144,6 +145,28 @@ def chart_account(publication, run, product, study, cutoff):
                 summary=_summary(publication, cutoff, day))
 
 
+def _execution_files(snapshot, report, contracts):
+    """The common bundle revision deliberately excludes the contract minute file."""
+    files = snapshot.get("data_files") or {}
+    profiles = report.get("dated_cost_profiles")
+    evidence = []
+    for code in contracts:
+        if profiles is not None:
+            profile = profiles.get(code) or {}
+            artifact = files.get(code + ".dated_cost_profile.json")
+        else:
+            if len(contracts) != 1:
+                return None
+            profile = report.get("dated_cost_profile") or {}
+            artifact = files.get("dated_cost_profile.json")
+        minute, rows = files.get(code + ".h5"), profile.get("cost_rows_sha256")
+        if (not all(isinstance(v, str) and re.fullmatch(r"[a-f0-9]{64}", v) for v in (minute, artifact, rows))
+                or artifact != profile.get("cost_artifact_sha256")):
+            return None
+        evidence.append((code, minute, artifact, rows))
+    return evidence
+
+
 def compare_runs(product, day, cutoff, latest, load, cancelled):
     """Only compare like-for-like completed accounts. Missing rows remain visible."""
     rows, eligible, cohorts = [], [], set()
@@ -165,7 +188,12 @@ def compare_runs(product, day, cutoff, latest, load, cancelled):
                 if not metrics or metrics["trade_count"] < 3:
                     continue
                 config, snap = pub["config"], pub["snapshot"]
+                evidence = _execution_files(snap, pub["report"], info["contracts"])
+                if not evidence:
+                    cohorts.add(None)
+                    continue
                 cohort = digest([
+                    evidence,
                     info["since"], info["through"], info["contracts"], snap.get("contract_segments"),
                     pub["report"]["evaluation_trading_days"], config["sample_type"], config["parameters"],
                     info["initial_capital"], info["slippage_ticks"], info["commission_multiplier"],
@@ -181,7 +209,7 @@ def compare_runs(product, day, cutoff, latest, load, cancelled):
                                                      0, info["input_sha256"], summary)))
             except READ_ERRORS:
                 row.update(reason="unverified", summary=None)
-    if len(cohorts) == 1 and len(eligible) >= 2:
+    if len(cohorts) == 1 and None not in cohorts and len(eligible) >= 2:
         for (row, _), ranked in zip(eligible, rank_combos([combo for _, combo in eligible]), strict=True):
             row.update(score=str(ranked.score), is_best=ranked.is_best)
     return dict(schema_version="newow_backtest_comparison_v1", product=product, as_of=cutoff.isoformat(),

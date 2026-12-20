@@ -42,7 +42,7 @@ def historical_chart(session, product: str, strategy: ProductStrategy, frequency
         account = None
         if chart_run and value.study:
             try:
-                account = chart_account(load_run(chart_run), chart_run, product, value.study, cutoff)
+                account = chart_account(load_run(chart_run), chart_run, product, value.study, value.bars[-1].bar.bar_end)
             except READ_ERRORS:
                 account = {"status": "unverified"}
         study = {**value.study, "account": account} if value.study else None

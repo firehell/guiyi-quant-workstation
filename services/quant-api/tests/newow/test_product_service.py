@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from threading import Event, Thread
 from time import sleep
@@ -2555,7 +2555,7 @@ def test_workstation_calendar_is_captured_only_for_matching_latest_read(product_
     from app.market_data.newow.product_release import WORKSTATION_REFERENCE_PRICE_POLICY
 
     _, reader, _, clear = _service(product_cases, "1d", "trend")
-    now = clear.bar_end
+    now = clear.bar_end + timedelta(microseconds=1)
     calls = []
 
     def calendar(**kwargs):
@@ -2580,6 +2580,8 @@ def test_workstation_calendar_is_captured_only_for_matching_latest_read(product_
                                        cancelled=lambda: False, status_only=True, chart_run=account, load_run=lambda _: {})
     result = output["explanation"]["explanation"]["value"]["decision_v2"]
     source = result["daily_weekly_path"]["history"]["source"]
+    assert datetime.fromisoformat(source["bar_end"]) == clear.bar_end
+    assert datetime.fromisoformat(source["as_of"]) == now
     assert calls == [clear.trading_day] * (2 if latest else 1)
     assert (source["calendar_identity"] == "a" * 64) is (latest and not changed)
     assert source["destinations"]["target"]["frequency"] == "1d"

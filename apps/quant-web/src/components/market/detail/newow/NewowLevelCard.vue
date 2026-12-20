@@ -8,14 +8,14 @@ const level = computed(() => renderLevelCard(newowLevelTimeframes(props)))
 
 <template>
   <section v-if="level || workstation" class="level-card" aria-label="多周期级别" data-testid="newow-level-card">
-    <h3 v-if="workstation">多周期级别</h3>
+    <h3 v-if="workstation">多周期级别 · 信号观察</h3>
     <template v-if="level">
     <strong class="level-badge" :class="level.cls" :data-level="level.key">{{ level.text }}</strong>
     <div class="level-cells">
       <div v-for="cell in level.cells" :key="cell.key" class="level-cell">
         <span>{{ cell.label }}</span>
-        <b :class="cell.status">{{ workstation && cell.status === 'holding' ? '持仓' : cell.state }}</b>
-        <small v-if="cell.detail">{{ cell.detail }}</small>
+        <b :class="cell.status">{{ workstation && cell.status === 'holding' ? '持有' : cell.state }}</b>
+        <small v-if="cell.detail">{{ workstation ? '信号 ' : '' }}{{ cell.detail }}</small>
       </div>
     </div>
     <div class="level-exit"><b>{{ level.exitKey }}</b> {{ level.exitWho }}</div>

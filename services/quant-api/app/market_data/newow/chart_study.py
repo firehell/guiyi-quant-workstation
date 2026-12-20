@@ -1,11 +1,11 @@
 """Completed chart signals. Execution and PnL belong to the pinned Backtest Run."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from guiyi_quant.newow.historical_path import build_historical_path
 from guiyi_quant.newow.escape_d123 import calculate_escape_series
+from guiyi_quant.newow.historical_path import build_historical_path
 from guiyi_quant.newow.profile import NEWOW_TREND_D1_PAGE_V2
 from guiyi_quant.newow.subplots import calculate_zhaoyao_mirror
 
@@ -90,7 +90,9 @@ class WorkstationPath:
         last = self.bars[-1]
         contract, segment = last.bar.physical_contract, last.bar.segment_id
         start = datetime.fromisoformat(study["first_end"])
-        if last.bar.bar_end != cutoff or not last.bar.observation_eligible:
+        # The exchange snapshot uses a strict-before cutoff one microsecond after the session.
+        if (cutoff - last.bar.bar_end not in (timedelta(0), timedelta(microseconds=1))
+                or last.bar.bar_end != datetime.fromisoformat(study["bar_end"]) or not last.bar.observation_eligible):
             return empty
 
         def owned(other):
@@ -135,7 +137,7 @@ class WorkstationPath:
         path["source"] = dict(
             run_id=account["run_id"], result_digest=account["result_digest"], source=account["source"],
             physical_contract=contract, segment_id=segment, calculation_segment_id=last.calculation_segment_id,
-            frequency=study["frequency"], bar_end=local(cutoff), as_of=local(cutoff), strategy=strategy,
+            frequency=study["frequency"], bar_end=local(last.bar.bar_end), as_of=local(cutoff), strategy=strategy,
             trading_day=study["through"], snapshot_trading_day=study["through"],
             calendar_identity=(calendar_context or {}).get("identity"),
             price_source="canonical_channel_not_private_batch",

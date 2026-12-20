@@ -140,7 +140,7 @@ defineExpose({ selectSymbol: chooseSymbol })
           type="button" role="tab" :aria-selected="activeChoice === view.value"
           :class="{ 'is-active': activeChoice === view.value }" @click="chooseView(view.value)">{{ view.label }}</button>
         <button type="button" role="tab" :aria-selected="identity.view === 'newow'"
-          :class="{ 'is-active': identity.view === 'newow' }" @click="chooseNewowReference">牛哇参考</button>
+          :class="{ 'is-active': identity.view === 'newow' }" @click="chooseNewowReference">{{ afterMarket || marketFoundation ? '牛哇' : '牛哇参考' }}</button>
       </div>
       <div class="detail-view-nav__display"><slot name="display-controls" />
         <button v-if="identity.view !== 'newow' || afterMarket" class="detail-view-nav__tool" type="button" :disabled="minuteView || !singleChart" aria-haspopup="dialog" :aria-expanded="settingsOpen" @click="emit('settings')"><MarketDetailIcon name="settings" :size="16" />设置</button>
@@ -164,9 +164,12 @@ defineExpose({ selectSymbol: chooseSymbol })
       </div>
       <div class="detail-view-nav__actions">
         <span class="reference-tag">仅供参考</span>
-        <button class="detail-view-nav__ai" type="button" :disabled="minuteView" aria-haspopup="dialog"
+        <button v-if="afterMarket || marketFoundation" class="detail-view-nav__ai" type="button"
+          :disabled="minuteView || !aiAvailable" aria-haspopup="dialog"
+          title="比较趋势与震荡的六组回测结果" @click="openAiAnalysis">回测比较</button>
+        <button v-else class="detail-view-nav__ai" type="button" :disabled="minuteView" aria-haspopup="dialog"
           :title="aiAvailable === false ? '查看页面参考比较的范围与开放状态' : '比较各策略与周期的页面参考结果'" @click="openAiAnalysis">页面比较</button>
-        <small v-if="aiAvailable === false" class="detail-view-nav__label">当前环境未开放</small>
+        <small v-if="aiAvailable === false" class="detail-view-nav__label">{{ afterMarket || marketFoundation ? '待核验快照' : '当前环境未开放' }}</small>
       </div>
     </div>
 
