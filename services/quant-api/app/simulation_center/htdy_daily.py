@@ -12,6 +12,7 @@ from app.runtime_handover import runtime_directory
 from guiyi_quant.htdy_paper import CAPITAL, FOUR, require
 from guiyi_quant.htdy_paper.local import _restore
 
+from .htdy_attribution import explain
 from .htdy_forward_store import books, identity, open_db, safe_file, stamp
 from .htdy_paper import _fills, _returns
 
@@ -22,14 +23,30 @@ def report_path(profile, day):
     return runtime_directory() / "htdy-four-daily" / profile["id"] / (day + ".json")
 
 
-def paper_days(root, profile):
+def paper_days(root, profile, *, trace=None):
     state, entries = books(root, profile)[FOUR].audit()
     fills = defaultdict(list)
     for f in _fills(entries):
         fills[f["trading_day"]].append([f[k] for k in (
             "fill_at", "contract", "effect", "signed_quantity", "price", "commission", "execution_cost")])
     marks = {}
-    for _, e in entries:
+    for i, (_, e) in enumerate(entries):
+        if trace is not None and i and e["operation"] == "execute" and e["effect"] is None:
+            bar = _restore(e["facts"]["bar"])
+            for _, order in entries[i - 1][1]["state"][1]["pending"][1]:
+                if (order["terms"][1]["contract"] == bar.contract
+                        and _restore(order["expected_end"]) == bar.bar_end):
+                    decision = order["decision"][1]
+                    if decision["role"] == "SIGNAL_OPEN":
+                        obs = _restore(decision["observation"])
+                        key = stamp(obs.end), bar.contract[:2]
+                        trace.setdefault(key, {})["unfilled"] = (obs.source_id, bar, decision["delta"])
+        if trace is not None and e["operation"] == "plan":
+            signal = _restore(e["facts"]["signal"])
+            decision = e["effect"][1]
+            key = stamp(signal.end), signal.contract[:2]
+            evidence = trace.setdefault(key, {})
+            evidence.setdefault("plans", []).append((decision["role"], decision["reason"], signal.source_id))
         if e["operation"] == "mark" and e["effect"]["settlement"]:
             effect = _restore(e["effect"])
             lots = effect["positions"]
@@ -52,6 +69,13 @@ def paper_days(root, profile):
             if obs:
                 require(obs.group == FOUR and str(obs.day) == row["day"] and obs.source_id == row["source"]
                         and stamp(obs.end) == row["endpoint"], "COMPARISON_SIGNAL_INVALID")
+            if trace is not None:
+                key = row["endpoint"], row["symbol"].upper()
+                trace.setdefault(key, {}).update(
+                    source=row["source"], status=row["status"],
+                    contract=obs.contract if obs else None,
+                    direction=obs.directions[0] if obs and obs.directions else None,
+                )
             marks[row["day"]]["signals"].append([
                 row["endpoint"], obs.contract if obs else row["symbol"],
                 (obs.directions or ("none",))[0] if obs else "blocked",
@@ -100,7 +124,7 @@ def read_native(profile, day, paper):
     return obj
 
 
-def _join(row, paper, record, previous):
+def _join(row, paper, record, previous, trace=None):
     native = record["native"]
     prior = D(record["previous"])
     require(prior.is_finite() and (previous is None or previous == prior), "COMPARISON_PREFIX")
@@ -111,13 +135,15 @@ def _join(row, paper, record, previous):
     different = any(v["paper_only"] or v["native_only"] for v in diffs.values()) or any(map(D, changes.values()))
     eligible = row["qualified"] and not row["issues"] and bool(paper["signals"]) and bool(paper["fills"])
     status = "DIFFERENCE" if different else "MATCH" if eligible else "INCOMPLETE"
-    return dict(status=status, run_id=record["run_id"], native=b, delta=changes, **diffs)
+    analysis = explain(diffs, changes, paper, native, trace or {}) if different else None
+    return dict(status=status, run_id=record["run_id"], native=b, delta=changes, analysis=analysis, **diffs)
 
 
 def read_comparison():
     root = runtime_directory() / "htdy-four-forward/accounts"
     profile = identity(root, four=True)
-    days, marks = paper_days(root, profile)
+    trace = {}
+    days, marks = paper_days(root, profile, trace=trace)
     rows = []
     with localcontext() as ctx:
         ctx.prec = 38
@@ -135,7 +161,7 @@ def read_comparison():
             try:
                 record = read_native(profile, day, paper)
                 if record:
-                    row.update(_join(row, paper, record, last_native))
+                    row.update(_join(row, paper, record, last_native, trace))
             except (ValueError, OSError, ArithmeticError, TypeError, LookupError, AttributeError):
                 row["status"] = "INVALID"
             last_native = D(row["native"]["equity"]) if row["native"] else None

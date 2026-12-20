@@ -24,7 +24,7 @@ def test_api_is_read_only_and_distinguishes_unconfigured(monkeypatch):
     with TestClient(app) as client:
         response = client.get("/api/v1/simulations")
         assert (response.status_code, response.json()["status"]) == (200, "NOT_CONFIGURED")
-        assert response.json()["version"] == "0.1.29"
+        assert response.json()["version"] == "0.1.30"
         assert response.json()["readback"] is None
         assert "daily_equity" not in response.json()
         assert client.get("/api/v1/simulations?days=5").json()["daily_equity"] == []
@@ -208,7 +208,7 @@ def test_postgresql_retains_prior_round_and_isolates_accounts(monkeypatch):
     app.include_router(router)
     with TestClient(app) as client:
         result = client.get("/api/v1/simulations?account=case-a").json()
-        assert result["version"] == "0.1.29"
+        assert result["version"] == "0.1.30"
         assert result["source"] == "SIMNOW_CTP"
         url = "/api/v1/simulations/samples/"
         params = {"observed_at": original["observed_at"]}
