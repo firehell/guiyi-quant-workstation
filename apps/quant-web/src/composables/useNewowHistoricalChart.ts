@@ -1,6 +1,7 @@
 import { computed, shallowRef, watch, type Ref } from 'vue'
 import type { NewowDecisionV2 } from '../types/newowDecisionV2'
 import { previewInstant } from '../utils/candidatePreviewInstant'
+import { checkedAuxiliary, type AuxiliaryReference } from '../utils/newowAuxiliaryReference'
 import { checkedStudy, verifyDecision, type ChartStudy } from '../utils/newowChartStudy'
 import { decisionContextIdentity } from '../utils/newowDecisionV2Presentation'
 import request from '../api/request'
@@ -18,6 +19,7 @@ import { projectMarketReferenceChart } from '../utils/newowMarketReference'
 type Component = typeof NEWOW_AUXILIARY_COMPONENTS[number]
 type HistoricalResponse = {
   source: string; trading_day: string; cutoff: string; revision: string; chart: unknown
+  auxiliary_reference?: AuxiliaryReference
   auxiliaries: Record<Component, unknown>; frames: MarketAfterCloseFrame[]
 }
 
@@ -93,7 +95,7 @@ async function readHistoricalChart(selected: MarketDetailIdentity, signal: Abort
   if (!chart || !eligible.length || chart.value.bars.length !== eligible.length || chart.value.bars.at(-1)?.trading_day !== result.trading_day) throw fail()
   const accepted = new Set(chart.value.bars.map(b => Date.parse(b.bar_end)))
   const bars = candidates.filter(b => accepted.has(Date.parse(b.time)))
-  return { chart, auxiliaries, bars,
+  return { chart, auxiliaries, bars, reference: checkedAuxiliary(result.auxiliary_reference, rows, frequency),
     projection: projectMarketReferenceChart(frames, bars, product, strategy, frequency, revision),
     evidence: { kind: 'canonical_recompute' as const, trading_day: result.trading_day, cutoff, revision,
       market_input_sha256: normalized.meta.shared_input_proof!.market_input_sha256 } }
@@ -128,7 +130,7 @@ export function useNewowHistoricalChart(selected: Readonly<Ref<MarketDetailIdent
 }
 
 /** A missing or slow cross-period replay must leave the already verified chart usable. */
-export function useHistoricalStatus(chart: () => NewowProductSectionResponse<'chart'> | null, fusion = () => false) {
+export function useHistoricalStatus(chart: () => NewowProductSectionResponse<'chart'> | null, fusion = () => false, latest = () => false) {
   const study = shallowRef<ChartStudy | null>(null)
   const decision = shallowRef<NewowDecisionV2 | null>(null)
   const loading = shallowRef(false)
@@ -137,7 +139,7 @@ export function useHistoricalStatus(chart: () => NewowProductSectionResponse<'ch
   // Updating live bars can create a new chart object for the same verified snapshot.
   const snapshot = () => {
     const section = chart()
-    return section ? JSON.stringify([fusion(), section.meta.identity, section.meta.as_of, section.meta.snapshot_token,
+    return section ? JSON.stringify([fusion(), latest(), section.meta.identity, section.meta.as_of, section.meta.snapshot_token,
       section.meta.shared_input_proof?.market_input_sha256]) : null
   }
   watch([snapshot, retry], async (_, _prior, cleanup) => {
@@ -156,7 +158,7 @@ export function useHistoricalStatus(chart: () => NewowProductSectionResponse<'ch
     const cutoff = selected.meta.as_of
     try {
       const result = await readSection<{ trading_day: string; cutoff: string; revision: string; study?: ChartStudy; explanation: unknown }>(
-        { product, strategy, frequency, trading_day: bar.trading_day, section: fusion() ? 'fusion_status' : 'status' }, abort.signal)
+        { product, strategy, frequency, trading_day: latest() ? undefined : bar.trading_day, section: fusion() ? 'fusion_status' : 'status' }, abort.signal)
       if (abort.signal.aborted) return
       if (result.revision !== revision || result.trading_day !== bar.trading_day ||
         previewInstant(result.cutoff) !== previewInstant(cutoff)) throw new Error('牛哇复算截止或行情版本不一致')
@@ -164,7 +166,7 @@ export function useHistoricalStatus(chart: () => NewowProductSectionResponse<'ch
       const section = normalizeNewowProductResponse(result.explanation, { identity: decisionContextIdentity(selected.meta.identity).identity,
         asOf: cutoff, section: 'explanation' })
       if (section.section !== 'explanation' || !section.value?.decision_v2) throw new Error('缺少三周期解释')
-      decision.value = verifyDecision(selected, section.value.decision_v2)
+      decision.value = verifyDecision(selected, section.value.decision_v2, fusion())
     } catch {
       if (!abort.signal.aborted) unavailable.value = true
     } finally {

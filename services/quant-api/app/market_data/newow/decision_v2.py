@@ -400,6 +400,13 @@ def build_decision_v2(
         )
 
     selected_replay = valid_path_context(selected_replay, identity.frequency)
+    # ETA uses raw daily, then weekly channel prices. Its destination is
+    # distinct from the capped status card and per-period entry costs.
+    destinations = {
+        kind: next((channels[freq][index] for freq in (ProductFrequency.DAILY, ProductFrequency.WEEKLY)
+                    if freq in channels and channels[freq][index] is not None), None)
+        for index, kind in enumerate(("target", "cost"))
+    }
     paths["history"] = project_historical_path(
         replay=selected_replay,
         daily=valid_path_context(
@@ -411,24 +418,7 @@ def build_decision_v2(
         cutoff=cutoff,
         prices=prices if anchor else None,
         frequency=identity.frequency.value,
-        price_overrides={
-            "target": next(
-                (
-                    str(p.value)
-                    for freq in (ProductFrequency.DAILY, ProductFrequency.WEEKLY)
-                    if (p := channels.get(freq, (None, None))[0]) is not None
-                ),
-                None,
-            ),
-            "cost": next(
-                (
-                    str(p.value)
-                    for freq in (ProductFrequency.DAILY, ProductFrequency.WEEKLY)
-                    if (p := channels.get(freq, (None, None))[1]) is not None
-                ),
-                None,
-            ),
-        },
+        price_overrides={key: str(fact.value) if fact else None for key, fact in destinations.items()},
         calendar_context=getattr(read, "path_calendar", None),
         snapshot_trading_day=snapshot_trading_day,
         strategy=path_strategy,
@@ -443,8 +433,14 @@ def build_decision_v2(
         if path_strategy == "fusion"
         else None,
     )
+    source = paths["history"].get("source")
+    if source:
+        source["destinations"] = {key: fact.wire() if fact else None for key, fact in destinations.items()}
     paths["version"] = "guiyi_daily_weekly_path_v3"
     for row in paths["periods"]:
+        if row["frequency"] == "60m":
+            # The private batch field has no proved futures equivalent.
+            row.update(stop=None, stop_reason="EVIDENCE_REQUIRED")
         replay = trend.get(ProductFrequency(row["frequency"]))
         row["formula_versions"] = (
             list(replay.identity.formula_versions) if replay else []

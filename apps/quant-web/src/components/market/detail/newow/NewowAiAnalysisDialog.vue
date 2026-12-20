@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { formatDisplayNumber } from '@/utils/marketDisplay'
+import { formatBeijingInstant, formatDisplayNumber } from '@/utils/marketDisplay'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import NewowDetailDialog from './NewowDetailDialog.vue'
 import { getNewowAiAnalysis, type AiAnalysis, type AiCombo, type ComparisonChart } from '@/api/newowAiAnalysis'
-const props = withDefaults(defineProps<{ open: boolean; product: string; productLabel?: string; chart?: ComparisonChart | null; available?: boolean; asOf: string | null; identityKey: string }>(), { available: true })
+const props = withDefaults(defineProps<{ open: boolean; product: string; productLabel?: string; historical?: boolean; chart?: ComparisonChart | null; available?: boolean; asOf: string | null; identityKey: string }>(), { available: true })
 const emit = defineEmits<{ close: []; adopt: [combo: AiCombo] }>()
 const result = ref<AiAnalysis | null>(null)
 const loading = ref(false)
@@ -51,7 +51,7 @@ async function run() {
     }
   } finally { if (current === generation) { loading.value = false; pending = null } }
 }
-function adopt() { if (!loading.value && best.value && props.open) emit('adopt', best.value) }
+function adopt() { if (!props.historical && !loading.value && best.value && props.open) emit('adopt', best.value) }
 watch(() => [props.open, props.product, props.asOf, props.identityKey, props.available, props.chart] as const, () => {
   if (props.open) void run(); else stop()
 }, { immediate: true })
@@ -63,12 +63,17 @@ onBeforeUnmount(stop)
       <p class="ai-subtitle"><strong>{{ productLabel || product.toUpperCase() }}</strong> · 震荡与趋势策略<br>周线 / 日线 / 60 分钟 · 页面参考</p>
       <button type="button" class="ai-refresh" :disabled="loading || available === false" @click="run">重新比较</button>
     </div>
+    <p v-if="chart && asOf" class="ai-subtitle">
+      {{ chart.frequency }} 主图截至 {{ formatBeijingInstant(asOf) }} · 输入 {{ chart.revision.slice(0,12) }}
+      <br>趋势及四步法中的趋势触发按跳空规则取价，震荡沿用自身参考价。均为零成本页面估算。
+      <br v-if="historical"><strong v-if="historical">固定历史观察，仅比较，不跳转到最新行情。</strong>
+    </p>
     <div v-if="loading" class="ai-loading" role="status"><span class="ai-spinner" />正在比较 2 策略 × 3 周期…</div>
     <p v-else-if="error" class="ai-error" role="alert">{{ error }}</p>
     <template v-if="result">
       <div v-if="best?.summary" class="ai-banner">
         <div class="ai-banner-title">综合评分推荐</div>
-        <div class="ai-banner-main">建议采用 <strong>{{ strategyName(best) }} · {{ periodName(best) }}</strong></div>
+        <div class="ai-banner-main">页面排名首位 <strong>{{ strategyName(best) }} · {{ periodName(best) }}</strong></div>
         <div class="ai-reason">理由：累计收益 <b>{{ signed(best.summary.cumulative_return) }}</b>；六组合综合评分优先推荐（同分比较交易数）；胜率 <b>{{ formatDisplayNumber(best.summary.win_rate) }}%</b>；最大回撤 <b>{{ Number(best.summary.max_drawdown).toFixed(2) }}%</b>。<span v-if="best.confidence === 'mid'">样本较少，请谨慎参考。</span></div>
       </div>
       <p v-else class="ai-error" role="status">有效交易样本不足 3 次，暂不推荐策略。</p>
@@ -130,7 +135,7 @@ onBeforeUnmount(stop)
     </template>
     <p class="ai-disclaimer">历史页面参考收益。费用、滑点和涨跌停限制未计入。采纳推荐仅切换图表策略与周期。</p>
     <template #footer>
-      <div class="ai-actions"><button type="button" class="ai-ghost" @click="emit('close')">知道了</button><button type="button" class="ai-primary" :disabled="loading || !best" @click="adopt">采纳推荐</button></div>
+      <div class="ai-actions"><button type="button" class="ai-ghost" @click="emit('close')">知道了</button><button type="button" class="ai-primary" :disabled="historical || loading || !best" @click="adopt">采纳推荐</button></div>
     </template>
   </NewowDetailDialog>
 </template>

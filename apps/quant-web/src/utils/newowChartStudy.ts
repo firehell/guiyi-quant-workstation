@@ -82,11 +82,11 @@ export function checkedStudy(s: ChartStudy, chart: Chart, fusion: boolean) {
 }
 
 /** The chart is the owner. Each frequency retains its own calculation segment. */
-export function verifyDecision(chart: Chart, decision: NewowDecisionV2) {
+export function verifyDecision(chart: Chart, decision: NewowDecisionV2, fusion = false) {
   const tail = chart.value?.bars.at(-1), id = chart.meta.identity
   const cd = decision.cdv2
   if (!tail || !same(cd.as_of, chart.meta.as_of)) throw new Error('牛哇截止冲突')
-  for (const axis of id.strategy === 'main_rise' ? ['main_rise'] : ['trend', 'oscillation']) {
+  for (const axis of id.strategy === 'main_rise' ? ['main_rise', 'trend', 'oscillation'] : ['trend', 'oscillation']) {
     for (const [role, frequency] of [['week','1w'], ['day','1d'], ['m60','60m']] as const) {
       const items = (axis === 'main_rise' ? decision.main_rise_facts ?? [] : cd.facts).filter(f => f.role === axis + '_' + role)
       const f = items[0]
@@ -105,6 +105,29 @@ export function verifyDecision(chart: Chart, decision: NewowDecisionV2) {
       if (last && (!signal || signal.action_id !== last.signal_id || signal.kind !== last.kind ||
           !same(signal.bar_end, last.bar_end) || signal.price !== last.reference_price)) throw new Error('牛哇主图动作冲突')
     }
+  }
+  const path = decision.daily_weekly_path
+  const source = path?.history?.source
+  const prices = decision.prices
+  const own = (item: { physical_contract: string; segment_id: string; calculation_segment_id: string; frequency?: string; bar_end: string }) =>
+    item.physical_contract === tail.physical_contract && item.segment_id === tail.segment_id &&
+    !!item.calculation_segment_id && atOrBefore(item.bar_end, chart.meta.as_of) &&
+    (item.frequency !== id.frequency || item.calculation_segment_id === tail.calculation_segment_id)
+  if (prices && (!same(prices.as_of, cd.as_of) || !own(prices.current_price) ||
+      prices.current_price.source_category !== 'canonical_completed_close' ||
+      (prices.previous_close && !own(prices.previous_close)) ||
+      [prices.shared, prices.status_card].some(surface => [surface.target, surface.absorb].some(p =>
+        p && (!own(p) || p.source_category !== 'canonical_channel' || !p.branch || !p.display_value ||
+          (p.frequency === prices.current_price.frequency && p.calculation_segment_id !== prices.current_price.calculation_segment_id)))))) {
+    throw new Error('牛哇参考价来源冲突')
+  }
+  const period = ['1d','1w','60m'].includes(id.frequency) ? id.frequency : '60m'
+  if (path && (!same(path.as_of, cd.as_of) || path.periods.some(row =>
+      [row.current, row.cost, row.target].some(item => item && !own(item))) ||
+      (source && (!own(source) || source.frequency !== period || source.strategy !== (fusion ? 'fusion' : id.strategy) ||
+        (source.reference_price_policy === 'newow_gap_fill_price_v1') !== (fusion || id.strategy !== 'oscillation') ||
+        (period === id.frequency && !same(source.bar_end, tail.bar_end)))))) {
+    throw new Error('牛哇路径与主图不一致')
   }
   return decision
 }

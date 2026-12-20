@@ -121,8 +121,11 @@ export function projectNewowPublicTradeFacts(chart: Chart | null, decision: Newo
   const osc = (f?: Cdv2['facts'][number]) => f?.state === 'buy' || f?.state === 'hold' ? 'holding' :
     f?.state === 'sell' || f?.state === 'wait' ? 'flat' : null
   const prices = decision?.prices && sameTime(decision.prices.as_of, chart.meta.as_of) ? decision.prices : null
-  const read = (p?: DecisionPriceSource | null) => p && owns(p) ? price(p.raw) : null
-  const target = prices?.shared.target, absorb = prices?.shared.absorb
+  // The weekly status surface can override shared LLV. Never put a raw
+  // channel back into the reminder after the page guard rejected it.
+  const read = (p?: DecisionPriceSource | null) => p && owns(p) ? price(p.display_value ?? p.raw) : null
+  const surface = prices?.status_card ?? prices?.shared
+  const target = surface?.target, absorb = surface?.absorb
   const weeklyPath = decision?.daily_weekly_path
   const wp = weeklyPath && sameTime(weeklyPath.as_of, chart.meta.as_of) ? weeklyPath.periods.find(p => p.frequency === '1w' && p.status === 'ready') : undefined
   const anchor = chart.value.frames.find(f => f.bar_end === bar.bar_end)
@@ -154,7 +157,8 @@ export function projectNewowPublicTradeFacts(chart: Chart | null, decision: Newo
     oscLine: kind === 'osc' && anchor?.status.status === 'ready' ? price(anchor.main_values.lower) : null,
     oscDay: kind === 'osc' ? osc(daily) : null, oscWeek: kind === 'osc' ? osc(weekly) : null,
     target: read(target), targetType: read(target) !== null ? 'target' : null,
-    weeklyTarget: read(wp?.target) ?? (target?.frequency === '1w' ? read(target) : null),
+    weeklyTarget: frequency === '1w' ? read(target) ?? read(wp?.target) :
+      target?.frequency === '1w' ? read(target) : read(wp?.target),
     weeklyCost: absorb?.frequency === '1w' ? read(absorb) : null,
   }
 }

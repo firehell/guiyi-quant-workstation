@@ -1,3 +1,4 @@
+import { comparePositiveDecimalText } from './marketDisplay.ts'
 import {normalizeBreakoutEvents} from './newowBreakoutEvents.ts'
 import {normalizeDisplayEvents} from './newowDisplayEvents.ts'
 import { normalizeCautionDisplay } from './newowCautionDisplay.ts'
@@ -1255,7 +1256,13 @@ function normalizeDailyWeeklyPath(payload: unknown, meta: NewowProductMeta, cd: 
   if (rows.length !== 3) throw new Error(`${field}.periods must contain independent W1/D1/60m`)
   const periods = rows.map((raw,index) => {
     const name = `${field}.periods[${index}]`
-    const row = exactRecord(raw,name,['frequency','state','status','cost','current','target','reason','formula_versions'])
+    const hasStop = index === 2 && 'stop' in record(raw, name)
+    const row = exactRecord(raw,name,['frequency','state','status','cost','current','target','reason','formula_versions',
+      ...(hasStop ? ['stop','stop_reason'] : [])])
+    if (hasStop) {
+      requireExact(row.stop, null, 'path.stop')
+      requireExact(row.stop_reason, 'EVIDENCE_REQUIRED', 'path.stop_reason')
+    }
     requireExact(row.frequency,(['1w','1d','60m'] as const)[index],`${name}.frequency`)
     const frequency = row.frequency as '1w' | '1d' | '60m'
     const state = row.state === null ? null : literal(row.state,['buy','hold','sell','wait'] as const,`${name}.state`)
@@ -1306,7 +1313,7 @@ function normalizeDailyWeeklyPath(payload: unknown, meta: NewowProductMeta, cd: 
       if (factVersions.length > 0) exactStringArray(factVersions, expectedFormulas, `${name}.fact.formula_versions`)
       exactStringArray(versions, expectedFormulas, `${name}.formula_versions`)
     }
-    return {frequency,state,status,cost,current,target,reason:row.reason as string|null,formula_versions:versions}
+    return {frequency,state,status,cost,current,target,...(hasStop ? { stop:null, stop_reason:'EVIDENCE_REQUIRED' as const } : {}),reason:row.reason as string|null,formula_versions:versions}
   })
   return {version:value.version as string,as_of:meta.as_of,page_parity:true,executable:false,source_note:value.source_note as string,periods,...(value.history == null ? {} : {history:normalizeHistoricalPath(value.history,meta,prices,cd)})}
 }
@@ -1376,6 +1383,23 @@ function normalizeHistoricalPath(payload:unknown,meta:NewowProductMeta,prices:un
     const s=record(v.source,'path.source');requireExact(s.frequency,meta.identity.frequency,'path.frequency');day(s.trading_day,'path.trading_day');if(s.snapshot_trading_day!==null)day(s.snapshot_trading_day,'path.snapshot_trading_day');requireNotAfter(instant(s.bar_end,'path.bar_end'),meta.as_of,'bar_end','as_of');sameInstant(s.as_of,meta.as_of,'path.as_of')
     for(const k of ['physical_contract','segment_id','calculation_segment_id'])text(s[k],`path.${k}`)
     literal(s.strategy,['trend','oscillation','main_rise','fusion','osc-test','osc-test2','osc-test3','osc-test4','osc-test5'],'path.strategy')
+    if (s.destinations !== undefined) {
+      const destinations = exactRecord(s.destinations, 'path.destinations', ['target','cost'])
+      for (const field of ['target','cost']) {
+        const d = destinations[field]
+        if (d === null) { requireExact(v[field], null, 'path.destination'); continue }
+        const fact = record(d, 'path.destination')
+        requireExact(fact.source_category, 'canonical_channel', 'path.channel')
+        requireExact(fact.physical_contract, s.physical_contract, 'path.channel_owner')
+        requireExact(fact.segment_id, s.segment_id, 'path.channel_segment')
+        literal(fact.frequency, ['1d','1w'], 'path.channel_period')
+        text(fact.source_identity, 'path.channel_id')
+        text(fact.calculation_segment_id, 'path.channel_calculation')
+        if (s.frequency === fact.frequency) requireExact(fact.calculation_segment_id, s.calculation_segment_id, 'path.channel_calculation')
+        requireNotAfter(instant(fact.bar_end,'channel.bar_end'),meta.as_of,'channel.bar_end','as_of')
+        if (comparePositiveDecimalText(decimal(fact.raw, 'channel.raw'), decimal(v[field], 'path.price')) !== 0) throw new Error('path channel price mismatch')
+      }
+    }
     if(s.reference_price_policy!=null) requireExact(s.reference_price_policy,'newow_gap_fill_price_v1','path.reference_price_policy')
     const role=`trend_${meta.identity.frequency==='1w'?'week':meta.identity.frequency==='60m'?'m60':'day'}`
     const fact=array(cd.facts,'facts').map(f=>record(f,'fact')).find(f=>f.role===role)

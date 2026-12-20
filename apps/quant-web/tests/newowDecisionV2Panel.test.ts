@@ -12,12 +12,18 @@ const mockUrl = `data:text/javascript;base64,${Buffer.from(`export class NewowPr
 const mock = await import(mockUrl)
 async function componentUrl(name: string): Promise<string> {
   const source = readFileSync(new URL(`../src/components/market/detail/${name}.vue`, import.meta.url), 'utf8')
-  const { descriptor } = parse(source)
-  const compiled = compileScript(descriptor, { id: 'dual-test', inlineTemplate: true })
+  const { descriptor } = parse(source.replace('@/utils/newowLevelCard', './utils/newowLevelCard.ts'),
+    { filename: resolve(sourceRoot,'panel.vue') })
+  const compiled = compileScript(descriptor, { id: 'dual-test', inlineTemplate: true, fs: ts.sys })
+  const level = compiled.content.includes('./NewowLevelCard.vue') ? await componentUrl('newow/NewowLevelCard') : null
+  const reminder = compiled.content.includes('./NewowPublicTradeStateCard.vue') ? await componentUrl('newow/NewowPublicTradeStateCard') : null
   const nested = compiled.content.includes('./NewowStatusCard.vue') ? await componentUrl('newow/NewowStatusCard') : null
   const pricePanel = compiled.content.includes('./NewowPriceSources.vue') ? await componentUrl('newow/NewowPriceSources') : null
   const pathPanel = compiled.content.includes('./NewowDailyWeeklyPath.vue') ? await componentUrl('newow/NewowDailyWeeklyPath') : null
   const code = ts.transpileModule(compiled.content, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText
+    .replace(/from ['"]\.\/NewowLevelCard\.vue['"]/g, "from '" + level + "'")
+    .replace(/from ['"]\.\/NewowPublicTradeStateCard\.vue['"]/g, "from '" + reminder + "'")
+    .replace("'./utils/newowLevelCard.ts'", "'" + pathToFileURL(resolve(sourceRoot,'utils/newowLevelCard.ts')).href + "'")
     .replace("from './NewowPublicStatusPanels.vue'", "from 'data:text/javascript,export default {render(){return null}}'")
     .replace(/from ['"]\.\/NewowPriceSources\.vue['"]/g, `from '${pricePanel}'`)
     .replace(/from ['"]\.\/NewowStatusCard\.vue['"]/g, `from '${nested}'`)
@@ -507,4 +513,62 @@ test('main-rise hides the basis action and chain, and retains the source fallbac
  const conclusion=findNode(root,n=>String(n.props.class).includes('composite-decision-card'))!
  assert.ok(conclusion);assert.match(nodeText(conclusion),/参考持有/)
  app.unmount()
+})
+
+
+import { renderToString } from 'vue/server-renderer'
+import { checkedAuxiliary } from '../src/utils/newowAuxiliaryReference.ts'
+
+test('auxiliary component renders confirmed and tentative evidence, rejects stale pivots and rolls', async () => {
+  const Panel = await component('newow/NewowAuxiliaryReference')
+  const owner = { physical_contract:'AG2706', segment_id:'s', calculation_segment_id:'c' }
+  const rows = Array.from({length:20}, (_,i) => ({ ...owner, bar_end:new Date(Date.UTC(2026,10,i+1)).toISOString(),
+    completed:true, observation_eligible:true, high:'200', low:'100', close:i === 18 ? '200' : i === 19 ? '150' : '100' }))
+  const pivot = (index,kind,confirmation=null) => ({index,kind,price:rows[index].close,bar_end:rows[index].bar_end,confirmed_at:confirmation})
+  const first = pivot(0,'low'), peak = pivot(18,'high',rows[19].bar_end), end = pivot(19,'low')
+  const value = { ...owner, bar_end:end.bar_end, version:'newow_aux_3544_v1', price_source:'completed_close',
+    frequency:'1d', page_kernel_parity:true, page_parity:false, executable:false, count:20,
+    fibonacci:{reason:null, range_source:'high_low_10', current:'150', low:'100', high:'200', levels:['138.2','150','161.8'], position:'50',near:1,zone:2},
+    waves:{ reason:null, leg_count:2, tentative:end, legs:[
+      {label:'1',start:first,end:peak,direction:'up',change_pct:'100'},
+      {label:'2',start:peak,end,direction:'down',change_pct:'-25'}] } }
+  assert.equal(checkedAuxiliary(value,rows,'1d'),value)
+  const html = await renderToString(h(Panel,{value}))
+  for (const text of ['50.00%', '接近', '暂定谷', '确认于', '-25.00%', '可重绘']) assert.ok(html.includes(text), text)
+  assert.equal(checkedAuxiliary(value,rows,'60m'),null)
+  assert.equal(checkedAuxiliary({...value,executable:true},rows,'1d'),null)
+  assert.equal(checkedAuxiliary({...value,segment_id:'old'},rows,'1d'),null)
+  peak.confirmed_at = peak.bar_end
+  assert.equal(checkedAuxiliary(value,rows,'1d'),null)
+  peak.confirmed_at = end.bar_end
+  rows[10].observation_eligible = false
+  assert.equal(checkedAuxiliary(value,rows,'1d'),null)
+})
+
+test('workstation shows guarded five sections and keeps main rise independent', async () => {
+  const Panel = await component('newow/NewowPublicStatusPanels')
+  const d = output().value.decision_v2
+  d.cdv2.cert_extra = -3
+  d.cdv2.deductions = {care:-3,j_reduce:0,tent:0}
+  const as_of = d.cdv2.as_of
+  const owner = { physical_contract:'JM2701',segment_id:'owner',calculation_segment_id:'c' }
+  const bar = { ...owner,bar_end:as_of, completed:true, observation_eligible:true }
+  const chart = { meta:{identity:{product:'jm',frequency:'1d',strategy:'trend'},as_of}, value:{bars:[bar],frames:[],actions:[]} }
+  const study = { ...owner, bar_end:as_of, strategy:'dual_fusion', closed:[], entry:null,
+    risk_hits:[{label:'逃顶',ago:2,day:'2026-09-22',end:as_of}] }
+  const props = {workstation:true,decision:d,chart,study,strategy:'dual_fusion',dominant:'trend',dominantReady:true,dominantAsOf:as_of}
+  const html = await renderToString(h(Panel,props))
+  for(const text of ['局面定性','判定依据','执行方案','风险与例外','辅助参考','改变条件','建仓否决生效','2 根前','额外调整 -3 分']) assert.ok(html.includes(text),text)
+  d.main_rise_facts = d.cdv2.facts.slice(0,3)
+  const main = await renderToString(h(Panel,{...props,strategy:'main_rise'}))
+  assert.match(main,/主升浪与跨策略背景/)
+  assert.doesNotMatch(main,/建仓否决生效|综合决策口径/)
+})
+
+test('path keeps 60m reference facts visible when historical points are insufficient', async () => {
+  const Panel = await component('newow/NewowDailyWeeklyPath')
+  const path = { history:{status:'unavailable',reason:'TRADE_SAMPLES_MISSING'},
+    periods:[{frequency:'60m',state:'hold',status:'ready',cost:{raw:'120'},target:{raw:'150'},stop_reason:'EVIDENCE_REQUIRED'}] }
+  const html = await renderToString(h(Panel,{decision:{daily_weekly_path:path}, loading:false,error:''}))
+  for (const text of ['60分','120.00','150.00','止损价缺少','至少需要两个参考建仓点']) assert.ok(html.includes(text),text)
 })

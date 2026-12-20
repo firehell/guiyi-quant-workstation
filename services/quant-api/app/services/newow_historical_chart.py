@@ -1,6 +1,7 @@
 """Project Newow observations from a single historical read, outside the data publisher."""
 from datetime import date
 
+from guiyi_quant.newow.auxiliary_reference import auxiliary_reference
 from guiyi_quant.newow.product_contracts import LEGACY_PRODUCT_FREQUENCIES, ProductFrequency, ProductStrategy
 
 from app.api.newow_presentation import _product_response, analysis_payload
@@ -13,8 +14,15 @@ def historical_chart(session, product: str, strategy: ProductStrategy, frequency
                      trading_day: date | None, *, now, cancelled, status_only: bool = False, fusion: bool = False,
                      comparison_admission=None):
     composition = _composition(session, product, frequency, now, cancelled)
-    day, cutoff = selected_close(composition.reader(cancelled=cancelled), product, frequency,
-                                 trading_day, now, cancelled)
+    reader = composition.reader(cancelled=cancelled)
+    day, cutoff = selected_close(reader, product, frequency, trading_day, now, cancelled)
+    # Only the latest, undated workstation request can capture today's proof.
+    # Never manufacture a past snapshot's proof by reading today's calendar.
+    calendar_identity = None
+    if status_only and trading_day is None:
+        context = reader.path_calendar_context(product=product, origin=day, as_of=cutoff)
+        if context and not context.get("reason"):
+            calendar_identity = context["identity"]
     service = composition.service(cancelled=cancelled, reuse_read_inputs=True)
     base = dict(product=product, strategy=strategy, frequency=frequency, as_of=cutoff)
     study = ("fusion" if fusion else "single") if status_only else None
@@ -46,6 +54,7 @@ def historical_chart(session, product: str, strategy: ProductStrategy, frequency
         explanation = service.query(ProductServiceQuery(
             product=product, strategy=strategy, frequency=background, as_of=cutoff,
             section=ProductSection.EXPLANATION, decision_v2=True,
+            workstation_calendar_identity=calendar_identity,
             path_strategy="fusion" if fusion else strategy.value,
             snapshot_token=chart.meta.snapshot_token if background == frequency else None,
         ))
@@ -80,4 +89,4 @@ def historical_chart(session, product: str, strategy: ProductStrategy, frequency
         auxiliaries[component.value] = _product_response(result).model_dump(mode="json")
     return {"source": "canonical_recompute", "trading_day": day.isoformat(), "cutoff": chart_dto["meta"]["as_of"],
             "revision": proof.market_input_sha256, "chart": chart_dto, "auxiliaries": auxiliaries,
-            "frames": frames}
+            "auxiliary_reference": auxiliary_reference(value.bars, cutoff), "frames": frames}

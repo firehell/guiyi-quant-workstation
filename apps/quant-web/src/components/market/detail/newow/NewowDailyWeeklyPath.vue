@@ -3,7 +3,7 @@ import { computed, ref, watch, useId, onMounted, onBeforeUnmount } from 'vue'
 import type { NewowDecisionV2 } from '@/types/newowDecisionV2'
 import { newowReferencePrice } from '@/utils/newowPagePresentation'
 import { historicalPathGeometry } from '@/utils/newowDailyWeeklyPath'
-const props=defineProps<{decision:NewowDecisionV2|null;loading:boolean;error:string}>()
+const props=defineProps<{decision:NewowDecisionV2|null;loading:boolean;error:string;chartFrequency?:string}>()
 const expanded=ref(true),host=ref<HTMLElement|null>(null),width=ref(480),id=useId()
 const data=computed(()=>props.decision?.daily_weekly_path?.history)
 const graph=computed(()=>data.value?.status==='ready'?historicalPathGeometry(data.value,width.value):null)
@@ -11,7 +11,7 @@ let observer:ResizeObserver|null=null, resizeTimer:ReturnType<typeof setTimeout>
 function measure() { width.value=Math.max(480,Math.min(1200,(host.value?.clientWidth??504)-24)) }
 onMounted(()=>{measure();if(typeof ResizeObserver==='undefined')return;observer=new ResizeObserver(()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(measure,200)});if(host.value)observer.observe(host.value)})
 onBeforeUnmount(()=>{observer?.disconnect();clearTimeout(resizeTimer)})
-const reasons:Record<string,string>={TRADE_SAMPLES_MISSING:'至少需要两个建仓点和一个真实清仓点',CURRENT_CONTEXT_UNAVAILABLE:'当前合约段或价格未就绪',CALENDAR_MISSING:'同合约交易日序列缺失',SAMPLES_MISSING:'历史区间样本不足两笔',PRICE_OR_START_MISSING:'起点或目标价格缺失',CALENDAR_PREFIX_MISSING:'历史交易日序列前缀不足'}
+const reasons:Record<string,string>={TRADING_DAY_UNAVAILABLE:'参考动作缺少交易日',SNAPSHOT_TRADING_DAY_UNAVAILABLE:'快照交易日未核验',FUSION_CONTEXT_UNAVAILABLE:'融合对照缺失',TRADE_SAMPLES_MISSING:'至少需要两个参考建仓点和一个非强制清仓点',CURRENT_CONTEXT_UNAVAILABLE:'当前合约段或价格未就绪',CALENDAR_MISSING:'同合约交易日序列缺失',SAMPLES_MISSING:'历史区间样本不足两笔',PRICE_OR_START_MISSING:'起点或目标价格缺失',CALENDAR_PREFIX_MISSING:'历史交易日序列前缀不足'}
 const dateReason=computed(()=>({HISTORICAL_CALENDAR_PROOF_MISSING:'历史快照未保留对应日历身份',CALENDAR_INCOMPLETE:'权威日历区间不完整',SESSION_INCOMPLETE:'交易时段信息不完整',CALENDAR_HORIZON_EXCEEDED:'估算超出366个自然日的查询范围',CALENDAR_SOURCE_CHANGED:'日历或交易时段来源已变化',CALENDAR_PROOF_UNAVAILABLE:'日历或 Session 证明不足'} as Record<string,string>)[eta.value?.date_reason??'']??'日历或 Session 证明不足')
 const frequencyLabel=computed(()=>({'1d':'日K','1w':'周K','60m':'60分'} as Record<string,string>)[data.value?.source?.frequency??'']??'当前周期')
 const distance=computed(()=>{
@@ -21,7 +21,9 @@ const distance=computed(()=>{
 const eta=computed(()=>data.value?.eta)
 const periods=computed(()=>props.decision?.daily_weekly_path?.periods??[])
 const selected=ref<{date:string;price:string;kind:string}|null>(null)
-watch(data,()=>{selected.value=null})
+watch([data, () => props.chartFrequency, () => props.loading, () => props.error],()=>{selected.value=null})
+const destination = computed(() => data.value?.source?.destinations?.[data.value?.holding ? 'target' : 'cost'])
+const stateLabel = (state:string|null) => ({ buy:'建仓', hold:'持有', sell:'清仓', wait:'空仓' }[state ?? ''] ?? '状态缺失')
 const price=newowReferencePrice
 const periodName=(frequency:string)=>({'1w':'周线','1d':'日线','60m':'60分'} as Record<string,string>)[frequency]??frequency
 
@@ -30,11 +32,27 @@ const periodName=(frequency:string)=>({'1w':'周线','1d':'日线','60m':'60分'
   <section ref="host" class="period-path" aria-label="历史波段路径：页面参考，不可执行">
     <button class="period-path__toggle" :aria-expanded="expanded" :aria-controls="id" @click="expanded=!expanded"><strong>多周期嵌套波段路径</strong><span>{{expanded?'收起 ⌃':'展开 ⌄'}}</span></button>
     <div v-show="expanded" :id="id" class="period-path__body">
+      <div v-if="!loading && !error && periods.length" class="period-path__summary">
+        <b>趋势参考 · 各周期独立建仓价 → 同周期通道目标</b>
+        <span v-for="period in periods" :key="period.frequency">
+          {{periodName(period.frequency)}} · {{stateLabel(period.state)}} · {{period.state === 'sell' ? '前笔成本' : '成本'}}
+          <b>{{price(period.cost?.raw)}}</b> → 目标 <b>{{price(period.target?.raw)}}</b>
+          <small v-if="period.status !== 'ready'">{{ period.status === 'partial' ? '部分缺值' : '不可用' }}</small>
+        </span>
+        <small v-if="periods.some(period => period.stop_reason === 'EVIDENCE_REQUIRED')">60 分钟止损价缺少可验证来源，留空。</small>
+      </div>
       <p v-if="loading" role="status">读取同一截止的历史路径…</p>
       <p v-else-if="error" role="alert">{{ error }}</p>
       <p v-else-if="!data || !graph" role="status">{{reasons[data?.reason??'']??'历史路径暂不可用'}}</p>
       <template v-else>
-        <p class="period-path__summary"><span>现价 <b>{{price(data.current)}}</b></span><span v-for="period in periods" :key="period.frequency">{{periodName(period.frequency)}} 成本 <b>{{price(period.cost?.raw??null)}}</b> → 目标 <b>{{price(period.target?.raw??null)}}</b></span></p>
+        <p class="period-path__summary">
+          <span v-if="chartFrequency && chartFrequency !== data.source?.frequency">{{chartFrequency}} 主图 · 使用同截止 {{frequencyLabel}} 背景</span>
+          <span>{{data.source?.physical_contract}} · {{frequencyLabel}} · {{data.source?.trading_day}}</span>
+          <span>收盘 <b>{{price(data.current)}}</b></span>
+          <span v-if="destination">路径{{data.holding?'目标':'吸筹'}} <b>{{price(destination.raw)}}</b> · {{periodName(destination.frequency)}} {{ data.holding ? 'HHV10' : 'LLV10' }}（日优先，缺值取周）</span>
+          <span v-if="data.source?.background_status !== 'ready'">周背景不可用</span>
+        </p>
+        <p v-if="eta?.date_status === 'ready' && eta.date_source" class="period-path__note">由 {{ eta.date_source.origin_trading_day }} 起按已核验交易日与时段推算 · 日历 {{ eta.date_source.identity.slice(0,12) }}</p>
         <div class="period-path__estimate" role="status"><template v-if="eta?.status==='ready'"><p><strong>历史周期估算</strong> 预计{{data.holding?'清仓':'建仓'}} <b class="sell">{{price(eta.to_price??(data.holding?data.target:data.cost))}}</b> · 剩余约 {{eta.remain?.toFixed(2)}} {{eta.unit}}<template v-if="eta.date_status==='ready'">（{{eta.date}}前后）</template></p><p class="period-path__estimate-detail">历史 {{eta.samples}} 笔 · 平均 {{eta.base?.toFixed(2)}} {{eta.unit}} × 剩余幅度 {{((eta.ratio??0)*100).toFixed(2)}}% · 剩余估算约 {{eta.remain?.toFixed(2)}} {{eta.unit}} · 本段已用 {{eta.elapsed==null?'待确认':eta.elapsed.toFixed(2)+' '+eta.unit}}。历史统计，仅供参考。</p></template><p v-else>时间估算不可用：{{reasons[eta?.reason??'']??'样本或交易日序列不足'}}</p></div>
         <p v-if="eta?.status==='ready' && eta.overdue" class="limitation">本段已超过历史平均周期；剩余时长仍是历史统计估算。</p>
         <p v-if="eta?.status==='ready' && eta.date_status!=='ready'" class="limitation">{{dateReason}}，仅展示剩余时长，不提供预计日期。</p>
@@ -70,7 +88,7 @@ const periodName=(frequency:string)=>({'1w':'周线','1d':'日线','60m':'60分'
 .period-path__toggle[aria-expanded="true"] { border-bottom:1px solid #ff950033; }
 .period-path__body { padding:0 14px 12px; }
 .period-path__summary { display:flex; flex-wrap:wrap; gap:4px 10px; margin:8px 0; color:#888; font-size:11px; }
-.period-path__summary b { color:#303036; font-weight:600; }
+.period-path__summary b { color:var(--gy-text-primary); font-weight:600; }
 .period-path__estimate { max-width:720px; margin:8px auto 12px; padding:7px 10px; border-radius:7px; background:var(--gy-status-info-soft); font-size:12px; }
 .period-path__estimate p { margin:0; }
 .period-path__estimate strong { padding:2px 5px; border-radius:3px; background:var(--gy-status-warning-soft);color:var(--gy-status-warning); font-size:11px; }

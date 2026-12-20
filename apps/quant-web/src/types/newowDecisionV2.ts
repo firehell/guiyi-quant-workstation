@@ -64,6 +64,8 @@ export interface Cdv2 {
 export interface NewowDecisionV2 { main_rise_facts?: Cdv2['facts']; cdv2: Cdv2; prices: CrossPeriodPrices | null; daily_weekly_path?: DailyWeeklyPath }
 
 export interface DailyWeeklyPathPeriod {
+  stop?: null
+  stop_reason?: 'EVIDENCE_REQUIRED'
   frequency: '1d' | '1w' | '60m'
   state: string | null
   status: 'ready' | 'partial' | 'unavailable'
@@ -97,7 +99,7 @@ export interface HistoricalPath {
   target: string | null
   cost: string | null
   eta: null | {status:'ready'|'unavailable';reason:string|null;base?:number;remain?:number;elapsed?:number|null;elapsed_reason?:string|null;ratio?:number;samples?:number;overdue?:boolean|null;date?:string|null;date_status?:'ready'|'unavailable';date_reason?:string|null;date_source?:{identity:string;origin_trading_day:string;policy:string}|null;date_limited?:boolean;unit?:string;from_price?:string;to_price?:string}
-  source?: {frequency?:string;trading_day?:string;snapshot_trading_day?:string|null;calendar_identity?:string|null;physical_contract:string;segment_id:string;calculation_segment_id:string;bar_end:string;as_of:string;strategy:string;price_source:string;reference_price_policy?:'newow_gap_fill_price_v1'|null;background_status:string}
+  source?: {destinations?: Record<"target" | "cost", DecisionPriceSource | null>;frequency?:string;trading_day?:string;snapshot_trading_day?:string|null;calendar_identity?:string|null;physical_contract:string;segment_id:string;calculation_segment_id:string;bar_end:string;as_of:string;strategy:string;price_source:string;reference_price_policy?:'newow_gap_fill_price_v1'|null;background_status:string}
   page_parity:boolean
   executable:false
 }

@@ -135,3 +135,22 @@ test('gap-fill ranking binds the new summary version and source to the gap-fill 
   assert.equal(validateAiAnalysis({ ...response, formula_version: output().formula_version }, 'jm', asOf), false)
   assert.equal(validateAiAnalysis({ ...response, page_source_sha256: output().page_source_sha256 }, 'jm', asOf), false)
 })
+
+
+test('a fixed historical chart permits comparison but cannot switch to latest on adopt', async () => {
+  const Panel = await component(), root = element('root')
+  const chart = { strategy:'trend', frequency:'1d', trading_day:'2026-09-24', revision:'a'.repeat(64) }
+  const app = createRenderer(host).createApp(Panel, { open:true, product:'jm', asOf, historical:true, chart,
+    identityKey:'jm-historical', onAdopt:() => assert.fail('changed historical identity') })
+  app.mount(root)
+  const call = mock.calls.at(-1)
+  assert.equal(call.options.chart.revision,chart.revision)
+  call.resolve(output())
+  await nextTick()
+  await nextTick()
+  const button = find(root,n=>n.type==='button'&&text(n)==='采纳推荐')!
+  assert.equal(button.props.disabled,true)
+  button.props.onClick()
+  assert.match(text(root),/固定历史观察/)
+  app.unmount()
+})

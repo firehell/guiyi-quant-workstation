@@ -147,3 +147,58 @@ test('an explicit empty signal stays idle despite warmup holding, and an earlier
   assert.equal(newowPublicTradeCard(facts).id, 'OSC_POST_FLAT')
   assert.match(newowPublicTradeCard(facts).line, /最近已完成周线/)
 })
+
+
+import { changeCondition, decisionAnchor, decisionEvidence } from '../src/utils/newowDecisionInsight.ts'
+
+test('weekly status uses guarded day target before weekly HHV, weekly support stays independent', () => {
+  const { chart, decision } = sample()
+  chart.meta.identity = { product: 'ag', strategy:'oscillation', frequency:'1w' }
+  Object.assign(chart.value.frames.at(-1), {status:{status:'ready'},main_values:{lower:'95'}})
+  const as_of = chart.meta.as_of
+  const current_price = { ...owner, frequency:'1d', bar_end:as_of, raw:'100', source_category:'canonical_completed_close' }
+  const target = { ...current_price, raw:'120.333', display_value:'120.33', source_category:'canonical_channel', branch:'target_daily_flat' }
+  const absorb = { ...target, raw:'110', display_value:'100.00', branch:'absorb_daily_first', support_cap_applied:true }
+  const weekly = { ...absorb, frequency:'1w', display_value:'110.00', support_cap_applied:false }
+  decision.prices = { as_of, current_price, shared:{ target, absorb }, status_card:{ target, absorb:weekly } }
+  decision.daily_weekly_path = { as_of, periods:[{ status:'ready', frequency:'1w', target:{...weekly, raw:'170'} }] }
+  const study = { ...owner, frequency:'1w', entry:null }
+  assert.equal(verifyDecision(chart, decision), decision)
+  const facts = projectNewowPublicTradeFacts(chart, decision, 'osc', null, () => ({ holding:true, buyPrice:90 }))
+  assert.equal(facts.weeklyTarget, 120.33)
+  assert.equal(facts.weeklyCost, 110)
+  assert.equal(decisionAnchor(study, decision).source.display_value, '100.00')
+  assert.equal(decisionAnchor({...study, entry:{}}, decision).label, '目标')
+  assert.equal(decisionAnchor({...study, segment_id:'other'}, decision), null)
+  target.segment_id = 'old'
+  assert.throws(() => verifyDecision(chart, decision), /参考价来源冲突/)
+})
+
+test('decision change conditions, risk and volume evidence do not bridge owners', () => {
+  const {chart, decision} = sample()
+  const r = guardedDecision(chart, decision, 'trend', 'week', null)
+  assert.match(changeCondition(r), /风险否决解除/)
+  const unguarded = guardedDecision(chart, decision, 'trend', 'day', null, { risk_hits:[] })
+  assert.match(changeCondition(unguarded), /日线或60分/)
+  for (const row of ['DD','DN','DU','UD','UN','N']) assert.ok(changeCondition({...r,row}).length)
+  for (const bar of chart.value.bars) bar.volume = 10
+  chart.value.bars.at(-1).volume = 20
+  chart.value.caution_events = ['tentative','confirmed','invalidated'].map(display_state =>
+    ({...owner, frequency:'5m', detail_visible:display_state !== 'invalidated', display_state, peak_bar_end:chart.meta.as_of}))
+  chart.value.caution_events.push({...owner,frequency:'5m',calculation_segment_id:'old'})
+  assert.deepEqual(decisionEvidence(chart).caution.map(e=>e.display_state), ['tentative','confirmed','invalidated'])
+  assert.equal(decisionEvidence(chart).volumeRatio, '2.00')
+  chart.value.bars.at(-6).calculation_segment_id = 'old'
+  assert.equal(decisionEvidence(chart).volumeRatio, null)
+})
+
+test('only the selected path and reference policy can supply a short chart', () => {
+  const { chart, decision } = sample()
+  const source = { ...owner, bar_end: chart.meta.as_of, strategy:'trend', frequency:'60m', reference_price_policy:gap }
+  decision.daily_weekly_path = { as_of:chart.meta.as_of, periods:[], history:{source} }
+  assert.equal(verifyDecision(chart, decision), decision)
+  for (const change of [{ physical_contract:'AG2705' }, { reference_price_policy:null }, { strategy:'fusion' }, { frequency:'1d' }]) {
+    decision.daily_weekly_path.history.source = { ...source,...change }
+    assert.throws(() => verifyDecision(chart, decision), /路径与主图不一致/)
+  }
+})

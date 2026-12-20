@@ -2134,6 +2134,7 @@ def test_hourly_decision_never_replays_main_rise_and_uses_hourly_readiness(produ
     assert [row["frequency"] for row in path["periods"]] == ["1w", "1d", "60m"]
     hour = path["periods"][2]
     assert hour["state"] == next(f["state"] for f in cd["facts"] if f["role"] == "trend_m60")
+    assert hour["stop"] is None and hour["stop_reason"] == "EVIDENCE_REQUIRED"
     assert hour["current"]["frequency"] == "60m"
     assert hour["target"]["frequency"] == "60m"
     assert hour["target"]["source_category"] == "canonical_channel"
@@ -2482,7 +2483,7 @@ def test_status_snapshot_action_matches_own_chart(product_cases, strategy, frequ
 
 @pytest.mark.parametrize("section,strategy", [
     ("status", "trend"), ("status", "main_rise"), ("status", "oscillation"),
-    ("fusion_status", "trend"), ("comparison", "trend"),
+    ("fusion_status", "trend"), ("comparison", "trend"), ("chart", "trend"),
 ])
 def test_workstation_active_readonly_chart_sections(product_cases, monkeypatch, section, strategy):
     from contextlib import nullcontext
@@ -2533,7 +2534,12 @@ def test_workstation_active_readonly_chart_sections(product_cases, monkeypatch, 
     assert response.status_code == 200, response.text[:200]
     data = response.json()
     assert data["revision"] == chart.meta.shared_input_proof.market_input_sha256
-    if section == "comparison":
+    if section == "chart":
+        aux = data["auxiliary_reference"]
+        assert aux["version"] == "newow_aux_3544_v1" and aux["executable"] is False
+        assert aux["physical_contract"] == chart.chart.value.bars[-1].bar.physical_contract
+        assert aux["bar_end"] == clear.bar_end.isoformat()
+    elif section == "comparison":
         assert set(calls) == {ProductFrequency.WEEKLY, ProductFrequency.DAILY, ProductFrequency.HOURLY}
         assert data["comparison"]["schema_version"] == "newow_ai_analysis_v5"
         assert len(data["comparison"]["combos"]) == 6
@@ -2559,3 +2565,36 @@ def test_risk_prefix_is_owner_scoped_and_excludes_warmup_events(product_cases):
     assert [h["label"] for h in _risk_hits(frames, reduce)] == ["J减仓"]
     frames[20].bar = replace(frames[20].bar, bar=replace(frames[20].bar.bar, observation_eligible=False))
     assert not _risk_hits(frames, reduce)
+
+
+@pytest.mark.parametrize("latest,changed", [(True, False), (True, True), (False, False)])
+def test_workstation_calendar_is_captured_only_for_matching_latest_read(product_cases, monkeypatch, latest, changed):
+    from guiyi_quant.newow.product_contracts import ProductStrategy
+    from app.services import newow_historical_chart as endpoint
+    from app.market_data.newow.product_release import WORKSTATION_REFERENCE_PRICE_POLICY
+
+    _, reader, _, clear = _service(product_cases, "1d", "trend")
+    now = clear.bar_end
+    calls = []
+
+    def calendar(**kwargs):
+        assert kwargs["as_of"] == now
+        calls.append(kwargs["origin"])
+        return dict(identity=("b" if changed and len(calls) > 1 else "a") * 64,
+                    origin=kwargs["origin"], reason=None, rows={}, sessions=lambda _: ())
+
+    reader.path_calendar_context = calendar
+    service = NewowProductService(lambda *_: reader, now=lambda: now,
+                                 reference_price_policy=WORKSTATION_REFERENCE_PRICE_POLICY)
+    monkeypatch.setattr(endpoint, "_composition", lambda *_: SimpleNamespace(
+        reader=lambda **_: reader, service=lambda **_: service))
+    monkeypatch.setattr(endpoint, "selected_close", lambda *_: (clear.trading_day, now))
+    output = endpoint.historical_chart(None, "rb", ProductStrategy.TREND, ProductFrequency.DAILY,
+                                       None if latest else clear.trading_day, now=now,
+                                       cancelled=lambda: False, status_only=True)
+    result = output["explanation"]["explanation"]["value"]["decision_v2"]
+    source = result["daily_weekly_path"]["history"]["source"]
+    assert calls == [clear.trading_day] * (2 if latest else 1)
+    assert (source["calendar_identity"] == "a" * 64) is (latest and not changed)
+    assert source["destinations"]["target"]["frequency"] == "1d"
+    assert source["destinations"]["cost"]["source_category"] == "canonical_channel"

@@ -165,8 +165,15 @@ class ProductServiceQuery:
     path_strategy: str | None = None
     chart_reference_trades: bool = False
     chart_study: Literal["single", "fusion"] | None = None
+    # Server-only proof from selected_close on the undated workstation route.
+    workstation_calendar_identity: str | None = None
 
     def __post_init__(self) -> None:
+        if self.workstation_calendar_identity is not None and (
+            not self.decision_v2 or self.as_of is None or len(self.workstation_calendar_identity) != 64
+            or any(c not in "0123456789abcdef" for c in self.workstation_calendar_identity)
+        ):
+            raise ValueError("NEWOW_SECTION_PARAMETER_INVALID")
         if self.path_strategy is not None and (not self.decision_v2 or self.path_strategy not in ('trend','oscillation','main_rise','fusion','osc-test','osc-test2','osc-test3','osc-test4','osc-test5')):
             raise ValueError('NEWOW_SECTION_PARAMETER_INVALID')
         if self.decision_v2 and (self.section != "explanation" or self.frequency not in ("1d", "1w", "60m")):
@@ -1130,7 +1137,8 @@ class NewowProductService:
             context = method(product=request.product, origin=eligible[-1].trading_day, as_of=read.as_of) if method and eligible else None
             if context and context.get("reason") is None:
                 retained_calendar = self._cache.get(common_key, ("path-calendar-capture-v1",))
-                if request.as_of is not None and retained_calendar != context["identity"]:
+                captured = request.workstation_calendar_identity or retained_calendar
+                if request.as_of is not None and captured != context["identity"]:
                     from .path_calendar import unavailable
                     context = unavailable("HISTORICAL_CALENDAR_PROOF_MISSING")
                 elif request.as_of is None:

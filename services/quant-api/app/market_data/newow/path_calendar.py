@@ -44,9 +44,14 @@ def apply_path_date(path, context, origin):
     eta = path.get("eta")
     if not eta or eta.get("status") != "ready":
         return
+    # Revalidation can withdraw an earlier date without invalidating the duration.
+    eta.update(date=None, date_status="unavailable", date_source=None)
     context = context or unavailable("CALENDAR_PROOF_UNAVAILABLE")
     eta["date_reason"] = context.get("reason")
     if eta["date_reason"]:
+        return
+    if context.get("origin", origin) != origin or not context.get("rows", {}).get(origin):
+        eta["date_reason"] = "CALENDAR_INCOMPLETE"
         return
     weekly = eta["unit"] == "周"
     steps = ceil(eta["remain"] * (7 if weekly else 1))
