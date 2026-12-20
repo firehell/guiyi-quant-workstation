@@ -253,3 +253,34 @@ export function readHtdyPaper(account: PaperGroup, signal: AbortSignal, before?:
     signal, params: { before, include_example: example || undefined },
   })
 }
+
+interface DailySide {
+  equity: string
+  net: string
+  margin: string
+  pnl: string
+  return_pct: string
+}
+interface DayDiff {
+  paper: number
+  native: number
+  paper_only: (number | string)[][]
+  native_only: (number | string)[][]
+}
+export interface ComparisonDay {
+  day: string
+  status: 'UNSETTLED' | 'PENDING' | 'INVALID' | 'DIFFERENCE' | 'MATCH' | 'INCOMPLETE'
+  qualified: boolean
+  issues: string[]
+  paper: DailySide | null
+  native: DailySide | null
+  delta?: Pick<DailySide, 'net' | 'margin' | 'pnl' | 'return_pct'>
+  run_id?: string
+  signals?: DayDiff
+  fills?: DayDiff
+  positions?: DayDiff
+}
+export function readFourComparison(signal: AbortSignal) {
+  return request.get<unknown, {account: string; run_id: string; capital: string; days: ComparisonDay[]}>(
+    '/simulations/htdy-paper/FOUR644/comparison', { signal })
+}

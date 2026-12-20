@@ -278,7 +278,7 @@ onScopeDispose(() => evidenceRequest?.abort())
       </nav>
     </header>
 
-    <HtdyPaperWorkspace v-if="paper" :view="sharedView ?? 'overview'" />
+    <HtdyPaperWorkspace v-if="paper" :view="account === 'FOUR644' && route.query.view === 'comparison' ? 'comparison' : sharedView ?? 'overview'" />
     <template v-else>
     <nav class="sim-tabs" aria-label="模拟交易中心导航">
       <RouterLink v-for="[key, label] in tabs" :key="key"

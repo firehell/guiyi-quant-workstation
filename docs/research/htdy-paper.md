@@ -49,3 +49,15 @@ services/quant-api/.venv/bin/python -m pytest -q tests/unit/htdy_paper
 自工作站 v2.0.102 起，本地 Paper 账户页和当前日结复盘只显示 A、B。A 的六个品种均使用 60 分钟，B 仅沪锌使用 5 分钟。两个账户保留原始身份和账本。
 
 B_SECTOR、CAP30、UNCAPPED 已停用并保留原件。读回旧快照时先核对整份摘要和账本字段，再投影 A、B 并单独计算配对天数。原始快照与展示结果分别提供校验摘要。未解决的停用组待处理指令会阻止接续，不能跳过。工作站不启动记账进程，不对旧账户重新建账。
+
+### 四品种日结与同期回测
+
+模拟交易 → 本地 Paper → 四品种 6/4/4 → 同期对比。展示已日结模拟账本和从同一起点运行至各目标日的 Plus 结果。差额一律为模拟减回测。信号按实月、收线端点和方向核对，包含无信号端点，表格数量只计买卖信号。收盘持仓按实月、有符号手数和结算成本核对。成交按实月、分钟、开平、手数、价格、手续费、滑点逐笔核对。页面的一致仅指这些字段及日结金额。实际接收延迟、未成交委托和拒绝原因仍查每日研究明细。
+
+每日任务须将送入 Plus 的四个最终信号包原样按小写品种码组成对象，压缩为 JSON gzip，逐项摘要等于原生 Run 的 `snapshot.inputs`。保留无信号端点和预热历史，激活前的端点只预热。先保存完整原件，再从开发树执行下列命令（路径换为当日原件）。
+
+```bash
+services/quant-api/.venv/bin/python scripts/run_research.py scripts/research/htdy_four_compare.py RUN.json.gz --publish INPUTS.json.gz
+```
+
+每次只保存该 Run 最后一个交易日。逐日补跑对应截止日，使用工作站运行目录下独立的 `htdy-four-daily/<账户身份>/<交易日>.json`，不写原前向目录。相同内容可重跑，冲突不覆盖。核对只读接口 `/api/v1/simulations/htdy-paper/FOUR644/comparison` 的账户、日期、Run 和差额。未日结、未生成、核验失败各自显示，缺失不填零。未成交、部分覆盖不能判定全面一致。

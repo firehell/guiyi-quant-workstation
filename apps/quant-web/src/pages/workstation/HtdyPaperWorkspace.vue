@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { forwardGroups, readHtdyPaper, type HtdyPaperAccount } from '@/api/simulationCenter'
+import FourComparison from './FourComparison.vue'
 import ReturnCurveSvg from '@/components/charts/ReturnCurveSvg.vue'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { returnCurveLayout } from '@/utils/returnCurveLayout'
@@ -63,12 +64,14 @@ const curve = computed(() => returnCurveLayout(performance.value.map(row => ({
     <RouterLink v-for="[key, label] in tabs" :key="key"
       :to="{ query: { ...route.query, view: key === 'overview' ? undefined : key } }"
       :aria-current="view === key ? 'page' : undefined">{{ label }}</RouterLink>
+    <RouterLink v-if="group === 'FOUR644'" :to="{ query: { ...route.query, view: 'comparison' } }"
+      :aria-current="view === 'comparison' ? 'page' : undefined">同期对比</RouterLink>
   </nav>
   <section class="sim-context" aria-label="账户来源与快照">
     <div class="sim-line">
       <strong>火天大有</strong>
       <nav class="sim-segments" aria-label="本地 Paper 账户">
-        <RouterLink v-for="id in forwardGroups" :key="id" :to="{ query: { ...route.query, account: id } }"
+        <RouterLink v-for="id in forwardGroups" :key="id" :to="{ query: { ...route.query, account: id, view: view === 'comparison' && id !== 'FOUR644' ? undefined : route.query.view } }"
           :aria-current="group === id ? 'page' : undefined">{{ id === 'FOUR644' ? '四品种 6/4/4' : id }}</RouterLink>
       </nav>
       <small v-if="group === 'FOUR644'">菜油、花生、尿素动态上限 6/4/4 手，苯乙烯按合约最低量。全部 60 分钟，独立前向验证。</small>
@@ -97,6 +100,8 @@ const curve = computed(() => returnCurveLayout(performance.value.map(row => ({
   <p v-else-if="failed" class="sim-warning" role="alert">火天大有 {{ group }} 账本无法读取或核验，请刷新重试。</p>
   <p v-else-if="loading" role="status">正在核验 {{ group }} 账本…</p>
   <template v-else-if="snapshot">
+    <FourComparison v-if="view === 'comparison' && group === 'FOUR644'" :key="refresh" :account="snapshot" />
+    <template v-else>
     <p v-if="!metrics" class="sim-warning" role="status">持仓缺少当日分钟估值，暂不计算当前权益与收益。</p>
     <dl class="sim-metrics" aria-label="Paper 账户摘要">
       <div><dt>账户权益</dt><dd>{{ money(metrics?.equity) }}</dd><small>初始 {{ money(snapshot.capital) }}</small></div>
@@ -156,6 +161,7 @@ const curve = computed(() => returnCurveLayout(performance.value.map(row => ({
         </div>
       </template>
     </section>
+    </template>
     <small>火天大有 {{ group }} · 启动于 {{ formatBeijingInstant(snapshot.activated, true) }} · 最近账本事件 {{ formatBeijingInstant(snapshot.last_command_at, true) }}</small>
   </template>
 </template>
