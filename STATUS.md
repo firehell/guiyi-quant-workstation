@@ -1,3 +1,8 @@
+## 2026-12-20 15:13｜工作站 v2.0.113 火天大有四品种同期对比
+
+- [#824](https://github.com/firehell/guiyi-quant-workstation/pull/824) 合入 `80e504d966`，发布 [v2.0.113](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.113)。模拟中心 v0.1.29，行情基础 v0.2.45。第 189 代七项服务、82 份线上文件、四组历史窗口及两项托管 Paper 原账本已核验。原 Redis 和 43 品种进度保留，v2.0.112 旧发布树已清理。
+- 模拟交易 → 本地 Paper → 四品种 6/4/4 → 同期对比。沿用 20:00 任务和原独立进程，日结后由[同期核对入口](docs/research/htdy-paper.md#四品种日结与同期回测)保存每日结果，再从页面接口读回。账户、账本、游标与交接前一致。正式页面已验证切换、刷新及 12 月 21 日启动日待日结状态。首份自然对账与双曲线实测仍待日结和同期 Run。
+
 ## 2026-12-20 14:21｜工作站 v2.0.112 火天大有四品种独立 Paper 接入模拟中心
 
 - [#822](https://github.com/firehell/guiyi-quant-workstation/pull/822) 在 v2.0.111 引入模拟中心 v0.1.28 的四品种只读账户与收益展示。[#823](https://github.com/firehell/guiyi-quant-workstation/pull/823) 合入 `8cd3d62959`，发布 [v2.0.112](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.112)，旧版本清理时核对独立前向进程依赖。首次交接中 API 安装路径导致 API 与 Web 短暂不可用，修正后核对了应用根目录及线上文件。
