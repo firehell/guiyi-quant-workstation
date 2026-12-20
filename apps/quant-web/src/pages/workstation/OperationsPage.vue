@@ -9,7 +9,7 @@ import { readRuns } from '@/api/backtestCenter'
 import { readResearchTasks } from '@/api/statisticsResearch'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
 import { displayCoverage, componentRows, coverageWindowLink, healthLabel, liveCoverageBreakdown, liveCoverageIssue, liveCoverageLocation, needsAttention } from '@/utils/workstationHealth'
-import { completedMinuteStrip, coverageProgress, delayedMarketHold, instant, serviceProgress, sharedHtdyHold } from '@/utils/operationsProgress'
+import { completedMinuteStrip, coverageProgress, instant, serviceProgress } from '@/utils/operationsProgress'
 import { formatBeijingInstant as time } from '@/utils/marketDisplay'
 import { monitorMoney } from '@/utils/simulationPresentation'
 import { workstationChartLink } from '@/utils/workstationRoutes'
@@ -94,9 +94,8 @@ const strategyRows = computed(() => (Object.keys(domainNames) as RuntimeStrategy
 }))
 
 const simNow = simulation.value
-const sharedHold = computed(() => sharedHtdyHold(strategyRead.value.value?.domains.htdy, simNow.value))
-const simAccounts = computed(() => simNow.value?.accounts ?? [])
-const simSnapshot = computed(() => simNow.value?.readback)
+const simAccounts = computed(() => simNow.value?.accounts.filter(row => row.status !== 'ARCHIVED' && !row.pilot) ?? [])
+const simSnapshot = computed(() => selectedSim.value ? simNow.value?.readback : undefined)
 const selectedSim = computed(() => simAccounts.value.find(account => account.alias === simNow.value?.selected))
 const simWaiting = computed(() => selectedSim.value?.status === 'WAITING_SESSION' && !!simSnapshot.value)
 const simVerified = computed(() => selectedSim.value?.status === 'OBSERVING' && !!simSnapshot.value)
@@ -184,25 +183,16 @@ const issues = computed<Issue[]>(() => {
     const observedAt = account.observed_at ?? (account.alias === selectedSim.value?.alias ? simSnapshot.value?.observed_at : undefined)
     const failure = account.last_readback_failure
     const currentFailure = failure && !failure.recovered_at && (!observedAt || Date.parse(failure.failed_at) >= Date.parse(observedAt))
-    const delayed = delayedMarketHold(account)
-    const linked = sharedHold.value === account
     result.push({ id: 'sim-' + account.alias, title: `SimNow · ${account.alias}`,
-      detail: delayed ? [account.pilot?.contract, linked && '火天大有 60m', '行情迟到，已暂停报单，待人工核账'].filter(Boolean).join(' · ')
-        : simulationAccountLabel(account.status), to: simLink(account.alias), fields: [
+        detail: simulationAccountLabel(account.status), to: simLink(account.alias), fields: [
         ['状态时间', time(account.status_at)], ['最近读回', time(observedAt)],
         ...(currentFailure ? [
           ['失败原因', simulationFailureLabel(failure.reason)], ['失败时间', time(failure.failed_at)],
-        ] as [string, string][] : []),
-        ...(linked ? [['关联策略', '火天大有 60m · 共享 SimNow 账户，与本地 Paper A、B 分开核算']] as [string, string][] : []),
-        ...(delayed ? [
-          ['恢复条件', '核对原交易日收盘或结算证据、资金、持仓和未决委托，取得两轮一致的柜台读回，并核验行情连续性。'],
-          ['休市期间', '保留人工锁定，开盘不会自动解锁。'],
         ] as [string, string][] : []),
         ...(currentFailure && failure.unresolved_order ? [['委托状态', '存在未决委托，须先核对']] as [string, string][] : []),
       ] })
   }
   for (const row of strategyRows.value) {
-    if (row.domain === 'htdy' && sharedHold.value) continue
     if (!row.status || (!problemStates.has(row.status) && !problemStates.has(row.fact?.status ?? ''))) continue
     result.push({ id: 'strategy-' + row.domain, title: `${row.name}策略运行`, detail: label(row.status), to: row.to,
       fields: [['来源', row.fact?.source ?? '—'], ['最近核验', time(row.at)], ['诊断', row.fact?.diagnostic ?? '—']] })
@@ -342,16 +332,15 @@ function refresh() {
           <tbody><tr v-for="row in strategyRows" :key="row.domain">
             <th scope="row">
               <RouterLink :to="row.to">{{ row.name }}</RouterLink>
-              <small>{{ sharedHold ? '共享 SimNow 账户' : '策略域状态' }}</small>
+              <small>本地 Paper</small>
               <small v-if="row.definitions.length > 1" class="op-definitions">
                 <RouterLink v-for="definition in row.definitions" :key="definition.strategy_id" :to="{ name: 'strategies', params: { strategyId: definition.strategy_id } }">{{ definition.name }}</RouterLink>
               </small>
             </th>
             <td><span class="op-status" :class="tone(row.status)">{{ label(row.status) }}</span></td>
-            <td>{{ sharedHold ? '暂停报单' : label(row.fact?.domain_status) }}</td>
-            <td>{{ time(sharedHold?.observed_at ?? row.at) }}</td>
-            <td><RouterLink v-if="sharedHold" :to="simLink(sharedHold.alias)">{{ sharedHold.alias }} · 行情迟到，待人工核账</RouterLink>
-              <template v-else>{{ row.fact?.diagnostic ?? '—' }}</template></td>
+            <td>{{ label(row.fact?.domain_status) }}</td>
+            <td>{{ time(row.at) }}</td>
+              <td>{{ row.fact?.diagnostic ?? '—' }}</td>
           </tr></tbody>
         </table></div>
       </section>

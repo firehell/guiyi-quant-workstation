@@ -10,7 +10,7 @@ const reasons: Record<string, string> = {
   ADMISSION_OR_RISK_NOT_PROVEN: '准入或风险条件未满足', PLANNED_STOP_RISK_OVER_BUDGET: '计划止损超预算',
 }
 const states: Record<string, string> = {
-  QUERY_RETRY: '查询重试', RECONNECTING: '重新连接', MANUAL_REQUIRED: '等待人工处理',
+  ARCHIVED: '已归档', QUERY_RETRY: '查询重试', RECONNECTING: '重新连接', MANUAL_REQUIRED: '等待人工处理',
   WAITING_SESSION: '休市等待', RECONCILING: '重新对账',
   RUNNING: '模拟执行中', OBSERVING: '仅账户观察', REGISTERED: '已登记', STALE: '执行证据过期',
   CONNECTING: '连接中', STOPPED: '已停止', READBACK_FAILED: '对账失败', OBSERVER_FAILED: '观察异常',

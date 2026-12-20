@@ -109,18 +109,28 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
                 == {name: row.enabled for name, row in previous.services.items()}, _SCOPE)
         market_tag, market_commit = component
         version = market_release_version(market_tag)
-        require(version is not None and market_commit == commit, "MINUTE_RELEASE_COMPONENT_DRIFT")
+        drift = "MINUTE_RELEASE_COMPONENT_DRIFT"
+        require(version is not None, drift)
+        inherited = market_commit != commit
+        if inherited:
+            from app.runtime_market_environment import inherited_market_source
+            require(self.same_scope and inherited_market_source(root, market_tag, market_commit), drift)
+        else:
+            self.verify_release(root, market_tag, commit)
         if self.same_scope:
             old_version = market_release_version(previous.services["after-market"].tag)
-            require(old_version is not None and version > old_version, "MINUTE_RELEASE_COMPONENT_DRIFT")
-        self.verify_release(root, market_tag, commit)
+            if old_version is None:
+                from app.runtime_market_cohort_host import _candidate_market_component
+                old_tag, _ = _candidate_market_component(Path(previous.services["after-market"].root))
+                old_version = market_release_version(old_tag)
+            require(old_version is not None and (version == old_version if inherited else version > old_version), drift)
         require(self.contracts(root) == contracts, "MINUTE_RETIREMENT_COMPONENT_DRIFT")
         from app.runtime_market_environment import uses_market_environment, verify_market_environments
 
         require(uses_market_environment(root, "market-feed"), "MARKET_RELEASE_ENVIRONMENT_UNPROVEN")
         result = BindingRegistry(1, {
             name: replace(binding, tag=market_tag)
-            if name in MARKET_SERVICES else binding for name, binding in new.services.items()
+            if name in MARKET_SERVICES and not inherited else binding for name, binding in new.services.items()
         })
         verify_market_environments(result.services.values())
         return result

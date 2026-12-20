@@ -29,6 +29,7 @@ case "$MODE" in
   --read-market-source-first-completed) shift; exec "$PYTHON_BIN" -m app.runtime_market_macos cohort-market-first-completed "$@" ;;
   --plan-market-direct-start) shift; exec "$PYTHON_BIN" -m app.runtime_market_direct_start plan "$@" ;;
   --apply-market-direct-start) shift; exec "$PYTHON_BIN" -m app.runtime_market_direct_start apply "$@" ;;
+  --finish-workstation-release) shift; exec "$PYTHON_BIN" -m app.runtime_market_direct_start finish "$@" ;;
   --read-market-direct-start) shift; exec "$PYTHON_BIN" -m app.runtime_market_direct_start read "$@" ;;
   --cancel-uncommitted-market-direct-start) shift; exec "$PYTHON_BIN" -m app.runtime_market_direct_start cancel-uncommitted "$@" ;;
   --plan-cohort) shift; exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" cohort-plan "$@" ;;

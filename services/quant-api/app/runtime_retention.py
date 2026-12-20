@@ -28,11 +28,10 @@ MARKET_REDIS_DIRECTORIES = {
     MARKET_TARGET_REDIS_LABEL: "market-tick-redis",
     MARKET_MINUTE_REDIS_LABEL: "market-minute-redis",
 }
-SIMNOW_JM_SHARED_LABEL = "com.guiyi.quant-simnow-jm-shared"
 HTDY_FORWARD_LABEL = "com.guiyi.quant-htdy-local-forward"
 SHARED_FORWARD_LABEL = "com.guiyi.quant-shared-local-forward"
 _FORWARD_LABELS = {HTDY_FORWARD_LABEL, SHARED_FORWARD_LABEL}
-STANDALONE_LABELS = {*MARKET_REDIS_DIRECTORIES, SIMULATION_OBSERVER_LABEL, SIMNOW_JM_SHARED_LABEL, *_FORWARD_LABELS}
+STANDALONE_LABELS = {*MARKET_REDIS_DIRECTORIES, SIMULATION_OBSERVER_LABEL, *_FORWARD_LABELS}
 _DEFAULT_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 _FORWARD_PATH = _DEFAULT_PATH + ":/opt/homebrew/bin"
 _LAUNCHD_ENV_KEYS = {"PATH", "SSH_AUTH_SOCK", "OSLogRateLimit", "XPC_SERVICE_NAME"}
@@ -133,16 +132,7 @@ def _simulation_paths(label, arguments, directory, environment, home):
         raise RetentionError(error)
     sdk = python.relative_to(sdk_root).parts
     module_paths = (root / "services/quant-api", root / "packages/quant-core")
-    if label == SIMNOW_JM_SHARED_LABEL:
-        host = root / "services/newow-vnpy"
-        if (len(arguments) != 6 or tuple(arguments[1:3]) != ("-B", "-u")
-                or arguments[3] != str(host / "simnow_continuous.py")
-                or arguments[4] != "--previous-code" or not re.fullmatch(r"[0-9a-f]{64}", arguments[5])):
-            raise RetentionError(error)
-        module_paths = (host, *module_paths, root, root / "services/quant-api/.venv/lib/python3.13/site-packages")
-        dependencies = [arguments[3], host / "subing_simnow_host.py", runtime / "simnow-jm-shared-pilot",
-                        runtime / "simulation-center-local/observer.json"]
-    elif label == SIMULATION_OBSERVER_LABEL:
+    if label == SIMULATION_OBSERVER_LABEL:
         if (len(arguments) != 10 or arguments[1] != "-B" or arguments[3] != "--observe"
                 or tuple(arguments[4::2]) != ("--account-config", "--workdir", "--writer-dsn-file")
                 or Path(arguments[2]) != root / "services/newow-vnpy/simulation_observer.py"):

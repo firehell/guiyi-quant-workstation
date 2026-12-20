@@ -418,9 +418,13 @@ def test_joint_release_shares_checkout_but_keeps_market_environment(tmp_path, mo
         project = "market-foundation" if market else "quant-api"
         assert environment.service_python_command(root, name, "module")[0] == str(
             root / "services" / project / ".venv/bin/python")
+    monkeypatch.setattr(environment, "inherited_market_source", lambda *_: False)
     for invalid in ((tag, "d" * 40), ("market-foundation/v0.1.1", commit), ("v2.0.2", commit)):
         with pytest.raises(CohortError, match="MINUTE_RELEASE_COMPONENT_DRIFT"):
             plan(invalid)
+    monkeypatch.setattr(environment, "inherited_market_source", lambda *_: True)
+    reused = plan(("market-foundation/v0.1.1", "a" * 40))
+    assert all(row.tag == "v2.0.2" and row.commit == commit for row in reused.services.values())
     lock.unlink()
     with pytest.raises(CohortError, match="MARKET_RELEASE_ENVIRONMENT_UNPROVEN"):
         plan()
