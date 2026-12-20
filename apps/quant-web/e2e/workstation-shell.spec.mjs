@@ -218,10 +218,12 @@ test('messages identify the published reference source', async ({ page }) => {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: {
       dataset_hash: 'fixture', items: [], next_cursor: null, available_count: 0, coverage: 'complete',
-      sources: {}, snapshot: { cutoff: '2026-11-28T00:00:00Z' },
+      sources: { newow: { status: 'ready', truncated: false, limit: 500 } },
+      snapshot: { cutoff: '2026-11-28T00:00:00Z' },
     } })
   })
   await page.goto('/market?panel=messages')
+  await expect(page.getByLabel('历史消息').getByText('来源读取正常，当前查询范围暂无匹配消息。')).toBeVisible()
   await expect(page.getByRole('heading', { name: '消息与信号' })).toBeVisible()
   await expect(page.getByText('牛哇已保存参考动作 · 按交易日查询')).toBeVisible()
 })
@@ -458,13 +460,23 @@ test('research links retain the selected run and case without starting a task', 
 test('trade journal retains the selected week through reload and browser history', async ({ page }) => {
   await mockSources(page)
   await page.goto('/trade-journal?day=2026-11-26')
+  const reviews = page.getByRole('button', { name: '日周复盘', exact: true })
+  await reviews.click()
+  await expect(reviews).toHaveAttribute('aria-pressed', 'true')
+  const dayUrl = page.url()
   await page.getByRole('button', { name: '交易周', exact: true }).click()
-  await expect(page).toHaveURL(/day=2026-11-26&period=week$/)
+  await expect(page).toHaveURL(url => url.searchParams.get('tab') === 'reviews'
+    && url.searchParams.get('day') === '2026-11-26' && url.searchParams.get('period') === 'week')
   await page.reload()
+  await expect(reviews).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('button', { name: '交易周', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByText('周起始 2026-11-23')).toBeVisible()
   await expect(page.getByLabel('选择日期')).toHaveValue('2026-11-26')
   await page.goBack()
+  await expect(page).toHaveURL(dayUrl)
+  await expect(reviews).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('button', { name: '交易日', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByLabel('选择日期')).toHaveValue('2026-11-26')
 })
 
 test('operations keeps verified coverage and task links when other sources fail', async ({ page }) => {
