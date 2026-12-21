@@ -429,6 +429,12 @@ def controls_live(state, tape, plan, accounts, filters, stamp):
         )
         for k, a in accounts.items()
     }
+    try:
+        checks = stage_checks(state, tape, now, accounts, plan, filters, risk)
+    except Exception as exc:
+        checks = {"error": public_error(exc)}
+        for report in risk.values():
+            report["hold_new"].append("CHECK_UNVERIFIED")
     record = dict(
         auto_order=False,
         lock=LOCK,
@@ -445,7 +451,7 @@ def controls_live(state, tape, plan, accounts, filters, stamp):
         blocked = sorted(set(r["hold_new"] + r["warnings"]))
         if blocked:
             changed[key] = blocked
-    return dict(账本匹配=ready, 暂停新仓=paused, 需核对=changed)
+    return dict(账本匹配=ready, 暂停新仓=paused, 需核对=changed, 执行核验限制=checks)
 
 
 def render_close(ledger, status):
@@ -492,3 +498,103 @@ def render_close(ledger, status):
         ]
     )
     publish_text(ROOT / "模拟账户" / "账户总览.md", "\n".join(lines))
+
+
+def decision_path(key, symbol, entry):
+    from app.simulation_center.option_preflight import VERSION
+
+    token = sha256(json.dumps([VERSION, LOCK, key, symbol, entry]).encode()).hexdigest()
+    return ROOT / "执行核验" / (token + ".json")
+
+
+def stage_checks(state, tape, now, accounts, plan, filters, risk):
+    from app.simulation_center.option_preflight import prepare, VERSION
+
+    pending = []
+    results = {}
+    plans = {x["id"]: x for x in plan}
+    for key, a in accounts.items():
+        items = prepare(
+            key,
+            a,
+            state["accounts"][key]["权益"],
+            risk[key],
+            plan,
+            filters,
+            tape["day"],
+            now,
+        )
+        pending.extend(items)
+        reviewed = risk[key]["checks"] = {}
+        for k in risk[key]["entries"]:
+            x = plans[k]
+            if local(x["entry"]) > local(now):
+                continue
+            path = decision_path(key, x["option"], x["entry"])
+            if not path.exists():
+                reviewed[k] = dict(blocks=["NO_TIMELY_CHECK"], checked_lots=0)
+            else:
+                check(path.resolve() == path, "CHECK_PATH")
+                data = json.loads(path.read_bytes())
+                r = data["result"]
+                check(
+                    data["lock"] == LOCK
+                    and r["account"] == key
+                    and r["contract"] == x["option"]
+                    and r["entry"] == x["entry"]
+                    and k in r["ids"]
+                    and r["version"] == VERSION
+                    and r["executable"] is False
+                    and r["auto_order"] is False
+                    and r["broker_enabled"] is False,
+                    "CHECK_SCOPE",
+                )
+                reviewed[k] = r
+            if reviewed[k]["blocks"]:
+                results.setdefault(key, {})[k] = reviewed[k]["blocks"]
+    save(
+        ROOT / "执行核验" / "待核.json",
+        dict(
+            lock=LOCK,
+            version=VERSION,
+            day=tape["day"],
+            created=now.isoformat(),
+            through=state["through"],
+            items=pending,
+        ),
+    )
+    return results
+
+
+def check_due(batch, stream, now):
+    """Called by the sole collector before processing the first post-deadline update."""
+    from app.simulation_center.option_preflight import VERSION, preflight
+
+    check(batch["lock"] == LOCK and batch["version"] == VERSION, "CHECK_VERSION")
+    if batch["day"] != stream["day"]:
+        return
+    ready = None
+    for item in batch["items"]:
+        c = item["contract"]
+        if c not in stream["confirmed"] or local(now) < local(item["entry"]):
+            continue
+        path = decision_path(item["account"], c, item["entry"])
+        if path.exists():
+            continue
+        if ready is None:
+            state = json.loads(
+                oeb_plus.local_file(FORWARD / "实测进度.json").read_bytes()
+            )
+            ready = state["through"] == batch["through"] and matched(state)
+        quote = stream["quotes"].get(c)
+        result = preflight(item, quote, now, halted=halted(), reconciled=ready)
+        save(
+            path,
+            dict(
+                lock=LOCK,
+                generation=stream["generation"],
+                request=item,
+                quote=quote,
+                result=result,
+            ),
+        )

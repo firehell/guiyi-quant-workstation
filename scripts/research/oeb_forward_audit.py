@@ -12,6 +12,82 @@ from guiyi_quant.htdy_paper.journal import append, inspect, journal
 from scripts.option_forward import FORWARD, ROOT, events_for, sync
 
 
+def verify_preflight(state, folder):
+    """Exercise earlier quotes assuming zero transport delay. Never mark them as live."""
+    from datetime import timedelta
+    from app.market_data.option_observation import local
+    from app.simulation_center.option_preflight import prepare, preflight
+    from scripts.option_forward import validated_frame
+
+    plan = json.loads((folder / "signals.json").read_bytes())["plan"]
+    filters = json.loads((folder / "filters.json").read_bytes())
+    total = 0
+    for key, account in state["accounts"].items():
+        groups = {r["组"] for r in account["逐笔"] if r["手数"]}
+        for g in groups:
+            rows = [r for r in account["逐笔"] if r["组"] == g]
+            ids = [r["编号"] for r in rows]
+            x = next(z for z in plan if z["id"] == g)
+            entry = local(x["entry"])
+            prior = [r for r in account["逐笔"] if local(r["开仓"]) < entry]
+            fills = [r for r in account["成交"] if local(r[1]) < entry]
+            check(
+                all(r["平仓"] and local(r["平仓"]) < entry for r in prior),
+                "EXERCISE_FLAT",
+            )
+            cash = fills[-1][6] if fills else "100000"
+            report = dict(account=key, cash=cash, premium_at_risk="0", hold_new=[])
+            (item,) = prepare(
+                key,
+                dict(逐笔=prior, 成交=fills),
+                cash,
+                report,
+                plan,
+                [f for f in filters if f["编号"] in ids],
+                x["day"],
+                entry - timedelta(seconds=1),
+            )
+            market = ROOT.parent / "oeb-oos-20261220"
+
+            def frame(kind):
+                return validated_frame(
+                    market / kind / (x["option"] + "_" + x["day"] + ".parquet"),
+                    state["source"],
+                )
+
+            raw = frame("tick")
+            tick = raw[raw.datetime < entry].iloc[-1]
+            limits = frame("limit").iloc[0]
+            q = dict(
+                day=x["day"],
+                symbol=x["option"],
+                exchange_at=tick.datetime.isoformat(),
+                received_at=tick.datetime.isoformat(),
+                status="OK",
+                ask=str(tick.a1),
+                bid=str(tick.b1),
+                av=str(tick.a1_v),
+                bv=str(tick.b1_v),
+                low=str(limits.limit_down),
+                high=str(limits.limit_up),
+            )
+            result = preflight(item, q, entry, halted=False, reconciled=True)
+            check(
+                not result["executable"]
+                and result["planned"] == rows[0]["预定手数"]
+                and set(result["ids"]) == set(ids),
+                "EXERCISE_LIMIT",
+            )
+            check(
+                preflight(item, q, entry, halted=True, reconciled=True)["checked_lots"]
+                == 0,
+                "HALT",
+            )
+            total += 1
+    check(total == 10, "EXERCISE_COUNT")
+    return total
+
+
 def main():
     sample = sync(sample=True)
     check(sample == sync(sample=True), "NOT_IDEMPOTENT")
@@ -58,6 +134,9 @@ def main():
         json.dumps(
             dict(
                 mode="exercise",
+                preflight_groups=verify_preflight(
+                    state, FORWARD / "演练" / state["through"]
+                ),
                 days=len(events) - 1,
                 sha=sha,
                 balances={k: r["equity"] for k, r in checkpoint.items()},

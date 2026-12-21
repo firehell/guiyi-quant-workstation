@@ -14,6 +14,7 @@ type Quote = { symbol: string; status: string; age?: number; delay_ms?: string; 
 type Risk = {
   equity_bid: string | null; hold_new: string[]; warnings: string[]
   entries: Record<string, { contract: string; blocks: string[] }>
+  checks: Record<string, { planned?: number; checked_lots: number; blocks: string[]; halved?: boolean; budget?: string }>
   exit_review: Record<string, { lots: number; expiry: string; issues: string[] }>
 }
 type View = {
@@ -26,6 +27,11 @@ const names: Record<string, string> = { ma: '甲醇', p: '棕榈油', ag: '白�
 const labels: Record<string, string> = {
   NOT_STARTED: '暂无订阅记录', WAITING: '等首笔报价', SUBSCRIBED: '已确认订阅', CONNECTING: '连接中',
   UNVERIFIED: '待核验', OUT_OF_SESSION: '已休市', STREAM_TIMEOUT: '心跳超时', STALE: '报价过期',
+  NO_TIMELY_CHECK: '未取得委托时点核验', NO_STREAM_BOOK: '未收到订阅盘口', INSUFFICIENT_ASK_DEPTH: '卖一深度不足',
+  SHARED_RESERVATION_REQUIRED: '多合约预算待核', TIME_INVALID: '核验超时', NOT_VISIBLE_BEFORE_ENTRY: '委托前不可见',
+  NOT_DUE: '尚未到委托时点', ALREADY_HANDLED: '已处理', WINDOW_ELAPSED: '委托已过期', NOT_ADMITTED: '未获准入',
+  NO_POST_ORDER_QUOTE: '无委托后报价', ONE_LOT_OVER_BUDGET: '不足一手', CASH_SHORTFALL: '可用资金不足',
+  TOTAL_PREMIUM_LIMIT: '权利金超限', HOLIDAY: '长假限制', CHECK_UNVERIFIED: '执行核验异常',
   OK: '有效', INVALID_BOOK: '盘口无效', LIMIT: '触及限价', AMBIGUOUS_QUOTE: '同刻报价冲突',
   MANUAL_HALT: '手动暂停新仓', UNRECONCILED: '账本未核对', EXIT_REVIEW: '退出待核查',
   EXPIRY_NEAR: '临近到期', EXPIRY_UNRESOLVED: '到期未平', OVERNIGHT_EXPOSURE: '隔夜持仓',
@@ -122,6 +128,9 @@ onScopeDispose(() => { clearInterval(timer); controller.abort() })
         <p>{{ accountName(selected) }} · 观察于 {{ formatBeijingInstant(data.intraday.at, true) }} · 当时买一估值 {{ risk.equity_bid === null ? '不可用' : money(risk.equity_bid) }} · 新仓限制 {{ alerts(risk.hold_new) }} · 提示 {{ alerts(risk.warnings) }}</p>
         <p v-for="(exit, code) in risk.exit_review" :key="code">{{ code }} 剩余 {{ exit.lots }} 手 · 到期 {{ exit.expiry }} · {{ alerts(exit.issues) }}</p>
         <p v-for="(entry, key) in risk.entries" :key="key">{{ entry.contract }} · {{ key }} · {{ alerts(entry.blocks) }}</p>
+        <p v-for="(check, id) in risk.checks" :key="id">委托前检查 · {{ id }} · 同合约同刻共用预算
+          <template v-if="check.budget">{{ money(check.budget) }} 元{{ check.halved ? '（连亏减半）' : '' }} · 核验手数 {{ check.checked_lots }} / {{ check.planned }}</template>
+          · {{ alerts(check.blocks) }}（仅预检）</p>
       </template>
     </section>
   </template>

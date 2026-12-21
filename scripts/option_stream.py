@@ -16,7 +16,7 @@ from app.market_data.option_observation import TZ, check, itm, local
 from app.market_data.option_stream import PROFILE, channels, decode, health, subscribe
 from app.market_data.rqdata_adapter import RQDataClient
 from app.private_settings import load_private_execution_settings
-from scripts.option_forward import LOCK, ROOT, save, public_error
+from scripts.option_forward import LOCK, ROOT, save, public_error, check_due
 
 DIR = ROOT / "订阅"
 TYPES = {"ma": "CP", "p": "C", "ag": "P"}
@@ -199,6 +199,8 @@ def collect(folder, product):
                 publish("SUBSCRIBED")
                 path = folder / (generation + ".jsonl")
                 last = time.monotonic()
+                watch = ROOT / "执行核验" / "待核.json"
+                batch = None
                 with path.open("x") as log:
                     os.fchmod(log.fileno(), 0o600)
                     print(json.dumps(state), file=log, flush=True)
@@ -210,6 +212,18 @@ def collect(folder, product):
                         received = datetime.now(TZ)
                         if local(received) >= local(scope["until"]):
                             break
+                        if batch and any(
+                            local(x["entry"]) <= local(received) for x in batch["items"]
+                        ):
+                            try:
+                                check_due(batch, state, received)
+                            except Exception as exc:
+                                state["check_error"] = public_error(exc)
+                            batch["items"] = [
+                                x
+                                for x in batch["items"]
+                                if local(x["entry"]) > local(received)
+                            ]
                         if msg is not None:
                             c = msg["order_book_id"]
                             row = decode(msg, scope, received, previous.get(c))
@@ -218,6 +232,16 @@ def collect(folder, product):
                                 state["count"] += 1
                                 print(json.dumps(row), file=log, flush=True)
                         if time.monotonic() - last >= 1:
+                            if watch.exists() and watch.resolve() == watch:
+                                try:
+                                    loaded = json.loads(watch.read_bytes())
+                                    if (
+                                        not batch
+                                        or batch["created"] != loaded["created"]
+                                    ):
+                                        batch = loaded
+                                except Exception as exc:
+                                    state["check_error"] = public_error(exc)
                             updated = read(folder / "request.json")
                             if dict(updated, until=scope["until"]) != scope:
                                 break

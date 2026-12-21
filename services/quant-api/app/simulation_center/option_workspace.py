@@ -202,13 +202,14 @@ def read_options():
                 day=live["day"],
                 accounts={
                     k: {
-                        field: r[field]
+                        field: r.get("checks", {}) if field == "checks" else r[field]
                         for field in (
                             "hold_new",
                             "warnings",
                             "exit_review",
                             "equity_bid",
                             "entries",
+                            "checks",
                         )
                     }
                     for k, r in live["accounts"].items()
