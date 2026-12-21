@@ -1,4 +1,5 @@
 import request from './request'
+import type { SpotSource, SpotQuote } from '../utils/marketSpot.ts'
 import { MARKET_FREQUENCIES } from '../types/market.ts'
 import { physicalContract } from '../utils/workstationAccounts.ts'
 import { createConditionalHomeRead } from './homeConditionalRead'
@@ -24,6 +25,12 @@ export function normalizeHomeDirectory(value: unknown): DominantContractListResp
   if (!body || !Array.isArray(body.items) || body.items.some(item => !item || typeof item.product !== 'string' || typeof item.product_name !== 'string')) throw new Error('INVALID_HOME_DIRECTORY')
   return { ...body, items: body.items.filter(item => !isRetiredProduct(item.product)) }
 }
+export function readSpotQuotes(source: SpotSource, signal: AbortSignal) {
+  return request.get<never, { quotes: Record<string, SpotQuote> }>('/market/spot-quotes', {
+    params: { source }, signal, timeout: 15000,
+  })
+}
+
 export const getMarketDominants = createConditionalHomeRead('/market/dominants', normalizeHomeDirectory)
 
 export interface PhysicalContractMonth { contract: string; frequencies: MarketFrequency[] }

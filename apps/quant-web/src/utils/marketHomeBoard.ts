@@ -31,6 +31,9 @@ export function validateCachedResearchRow(value: unknown, includeHourly = false)
 }
 
 export interface BoardRow {
+  spot?: number | null
+  basis?: number | null
+  basisRate?: number | null
   symbol: string
   name: string
   sector: string
@@ -57,7 +60,7 @@ export interface BoardRow {
   qualityReasons?: string[]
 }
 
-export type BoardSort = 'symbol' | 'price' | 'change' | 'volume' | 'interest' | 'ratio' | 'oiChange'
+export type BoardSort = 'spot' | 'basis' | 'basisRate' | 'symbol' | 'price' | 'change' | 'volume' | 'interest' | 'ratio' | 'oiChange'
 export const trendLabel = { up: '偏多', down: '偏空', neutral: '中性', unavailable: '待核验' }
 
 export function boardRows(
@@ -98,7 +101,7 @@ export function boardRows(
   })
 }
 
-export function sortBoardRows(rows: readonly BoardRow[], key: BoardSort, descending: boolean, absolute = false) {
+export function sortBoardRows<T extends BoardRow>(rows: readonly T[], key: BoardSort, descending: boolean, absolute = false) {
   return [...rows].sort((a, b) => {
     const order = descending ? -1 : 1
     if (key === 'symbol') return order * a.symbol.localeCompare(b.symbol)

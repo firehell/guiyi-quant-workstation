@@ -141,7 +141,7 @@ onBeforeUnmount(() => {
     <main class="market-board">
       <template v-if="panel === 'overview'">
         <p v-if="home.directory.unavailable.value" class="board-warning" role="alert">品种目录读取失败{{ productOptions.length ? '，保留上次选项。' : '。' }}</p>
-        <MarketHomeQuoteBoard :rows="board" :sector="sector" :live-status="liveStatus" :daily-as-of="boardDay"
+        <MarketHomeQuoteBoard :reload-sequence="cardReloadSequence" :rows="board" :sector="sector" :live-status="liveStatus" :daily-as-of="boardDay"
           :stale="research.stale.value" :loading="loading || Boolean(home.directory.loading.value)" :directory-ready="directoryStatus === 'ready'"
           needs-read :running="research.running.value" :research-status="research.status.value"
           @sector="sector = $event" @open-view="openView" @refresh="refreshAll"/>

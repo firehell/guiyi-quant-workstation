@@ -86,8 +86,11 @@ _FREE_CHART_STUDIES = frozenset(("bdma", "bd", "classic_patterns"))
 
 
 @router.get("/spot-quotes")
-def market_spot_quotes() -> dict:
-    from app.market_data.spot_quotes import daily_spot_quotes
+def market_spot_quotes(source: Literal["sunsirs", "rqdata"] = "sunsirs") -> dict:
+    from app.market_data.spot_quotes import daily_spot_quotes, rq_reference_quotes
+
+    if source == "rqdata":
+        return {"quotes": rq_reference_quotes()}
 
     return {"quotes": daily_spot_quotes()}
 
