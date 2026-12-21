@@ -265,8 +265,12 @@ function refresh() {
     <template v-if="!view">
       <div class="op-metrics" aria-label="运行读回摘要">
         <div class="op-card op-metric"><span><UiIcon name="server" :size="16" /> 运行服务</span>
-          <strong class="op-num">{{ services.known ? services.running : '—' }}<small v-if="services.known"> / {{ services.known }} 在线</small></strong>
-          <small>{{ services.known ? '按已知进程状态统计' : '进程状态待核验' }}<template v-if="services.unknown"> · {{ services.unknown }} 项待核验</template></small>
+          <strong class="op-num">{{ services.total > services.unknown ? services.running : '—' }}<small v-if="services.total"> / {{ services.total }} 运行中</small></strong>
+          <small>{{ [
+            services.idle && `${services.idle} 项等待调度`,
+            services.unloaded && `${services.unloaded} 项未加载`,
+            services.unknown && `${services.unknown} 项待核验`,
+          ].filter(Boolean).join(' · ') || (services.total ? '全部运行中' : '进程状态待核验') }}</small>
         </div>
         <div class="op-card op-metric"><span><UiIcon name="chart" :size="16" /> 完成分钟覆盖</span>
           <strong class="op-num">{{ coverage.due ? coverage.complete : '—' }}<small v-if="coverage.due"> / {{ coverage.due }} 品种</small></strong>

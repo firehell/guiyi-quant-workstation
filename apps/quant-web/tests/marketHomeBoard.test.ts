@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { boardRows, defaultScan, researchBoardItem, scanBoardRows, sortBoardRows } from '../src/utils/marketHomeBoard.ts'
+import { boardRows, defaultScan, researchBoardItem, researchFailureLabel, scanBoardRows, sortBoardRows } from '../src/utils/marketHomeBoard.ts'
 import { messageQueryIdentity } from '../src/api/marketMessages.ts'
 import type { DominantContractItem, MarketHomeLiveItem, ProductResearchResponse } from '../src/types/market.ts'
 
@@ -51,4 +51,13 @@ test('scan distinguishes unknown inputs from a fully evaluated zero match', asyn
   const weeklyScan = { ...defaultScan, period: '1w' as const }
   assert.deepEqual(missingScanInputs({ ...row, weekly: 'unavailable' }, weeklyScan), ['周线方向'])
   assert.equal(scanBoardRows([{ ...row, weekly: 'unavailable' }], weeklyScan).length, 0)
+})
+
+test('research failures distinguish historical price quality from mapping and transport errors', () => {
+  const failure = (status: number, code: string) => ({ response: { status, data: { detail: { code } } } })
+  assert.equal(researchFailureLabel(owner, failure(409, 'PRICE_UNAVAILABLE')), 'AG2702 部分历史价格不可用，无法更新指标')
+  assert.equal(researchFailureLabel(owner, new Error('STALE_MAPPING')), 'AG2702 合约或日期待核验')
+  assert.equal(researchFailureLabel(owner, failure(500, 'PRICE_UNAVAILABLE')), 'AG2702 指标读取失败')
+  assert.equal(researchFailureLabel(owner, failure(409, 'INTERNAL')), 'AG2702 指标读取失败')
+  assert.equal(researchFailureLabel(owner, null), 'AG2702 指标读取失败')
 })

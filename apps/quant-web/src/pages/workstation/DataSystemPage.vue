@@ -8,7 +8,7 @@ import DataSystemMaintenance from '@/components/workstation/DataSystemMaintenanc
 import { readWorkstationHealth } from '@/api/runtime'
 import { readStrategies } from '@/api/strategyCenter'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
-import { listedService } from '@/utils/operationsProgress'
+import { isAppService, listedService, tableService } from '@/utils/operationsProgress'
 import { systemOperationsVersion, componentRows, healthLabel, marketGapGroups, needsAttention } from '@/utils/workstationHealth'
 import { marketCenterVersion } from '@/utils/workstationRoutes'
 import { workstationUiVersion } from '@/utils/workstationNavigation'
@@ -75,8 +75,7 @@ const services = computed(() => {
   })
 })
 const runtimeRows = computed(() => services.value.filter(row => listedService(row.id)))
-const isAppService = (id: string) => id === 'api' || id === 'web'
-const tableRows = computed(() => runtimeRows.value.filter(row => !isAppService(row.id)))
+const tableRows = computed(() => services.value.filter(row => tableService(row.id)))
 const attentionRows = computed(() => runtimeRows.value.filter(row => needsAttention(row.identity?.status)
   || (row.business && needsAttention(row.business))
   || (isAppService(row.id) && row.identity?.status !== 'disabled'

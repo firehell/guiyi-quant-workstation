@@ -160,6 +160,18 @@ export function verifiedBoardOwners(owners: DominantContractItem[]) {
 }
 
 /** A physical series is eligible only for the verified rank-one owner and mapping day. */
+export function researchFailureLabel(owner: DominantContractItem, error: unknown): string {
+  const contract = owner.actual_contract.toUpperCase()
+  const response = (error as { response?: { status?: number; data?: { detail?: { code?: string } } } })?.response
+  if (response?.status === 409 && response.data?.detail?.code === 'PRICE_UNAVAILABLE') {
+    return `${contract} 部分历史价格不可用，无法更新指标`
+  }
+  if (error instanceof Error && ['STALE_MAPPING', 'RESEARCH_OWNER_OR_DAY_UNVERIFIED'].includes(error.message)) {
+    return `${contract} 合约或日期待核验`
+  }
+  return `${contract} 指标读取失败`
+}
+
 export function researchBoardItem(owner: DominantContractItem, result: ProductResearchResponse): ResearchRow {
   const symbol = owner.product.toLowerCase(), contract = owner.actual_contract.toUpperCase()
   const last = result.recent_daily.at(-1), previous = result.recent_daily.at(-2)
