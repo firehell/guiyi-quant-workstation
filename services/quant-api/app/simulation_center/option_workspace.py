@@ -151,8 +151,12 @@ def read_stream(root, product, now):
 
 
 def read_options():
-    # A release checkout can explicitly point at the same isolated research output.
-    output = Path(os.environ.get("GUIYI_OPTION_STUDY_ROOT", PROJECT_ROOT / "output"))
+    configured = os.environ.get("GUIYI_OPTION_STUDY_ROOT")
+    output = Path(configured) if configured is not None else PROJECT_ROOT / "output"
+    if configured is None and PROJECT_ROOT.parent.name.startswith("release-v"):
+        from app.runtime_repository import repository_common_dir
+
+        output = repository_common_dir(PROJECT_ROOT).parent / "output"
     check(output.is_absolute() and output.resolve() == output, "ROOT")
     root = output / "oeb-watch-20261220"
     stable = output / "oeb-stable-20261220"
