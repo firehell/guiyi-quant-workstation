@@ -11,6 +11,7 @@ import { physicalContract } from '@/utils/workstationAccounts'
 import { workstationChartLink } from '@/utils/workstationRoutes'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { returnCurveLayout } from '@/utils/returnCurveLayout'
+import OptionPaperWorkspace from './OptionPaperWorkspace.vue'
 import HtdyPaperWorkspace from './HtdyPaperWorkspace.vue'
 import './simulationWorkspace.css'
 
@@ -41,7 +42,8 @@ const router = useRouter()
 const view = computed(() => route.query.view === 'records' ? 'positions'
   : tabs.find(([key]) => key === route.query.view)?.[0] ?? 'overview')
 const account = computed(() => typeof route.query.account === 'string' ? route.query.account : undefined)
-const paper = computed(() => route.query.source === 'htdy-paper')
+const options = computed(() => route.query.source === 'option-paper')
+const paper = computed(() => options.value || route.query.source === 'htdy-paper')
 const sharedView = computed(() => ['positions', 'fills', 'performance'].includes(view.value) ? view.value : undefined)
 const days = computed<SimulationDays>(() => route.query.days === '5' ? 5 : 20)
 const refresh = ref(0)
@@ -274,11 +276,14 @@ onScopeDispose(() => evidenceRequest?.abort())
       <nav class="sim-segments" aria-label="模拟来源">
         <RouterLink :to="{ query: { view: sharedView } }" :aria-current="!paper ? 'page' : undefined">SimNow</RouterLink>
         <RouterLink :to="{ query: { source: 'htdy-paper', account: 'FOUR644', view: sharedView } }"
-          :aria-current="paper ? 'page' : undefined">本地 Paper</RouterLink>
+          :aria-current="paper && !options ? 'page' : undefined">本地 Paper</RouterLink>
+        <RouterLink :to="{ query: { source: 'option-paper' } }"
+          :aria-current="options ? 'page' : undefined">期权买方</RouterLink>
       </nav>
     </header>
 
-    <HtdyPaperWorkspace v-if="paper" :view="route.query.view === 'comparison' ? 'comparison' : sharedView ?? 'overview'" />
+    <OptionPaperWorkspace v-if="options" />
+    <HtdyPaperWorkspace v-else-if="paper" :view="route.query.view === 'comparison' ? 'comparison' : sharedView ?? 'overview'" />
     <template v-else>
     <nav class="sim-tabs" aria-label="模拟交易中心导航">
       <RouterLink v-for="[key, label] in tabs" :key="key"

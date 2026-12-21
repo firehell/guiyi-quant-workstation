@@ -20,10 +20,10 @@ from app.market_data.option_observation import (
 )
 from app.simulation_center.option_controls import POLICY, close_checks, examine
 from app.simulation_center.option_paper import ACCOUNTS, commit
+from app.simulation_center.option_workspace import LOCK, START, verified_accounts
 
 from scripts.research import oeb_plus
 
-LOCK = "ebf24b97032f749e6da732eefb1edbe7269329045f586d2644a4bc247011af9f"
 ROOT = Path(__file__).resolve().parents[1] / "output" / "oeb-watch-20261220"
 
 
@@ -126,7 +126,6 @@ def public_error(exc):
 
 
 FORWARD = ROOT.parent / "oeb-stable-20261220" / "前瞻"
-START = "2026-12-20T17:29:27+08:00"
 
 
 def validated_frame(path, source):
@@ -404,44 +403,9 @@ def controls_close(ledger):
 
 
 def matched(state):
-    from app.simulation_center.option_paper import replay, summaries
-    from guiyi_quant.htdy_paper.journal import inspect, journal
-
     try:
-        dst = ROOT / "模拟账户"
-        with journal(dst / "ledger.sqlite", readonly=True) as db:
-            report = json.loads((dst / "账户.json").read_bytes())
-            profile = report["identity"]
-            if not (
-                profile["lock"] == state["lock"] == LOCK
-                and profile["mode"] == state["mode"] == "实测"
-                and profile["start"] == state["start"] == START
-                and report["through"] == state["through"]
-            ):
-                return False
-            rows, sha = inspect(db, profile)
-            if sha != report["sha"] or [k for k, _ in rows[1:]] != state["days"]:
-                return False
-            actual = summaries(replay(profile, rows), rows[-1][1].get("marks", {}))
-            for k, a in actual.items():
-                ref = state["accounts"][k]
-                if any(
-                    report["accounts"][k][name] != value for name, value in a.items()
-                ):
-                    return False
-                if (
-                    D(a["equity"]),
-                    D(a["realized"]),
-                    a["closed_groups"],
-                    a["fills"],
-                ) != (
-                    D(ref["权益"]),
-                    D(ref["平仓净额"]),
-                    ref["完整组"],
-                    len(ref["成交"]),
-                ):
-                    return False
-            return True
+        verified_accounts(ROOT, state)
+        return True
     except Exception:
         return False
 

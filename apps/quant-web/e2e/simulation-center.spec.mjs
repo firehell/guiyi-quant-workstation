@@ -395,3 +395,34 @@ test('FOUR644 selects fixed checkpoints, lists missing evidence and drills into 
   await expect(page.getByLabel('只看有差异')).not.toBeChecked()
   await expect(page.locator('#four-day')).toContainText(missing)
 })
+
+test('option buyer uses an isolated read-only ledger and clears failed readback', async ({ page }) => {
+  let blocked = false
+  let cabinet = 0
+  await page.route('**/api/v1/simulations**', route => {
+    if (!route.request().url().endsWith('/option-paper')) {
+      cabinet++
+      return route.abort()
+    }
+    if (blocked) return route.fulfill({ status: 503, json: {} })
+    return route.fulfill({ json: {
+      source: 'OEB10_PAPER', auto_order: false, broker_enabled: false, start: '2026-12-20T17:29:27+08:00',
+      through: null, days: 0, sha: '1'.repeat(64), intraday: null, streams: [{ product: 'p', status: 'NOT_STARTED' }],
+      accounts: ['A1','A2','B1','B2','C1','C2','AG1','AG2'].map(key => ({
+        key, cash: '100000', premium: '0', equity: '100000', realized: '0', fees: '0', slippage: '0',
+        intraday_drawdown_pct: '0', closed_groups: 0, positions: {}, recent: [], alerts: [], orders: 0, fills: 0,
+      })),
+    } })
+  })
+  await page.goto('/simulations?source=option-paper')
+  await expect(page.getByText(/等待首个日结/)).toBeVisible()
+  const table = page.getByRole('region', { name: '期权账户对照' })
+  await expect(table.locator('tbody tr')).toHaveCount(8)
+  await table.getByRole('button', { name: '白银 · 2 跳' }).click()
+  await expect(page.getByRole('heading', { name: /白银 · 2 跳/ })).toBeVisible()
+  blocked = true
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(page.getByText(/期权前瞻账本未能核验/)).toBeVisible()
+  await expect(table).toHaveCount(0)
+  expect(cabinet).toBe(0)
+})

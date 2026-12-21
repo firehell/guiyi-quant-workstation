@@ -41,6 +41,18 @@ def workstation(account: Alias = None, before: Cursor = None, days: Literal["5",
         raise HTTPException(503, detail={"code": "SIMULATION_READ_UNAVAILABLE"}) from None
 
 
+@router.get("/option-paper")
+def option_accounts():
+    from app.simulation_center.option_workspace import read_options
+
+    try:
+        return {"version": SIMULATION_CENTER_VERSION, **read_options()}
+    except FileNotFoundError:
+        raise HTTPException(404, detail={"code": "OPTION_PAPER_NOT_FOUND"}) from None
+    except (OSError, sqlite3.Error, ArithmeticError, ValueError, TypeError, LookupError, AttributeError):
+        raise HTTPException(503, detail={"code": "OPTION_PAPER_UNVERIFIED"}) from None
+
+
 @router.get("/htdy-paper/FOUR644/comparison")
 def four_comparison():
     try:
