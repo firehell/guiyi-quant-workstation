@@ -60,6 +60,7 @@ def prepare(key, account, prior, report, plan, filters, day, observed):
             and f["交易日"] == day
             and c == f["期权"]
             and SYMBOL.fullmatch(c)
+            and D(x["strike"]) == int(D(x["strike"]))
             and c == x["u"] + x["cp"] + str(int(D(x["strike"])))
             and x["u"][:-4].lower() == p
             and x["candidate"] == f["候选"],
@@ -69,6 +70,10 @@ def prepare(key, account, prior, report, plan, filters, day, observed):
         check(low <= (local(x["expiry"]) - local(day)).days <= high, "WINDOW")
         gap = f.get("连续休市小时")
         blocked = set(report["hold_new"])
+        # The 15-minute account projection does not observe intermediate exits.
+        # A close can change cash and trigger loss scaling before the order.
+        if any(z["余"] for z in account["逐笔"]) or D(report["premium_at_risk"]) != 0:
+            blocked.add("POSITION_RECHECK_REQUIRED")
         if p != "ag":
             if (
                 gap is None

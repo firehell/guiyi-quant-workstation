@@ -77,3 +77,62 @@ def test_ack_required():
     assert health(state, AT, DAY, [C]) == "SUBSCRIBED"
     assert health(state, AT + timedelta(seconds=11), DAY, [C]) == "STREAM_TIMEOUT"
     assert health(state, AT, DAY, [C, "AG2701P10500"]) == "SUBSCRIPTION_PENDING"
+
+
+def test_collector_reconnects_without_inheriting_quotes(tmp_path, monkeypatch):
+    from scripts import option_forward, option_stream
+
+    folder = tmp_path / "订阅/ag"
+    monkeypatch.setattr(option_stream, "ROOT", tmp_path)
+    monkeypatch.setattr(option_stream, "DIR", folder.parent)
+    monkeypatch.setattr(option_forward, "ROOT", tmp_path)
+    now = [AT]
+    monkeypatch.setattr(
+        option_stream, "datetime", SimpleNamespace(now=lambda _: now[0])
+    )
+    monkeypatch.setattr(
+        option_stream,
+        "time",
+        SimpleNamespace(monotonic=lambda: now[0].timestamp(), sleep=lambda _: None),
+    )
+    req = dict(
+        SCOPE, lock=option_forward.LOCK, until=(AT + timedelta(seconds=10)).isoformat()
+    )
+    option_forward.save(folder / "request.json", req)
+    events = iter([MSG, ConnectionError(), None])
+    closed = []
+
+    class Socket:
+        def __init__(self):
+            self._client = self
+            self.ack = False
+
+        def subscribe(self, expected):
+            self.ack = True
+
+        def close(self):
+            closed.append(True)
+
+        def recv(self, timeout):
+            if self.ack:
+                self.ack = False
+                return json.dumps(
+                    dict(action="subscribe_reply", subscribed=["tick_" + C])
+                )
+            now[0] += timedelta(seconds=1)
+            e = next(events, None)
+            if isinstance(e, Exception):
+                raise e
+            if e is None:
+                raise TimeoutError()
+            return json.dumps(e)
+
+    monkeypatch.setattr(option_stream, "provider", lambda: None)
+    monkeypatch.setattr(option_stream, "create_minute_client", lambda _: Socket())
+    option_stream.run("ag")
+    r = option_stream.read(folder / "status.json")
+    assert r["status"] == "ENDED" and r["quotes"] == {} and len(closed) == 2
+    assert sorted(len(p.read_text().splitlines()) for p in folder.glob("*.jsonl")) == [
+        1,
+        2,
+    ]

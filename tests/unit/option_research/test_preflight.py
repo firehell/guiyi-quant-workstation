@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 from decimal import Decimal as D
 import json
+import os
 import pytest
 from app.market_data.option_observation import TZ
 from app.simulation_center.option_preflight import loss_count, preflight, prepare
@@ -138,6 +139,12 @@ def test_observe_before_entry_readback_and_no_overwrite(tmp_path, monkeypatch):
     assert not forward.stage_checks(state, *args)
     batch = json.loads((tmp_path / "执行核验/待核.json").read_bytes())
     stream = dict(confirmed=[C], day=DAY, generation="g", quotes={C: QUOTE})
+    pending = tmp_path / "执行核验/待核.json"
+    pending.write_text(json.dumps(dict(batch, items=[])))
+    forward.check_due(batch, stream, ENTRY)
+    assert not forward.decision_path("A1", C, X["entry"]).exists()
+    pending.write_text(json.dumps(batch))
+    os.utime(pending, (OBS.timestamp(), OBS.timestamp()))
     forward.check_due(batch, stream, ENTRY)
     path = forward.decision_path("A1", C, X["entry"])
     old = path.read_bytes()
@@ -148,3 +155,15 @@ def test_observe_before_entry_readback_and_no_overwrite(tmp_path, monkeypatch):
         state, args[0], ENTRY + timedelta(seconds=63), *args[2:]
     )
     assert args[-1]["A1"]["checks"]["P3"] == args[-1]["A1"]["checks"]["P4"]
+
+
+def test_old_position_never_passes_on_a_stale_balance():
+    a = dict(
+        逐笔=[dict(编号="old", 组="old", 手数=1, 余=1)],
+        成交=[[DAY, "", "old", "B", 1, "1500"]],
+    )
+    (item,) = prepare(
+        "A1", a, "100000", dict(RISK, premium_at_risk="1500"), PLAN, FILTERS, DAY, OBS
+    )
+    r = preflight(item, QUOTE, ENTRY, halted=False, reconciled=True)
+    assert r["blocks"] == ["POSITION_RECHECK_REQUIRED"] and r["checked_lots"] == 0

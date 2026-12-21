@@ -83,14 +83,34 @@ def verified_accounts(root, state):
 
 def read_stream(root, product, now):
     path = root / "订阅" / product / "status.json"
-    if not path.exists():
+    request = path.with_name("request.json")
+    if not request.exists() and not path.exists():
         return dict(product=product, status="NOT_STARTED")
+    expected = load(request)
+    check(
+        expected["lock"] == LOCK
+        and expected["symbols"]
+        and all(c.startswith(product.upper()) for c in expected["symbols"]),
+        "REQUEST",
+    )
+    if not path.exists():
+        return dict(product=product, status="NO_STREAM")
     s = load(path)
     check(
         s["lock"] == LOCK and all(c.startswith(product.upper()) for c in s["symbols"]),
         "STREAM",
     )
-    status = health(s, now, s["day"], s["symbols"])
+    status = health(s, now, expected["day"], expected["symbols"])
+    if local(now) >= local(expected["until"]) and local(now) < local(expected["end"]):
+        status = "LEASE_EXPIRED"
+    elif status == "SUBSCRIBED" and (
+        s["start"] != expected["start"]
+        or s["end"] != expected["end"]
+        or set(s["confirmed"]) != set(expected["symbols"])
+    ):
+        status = "SUBSCRIPTION_PENDING"
+    if status == "SUBSCRIBED" and s.get("check_error"):
+        status = "CHECK_UNVERIFIED"
     books = []
     for symbol in s["confirmed"]:
         q = s["quotes"].get(symbol)

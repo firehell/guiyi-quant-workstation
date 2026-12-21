@@ -27,6 +27,8 @@ const names: Record<string, string> = { ma: '甲醇', p: '棕榈油', ag: '白�
 const labels: Record<string, string> = {
   NOT_STARTED: '暂无订阅记录', WAITING: '等首笔报价', SUBSCRIBED: '已确认订阅', CONNECTING: '连接中',
   UNVERIFIED: '待核验', OUT_OF_SESSION: '已休市', STREAM_TIMEOUT: '心跳超时', STALE: '报价过期',
+  NO_STREAM: '未接入订阅', LEASE_EXPIRED: '未按时续订', SUBSCRIPTION_PENDING: '等待合约确认',
+  POSITION_RECHECK_REQUIRED: '旧仓变化需重新对账', LATE_INTENT: '核验请求迟到',
   NO_TIMELY_CHECK: '未取得委托时点核验', NO_STREAM_BOOK: '未收到订阅盘口', INSUFFICIENT_ASK_DEPTH: '卖一深度不足',
   SHARED_RESERVATION_REQUIRED: '多合约预算待核', TIME_INVALID: '核验超时', NOT_VISIBLE_BEFORE_ENTRY: '委托前不可见',
   NOT_DUE: '尚未到委托时点', ALREADY_HANDLED: '已处理', WINDOW_ELAPSED: '委托已过期', NOT_ADMITTED: '未获准入',

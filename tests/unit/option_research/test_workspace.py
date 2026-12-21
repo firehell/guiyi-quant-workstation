@@ -82,3 +82,34 @@ def test_invalid(view, kind):
     assert r.status_code == 503 and r.json() == {
         "detail": {"code": "OPTION_PAPER_UNVERIFIED"}
     }
+
+
+def test_replaced_lease_does_not_validate_previous_subscription(tmp_path):
+    from datetime import datetime
+    from app.market_data.option_stream import PROFILE
+
+    root = tmp_path / "订阅/ma"
+    root.mkdir(parents=True)
+    req = dict(
+        lock=ws.LOCK,
+        profile=PROFILE,
+        day="2026-12-29",
+        start="2026-12-28T21:00:00",
+        end="2026-12-28T23:00:00",
+        until="2026-12-28T21:20:00",
+        symbols=["MA2702P3350"],
+    )
+    state = dict(
+        req,
+        status="SUBSCRIBED",
+        confirmed=req["symbols"],
+        updated_at="2026-12-28T21:16:00",
+        quotes={},
+        count=0,
+    )
+    (root / "status.json").write_text(json.dumps(state))
+    (root / "request.json").write_text(json.dumps(dict(req, symbols=["MA2702P3300"])))
+    assert (
+        ws.read_stream(tmp_path, "ma", datetime(2026, 12, 28, 21, 16))["status"]
+        == "SUBSCRIPTION_PENDING"
+    )

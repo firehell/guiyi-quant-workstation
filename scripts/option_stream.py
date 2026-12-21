@@ -67,6 +67,25 @@ def lease(product, now, day, start, end, codes):
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            if state == "SUBSCRIBED":
+                if status.get("check_error"):
+                    return "CHECK_UNVERIFIED"
+                books = status["quotes"]
+                return dict(
+                    status=state,
+                    count=status["count"],
+                    books={
+                        c: "WAITING"
+                        if c not in books
+                        else "STALE"
+                        if (
+                            local(datetime.now(TZ)) - local(books[c]["exchange_at"])
+                        ).total_seconds()
+                        > 60
+                        else books[c]["status"]
+                        for c in codes
+                    },
+                )
             return state
     subprocess.Popen(
         [sys.executable, "-B", "-m", "scripts.option_stream", product],
@@ -78,7 +97,11 @@ def lease(product, now, day, start, end, codes):
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    return "CONNECTING" if state in ("NO_STREAM", "OUT_OF_SESSION") else state
+    return (
+        "CONNECTING"
+        if state in ("NO_STREAM", "OUT_OF_SESSION", "SUBSCRIBED", "ENDED")
+        else state
+    )
 
 
 def refresh(v, ww, state, plan, active):
@@ -200,7 +223,7 @@ def collect(folder, product):
                 path = folder / (generation + ".jsonl")
                 last = time.monotonic()
                 watch = ROOT / "执行核验" / "待核.json"
-                batch = None
+                completed_batch = None
                 with path.open("x") as log:
                     os.fchmod(log.fileno(), 0o600)
                     print(json.dumps(state), file=log, flush=True)
@@ -212,18 +235,26 @@ def collect(folder, product):
                         received = datetime.now(TZ)
                         if local(received) >= local(scope["until"]):
                             break
-                        if batch and any(
-                            local(x["entry"]) <= local(received) for x in batch["items"]
-                        ):
+                        # Re-read at the decision boundary, including cancellations. A
+                        # replacement written after entry must not revive an older request.
+                        if watch.exists() and watch.resolve() == watch:
                             try:
-                                check_due(batch, state, received)
+                                version = watch.stat().st_mtime_ns
+                                if completed_batch != version:
+                                    batch = json.loads(watch.read_bytes())
+                                    due = [
+                                        local(x["entry"]) <= local(received)
+                                        for x in batch["items"]
+                                    ]
+                                    if any(due):
+                                        latest = read(folder / "request.json")
+                                        if dict(latest, until=scope["until"]) != scope:
+                                            break
+                                        check_due(batch, state, received)
+                                    if all(due):
+                                        completed_batch = version
                             except Exception as exc:
                                 state["check_error"] = public_error(exc)
-                            batch["items"] = [
-                                x
-                                for x in batch["items"]
-                                if local(x["entry"]) > local(received)
-                            ]
                         if msg is not None:
                             c = msg["order_book_id"]
                             row = decode(msg, scope, received, previous.get(c))
@@ -232,16 +263,6 @@ def collect(folder, product):
                                 state["count"] += 1
                                 print(json.dumps(row), file=log, flush=True)
                         if time.monotonic() - last >= 1:
-                            if watch.exists() and watch.resolve() == watch:
-                                try:
-                                    loaded = json.loads(watch.read_bytes())
-                                    if (
-                                        not batch
-                                        or batch["created"] != loaded["created"]
-                                    ):
-                                        batch = loaded
-                                except Exception as exc:
-                                    state["check_error"] = public_error(exc)
                             updated = read(folder / "request.json")
                             if dict(updated, until=scope["until"]) != scope:
                                 break

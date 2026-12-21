@@ -571,6 +571,12 @@ def check_due(batch, stream, now):
     from app.simulation_center.option_preflight import VERSION, preflight
 
     check(batch["lock"] == LOCK and batch["version"] == VERSION, "CHECK_VERSION")
+    pending = ROOT / "执行核验" / "待核.json"
+    check(pending.resolve() == pending, "CHECK_PATH")
+    with pending.open("rb") as f:
+        if json.load(f) != batch:
+            return
+        persisted = datetime.fromtimestamp(os.fstat(f.fileno()).st_mtime, TZ)
     if batch["day"] != stream["day"]:
         return
     ready = None
@@ -587,7 +593,11 @@ def check_due(batch, stream, now):
             )
             ready = state["through"] == batch["through"] and matched(state)
         quote = stream["quotes"].get(c)
+        if local(persisted) >= local(item["entry"]):
+            item = dict(item, blocks=[*item["blocks"], "LATE_INTENT"])
         result = preflight(item, quote, now, halted=halted(), reconciled=ready)
+        if json.loads(pending.read_bytes()) != batch:
+            return
         save(
             path,
             dict(
