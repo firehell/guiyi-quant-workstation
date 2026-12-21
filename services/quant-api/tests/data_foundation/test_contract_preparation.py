@@ -564,12 +564,23 @@ def test_eb_daily_retains_exact_unresolved_attempt_only(monkeypatch):
             "attempts": 1, "reserved_bars": 203, "history": [{"reserved_requests": 11}]}
     digest = retention.reservation_digest(identity, "1d", unit)
     assert retention.EB2702_DAILY in retention.RETAINED_RESERVATIONS
+    from datetime import UTC, datetime, timedelta
+    reviewed = datetime.now(UTC) - timedelta(minutes=30)
+    monkeypatch.setattr(retention, "EB2702_DAILY", digest)
+    monkeypatch.setattr(retention, "EB2702_REVIEWED_AT", reviewed)
     monkeypatch.setattr(retention, "RETAINED_RESERVATIONS", frozenset({digest}))
     state = {"binding_id": retention.RETAINED_BINDING_ID,
              "requests": {key: {"identity": identity, "units": {"1d": unit}}}}
-    assert retention.retained_reservations(state) == {(key, "1d")}
+    with pytest.raises(ValueError):
+        retention.retained_reservations(state)
+    for minutes in (0, 15):
+        unit["checked_at"] = (reviewed + timedelta(minutes=minutes)).isoformat()
+        assert retention.retained_reservations(state) == {(key, "1d")}
     for change in ({"attempts": 2}, {"status": "READY"}, {"history": []},
-                   {"reserved_bars": 0}, {"reason": "other"}):
+                   {"reserved_bars": 0}, {"reason": "other"}, {"missing_bars": 203},
+                   {"checked_at": (reviewed - timedelta(seconds=1)).isoformat()},
+                   {"checked_at": (reviewed + timedelta(days=1)).isoformat()},
+                   {"checked_at": reviewed.replace(tzinfo=None).isoformat()}):
         state["requests"][key]["units"]["1d"] = unit | change
         with pytest.raises(ValueError):
             retention.retained_reservations(state)
