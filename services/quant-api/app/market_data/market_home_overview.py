@@ -183,9 +183,7 @@ class MarketHomeOverviewService:
             )
             checked_daily = daily
             daily = _through_target(daily, target_as_of)
-            if gaps:
-                boundary = max(gap.bar_end for gap in gaps)
-                daily = tuple(bar for bar in daily if bar.bar_end > boundary)
+            daily = after_interruption(daily, gaps)
             if not daily:
                 unavailable_count += 1
                 continue
@@ -210,10 +208,7 @@ class MarketHomeOverviewService:
                 cached = _METRIC_CACHE.get(metric_key, ("metrics",))
                 if cached is not None:
                     return cast(ResearchMetrics, cached)
-                weekly_input = weekly
-                if weekly_gaps:
-                    boundary = max(gap.bar_end for gap in weekly_gaps)
-                    weekly_input = tuple(bar for bar in weekly if bar.bar_end > boundary)
+                weekly_input = after_interruption(weekly, weekly_gaps)
                 value = calculate_research_metrics(() if history_missing else daily, weekly_input)
                 _METRIC_CACHE.put(metric_key, ("metrics",), value)
                 return value
@@ -221,17 +216,9 @@ class MarketHomeOverviewService:
             metrics = _METRIC_CACHE.calculations.execute(
                 metric_key, lambda _cancelled: calculate(),
             )
-            quality_reasons = weekly_reasons
-            if weekly_gaps:
-                quality_reasons += ("weekly_price_interrupted",)
-                if metrics.weekly_trend == "unavailable":
-                    quality_reasons += ("weekly_rewarming",)
-            if history_missing:
-                quality_reasons += ("daily_history_unavailable",)
-            if gaps:
-                quality_reasons += ("daily_price_interrupted",)
-                if metrics.daily_trend == "unavailable":
-                    quality_reasons += ("daily_rewarming",)
+            quality_reasons = home_quality_reasons(
+                metrics, bool(gaps), bool(weekly_gaps), weekly_reasons, history_missing,
+            )
             dominant = dominants[symbol]
             taxonomy = self._taxonomy[symbol]
             items.append(
@@ -398,6 +385,33 @@ def _query_weekly_through_target(
         tuple(gap for gap in gaps if gap.bar_end in selected),
         (),
     )
+
+
+def after_interruption(
+    bars: tuple[CanonicalBar, ...], gaps: tuple[SourceQualityFact | WeeklySourceInterruption, ...],
+) -> tuple[CanonicalBar, ...]:
+    if not gaps:
+        return bars
+    boundary = max(gap.bar_end for gap in gaps)
+    return tuple(bar for bar in bars if bar.bar_end > boundary)
+
+
+def home_quality_reasons(
+    metrics: ResearchMetrics, daily_interrupted: bool, weekly_interrupted: bool,
+    weekly_reasons: tuple[str, ...], history_missing: bool = False,
+) -> tuple[str, ...]:
+    quality_reasons = weekly_reasons
+    if weekly_interrupted:
+        quality_reasons += ("weekly_price_interrupted",)
+        if metrics.weekly_trend == "unavailable":
+            quality_reasons += ("weekly_rewarming",)
+    if history_missing:
+        quality_reasons += ("daily_history_unavailable",)
+    if daily_interrupted:
+        quality_reasons += ("daily_price_interrupted",)
+        if metrics.daily_trend == "unavailable":
+            quality_reasons += ("daily_rewarming",)
+    return quality_reasons
 
 
 def _reason_codes(metrics) -> tuple[str, ...]:

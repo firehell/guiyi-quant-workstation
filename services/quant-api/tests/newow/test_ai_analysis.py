@@ -118,8 +118,10 @@ def test_integrity_failure_does_not_degrade_to_a_recommendation():
 
 def test_endpoint_rejects_unknown_duplicate_future_naive_and_hourly_inputs(monkeypatch):
     from app.api import market_newow
-    from app.main import app
+    from fastapi import FastAPI
     from app.db.session import get_db
+    app = FastAPI()
+    app.include_router(market_newow.router)
     app.dependency_overrides[get_db] = lambda: object()
     monkeypatch.setattr(market_newow, "_build_snapshot_inputs", lambda *args: pytest.fail("invalid query must not read data"))
     try:
@@ -179,13 +181,15 @@ def test_public_source_six_combo_score_oracle(case):
 
 @pytest.mark.parametrize('cutoff', ['2026-10-08T07:00:00Z', '2026-09-11T07:00:00Z'])
 def test_formal_gap_endpoint_uses_exact_requested_canonical_cutoff(monkeypatch, cutoff):
-    from app.main import app
+    from fastapi import FastAPI
     from app.db.session import get_db
     from app.market_data.newow import ai_analysis
     captured = []
     from guiyi_quant.newow.reference_pricing import GAP_FILL_PRICE_POLICY
     from app.api import market_newow
 
+    app = FastAPI()
+    app.include_router(market_newow.router)
     monkeypatch.setattr(market_newow, 'FORMAL_HISTORICAL_REFERENCE_PRICE_POLICY', GAP_FILL_PRICE_POLICY)
 
     def analyze(product, as_of, *args, include_four_step, reference_price_policy):
@@ -222,3 +226,37 @@ def test_gap_fill_six_combo_trend_matches_public_detail_3511():
     for unavailable_open in (None, Decimal(0), Decimal("NaN")):
         missing = [(*row[:3], unavailable_open) for row in rows]
         assert estimate_segments([missing], "trend", gap_fill=True) == estimate_segments([rows], "trend")
+
+
+def test_gap_comparison_relabels_raw_reader_bars_after_quality_interruption(product_cases):
+    from guiyi_quant.newow.product_contracts import DataInterruption
+    from guiyi_quant.newow.reference_pricing import GAP_FILL_PRICE_POLICY
+    from guiyi_quant.newow.product_identity import InputQualityPolicy
+
+    rows = product_cases.primitive_input("trend", "1d").bars
+    valid = [b for b in rows if b.bar.observation_eligible and b.bar.trading_day >= date(2025, 9, 1)]
+    midpoint = valid[len(valid)//2].bar
+    gap = DataInterruption(product="rb", frequency=ProductFrequency.DAILY,
+        physical_contract=midpoint.physical_contract, segment_id=midpoint.segment_id,
+        trading_day=midpoint.trading_day, effective_at=midpoint.bar_end,
+        source_identity="market_data_service:price_unavailable:v1")
+    closed = []
+    def admit(period):
+        if period != "1d":
+            raise NewowProductReadError("NEWOW_COMPLETE_PERIOD_MISSING")
+    reader = SimpleNamespace(
+        resolve_performance_window=lambda *_: SimpleNamespace(actual_through=rows[-1].bar.trading_day),
+        load=lambda *_: SimpleNamespace(replay_bars=tuple(b for b in rows if b.bar != midpoint),
+            data_interruptions=(gap,), lifecycle_evidence=(), input_quality_policy=InputQualityPolicy.V1,
+            close=lambda: closed.append(True)))
+    result = analyze_product("rb", rows[-1].bar.bar_end, lambda *_: reader, lambda: False, admit,
+                             reference_price_policy=GAP_FILL_PRICE_POLICY, include_four_step=False)
+    assert closed == [True]
+    assert [c.summary.segment_count for c in result.combos if c.frequency == "1d"] == [2, 2]
+
+
+def test_comparison_before_public_start_is_missing_without_reading_future_input():
+    result = analyze_product("rb", datetime(2024, 5, 20, tzinfo=UTC),
+                             lambda *_: pytest.fail("no inputs at this cutoff"), lambda: False, lambda _: None)
+    assert len(result.combos) == 6 and all(c.summary is None and not c.is_best for c in result.combos)
+    assert result.four_step.summary is None

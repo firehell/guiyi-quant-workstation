@@ -333,7 +333,7 @@ def paper_api(tmp_path, monkeypatch):
         yield client, root
 
 
-def test_paper_api_does_not_create_or_repair_accounts(paper_api, monkeypatch):
+def test_paper_api_does_not_create_or_repair_accounts(paper_api):
     client, root = paper_api
     root = root.parent.with_name("htdy-four-forward") / "accounts"
     for group in ("A", "B", "B_SECTOR", "CAP30", "UNCAPPED", "unknown"):
@@ -343,10 +343,7 @@ def test_paper_api_does_not_create_or_repair_accounts(paper_api, monkeypatch):
     assert client.post("FOUR644").status_code == 405
     assert not root.parent.exists()
     root.parent.mkdir()
-    from app.simulation_center.htdy_forward_store import FOUR_PROFILE
-    monkeypatch.setattr(h, "PROFILE", FOUR_PROFILE)
-    monkeypatch.setattr(h, "GROUPS", ("FOUR644",))
-    h.setup(root, "a"*40)
+    h.setup(root, "a"*40, four=True)
     assert client.get("FOUR644").json()["valuation"] == "INITIAL"
     book = root / "FOUR644.sqlite"
     book.write_bytes(b"broken")
@@ -450,14 +447,13 @@ def test_original_profile_resumes_only_ab_and_preserves_archive(tmp_path, monkey
     monkeypatch.setattr(h, "utc", lambda: f.now)
     with monkeypatch.context() as old:
         old.setattr(store, "GROUPS", store.ORIGINAL_GROUPS)
-        old.setattr(h, "GROUPS", store.ORIGINAL_GROUPS)
         old.setattr(h, "PROFILE", store.ORIGINAL_PROFILE)
         original = h.setup(root)
         prior = h.Forward(root, f, f, lambda: f.now)
         f.event("zn", "5m")
         f.now = T + 5 * SEC
         prior.step()
-        assert prior.db.execute("SELECT count(*) FROM observations WHERE status='WAIT'").fetchone()[0] == 2
+        assert len(prior.waiting()) == 2
         prior.db.close()
     with pytest.raises(ValueError, match="INACTIVE_FORWARD_GROUP_PENDING"):
         h.Forward(root, f, f, lambda: f.now)
@@ -465,7 +461,6 @@ def test_original_profile_resumes_only_ab_and_preserves_archive(tmp_path, monkey
     f.now += ONE
     with monkeypatch.context() as old:
         old.setattr(store, "GROUPS", store.ORIGINAL_GROUPS)
-        old.setattr(h, "GROUPS", store.ORIGINAL_GROUPS)
         prior = h.Forward(root, f, f, lambda: f.now)
         prior.step()
         for i in (2, 3):
@@ -485,3 +480,9 @@ def test_original_profile_resumes_only_ab_and_preserves_archive(tmp_path, monkey
     assert after["active_groups"] == ["A", "B"] and after["day"]["settled"]
     assert after["accounts"]["B"]["fills"] == 1
     assert all(p.read_bytes() == raw for p, raw in saved.items())
+
+
+@pytest.mark.parametrize("cmd", ["shared-init", "shared-run"])
+def test_retired_shared_host_cannot_launch(cmd):
+    with pytest.raises(ValueError, match="SHARED_FORWARD_RETIRED"):
+        h.main(cmd)

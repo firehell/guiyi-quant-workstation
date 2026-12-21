@@ -72,3 +72,6 @@
 @media(max-width:1150px){.board-grid,.board-message-grid{grid-template-columns:minmax(0,1fr) 205px}.market-board th,.market-board td{padding:7px 6px}}
 @media(max-width:850px){.board-grid,.board-message-grid{grid-template-columns:1fr}.board-side{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}.board-scan-grid{grid-template-columns:1fr}.board-form{grid-template-columns:repeat(auto-fit,minmax(170px,1fr));align-items:end}}
 @media(max-width:560px){.market-board{padding:12px 8px}.board-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.board-metrics article{min-height:80px;padding:9px}.board-heading{align-items:flex-start}.board-heading h1{font-size:20px}.board-event{grid-template-columns:26px minmax(0,1fr) auto;gap:5px}.board-event .board-link{grid-column:2 / -1;justify-self:start}.board-toolbar input{max-width:145px}.board-heading button,.board-heading .board-button{flex-shrink:0}}
+
+.market-board .board-prices :is(th,td){padding-inline:6px}
+.board-prices .spot-date{color:var(--gy-status-warning)}

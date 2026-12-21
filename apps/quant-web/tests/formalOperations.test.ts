@@ -13,6 +13,12 @@ test('only develop operations routes go to the fixed formal origin', () => {
   equal(formalOperationsUrl('candidate-preview', 'system'), undefined)
 })
 
+test('only the explicit night repair preview stays in the local read-only API', () => {
+  equal(formalOperationsUrl('develop', 'system', '#quality', { night_repair: '1' }), undefined)
+  equal(formalOperationsUrl('develop', 'system', '#quality', { night_repair: '0' }), 'http://localhost:5173/system#quality')
+  equal(formalOperationsUrl('develop', 'system', '#runtime', { night_repair: '1' }), 'http://localhost:5173/system#runtime')
+})
+
 test('market gaps retain their coordinates and retired alert records stay out of operations', () => {
   const first = '2026-11-27T13:01:00Z'
   const second = '2026-11-30T01:01:00Z'

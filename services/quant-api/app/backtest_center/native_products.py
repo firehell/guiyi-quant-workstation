@@ -102,7 +102,9 @@ def registered_product(product: str) -> NativeProduct | None:
 def index_combination_admitted(product: str, strategy: str, frequency: str) -> bool:
     if product not in CFFEX_INDEX_PRODUCTS:
         return True
-    return strategy in {"newow_trend", "newow_oscillation"} and frequency in {"15m", "30m", "60m"}
+    return frequency in GUIDED_INTRADAY_PERIODS and strategy in {
+        "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
+    }
 
 
 PRODUCT_LABELS = {product: spec.label for product, spec in GUIDED_PRODUCTS.items()}

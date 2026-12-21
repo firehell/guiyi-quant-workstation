@@ -21,11 +21,13 @@ test('home and detail share one global market navigation and one product selecto
   assert.doesNotMatch(homeHeader, /market-home-view-products/)
 })
 
-test('detail groups the Newow options behind the reference view', () => {
+test('detail separates the workstation Newow view and backtest comparison from page references', () => {
   const source = read('../src/components/market/detail/MarketDetailViewNav.vue')
   const page = read('../src/pages/market/MarketDetailPage.vue')
   assert.match(source, /aria-label="分析选项"/)
-  assert.match(source, />牛哇参考<\/button>/)
+  assert.match(source, /@click="chooseNewowReference">\{\{ afterMarket \|\| marketFoundation \? '牛哇' : '牛哇参考' \}\}<\/button>/)
+  assert.match(source, /v-if="afterMarket \|\| marketFoundation"[^>]+@click="openAiAnalysis">回测比较<\/button>/)
+  assert.match(source, /v-else[^>]+@click="openAiAnalysis">页面比较<\/button>/)
   for (const label of ['趋势', '震荡', '双策略', '主升浪']) assert.match(source, new RegExp(`label: '${label}'`))
   assert.match(page, /<ContractStrip/)
   assert.equal((source.match(/<DetailChartToolbar/g) ?? []).length, 1)

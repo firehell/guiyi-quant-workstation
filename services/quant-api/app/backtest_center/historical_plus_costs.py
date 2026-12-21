@@ -13,6 +13,8 @@ from zlib import error as ZlibError
 from .errors import BacktestError
 from .native_products import registered_product
 
+INTRADAY_INDEX_SHA256 = "c099efd0bcadbf9439c23d2f641a393b38a51b19c3be85954ec0bfbfe81ee41a"
+INTRADAY_PROFILE = "newow_dce_cffex_intraday_202611_v1"
 COST_INDEX_SCHEMA = "newow_historical_settlement_terms_candidate_v1"
 COST_INDEX_SHA256 = "0d6f76f0b052a457873994ebb7027a1fc96d0e296e6c9613a3e046db297ec043"
 COMBINED_COST_INDEX_SHA256 = "178372a223c925ddcbdb4f1ba58e093f1a8b1286c69a330c47b9c2bf6338eb06"
@@ -70,7 +72,7 @@ def read_cost_slice(
         index_sha = sha256(index_data).hexdigest()
         trusted = ((CFFEX_COST_INDEX_SHA256, CFFEX_HOURLY_TREND_COST_INDEX_SHA256) if spec.exchange == "CFFEX"
                    else (COST_INDEX_SHA256, COMBINED_COST_INDEX_SHA256))
-        if index_sha not in trusted:
+        if index_sha not in (*trusted, INTRADAY_INDEX_SHA256):
             raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
         manifest = json.loads(index_data)
         if manifest["schema"] != COST_INDEX_SCHEMA or manifest["unresolved_settlement_fields"]:

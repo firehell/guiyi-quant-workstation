@@ -206,6 +206,7 @@ def _product_response(
                 }
                 for frame in value.replay.frames
             ],
+            "reduce_ends": _json_value(value.reduce_ends),
             "display_events": _json_value(value.display_events),
             "breakout_events": _json_value(value.breakout_events),
             "caution_events": _json_value(value.caution_events),
@@ -484,3 +485,19 @@ def _context_value(context) -> dict[str, object]:
         "recompute_mode": context.recompute_mode,
         "historical_database_knowledge_reconstructed": context.historical_database_knowledge_reconstructed,
     }
+
+
+def analysis_payload(product, as_of, result, pricing):
+    from guiyi_quant.newow.reference_pricing import GAP_FILL_PRICE_POLICY
+    from guiyi_quant.newow.ai_analysis import (
+        FUTURES_ADAPTER, GAP_FILL_PAGE_FORMULA, GAP_FILL_RANKING_SOURCE_SHA256, PAGE_FORMULA, PAGE_SOURCE_SHA256,
+    )
+
+    gap_fill = pricing == GAP_FILL_PRICE_POLICY
+    return {"schema_version": "newow_ai_analysis_v5" if gap_fill else "newow_ai_analysis_v3", "product": product,
+            "as_of": _json_value(as_of), "formula_version": GAP_FILL_PAGE_FORMULA if gap_fill else PAGE_FORMULA,
+            "futures_adapter_version": FUTURES_ADAPTER,
+            "page_source_sha256": GAP_FILL_RANKING_SOURCE_SHA256 if gap_fill else PAGE_SOURCE_SHA256,
+            "page_kernel_parity": True, "page_parity": False, "executable": False,
+            "combos": _json_value(result.combos),
+            "four_step": _json_value(result.four_step)}

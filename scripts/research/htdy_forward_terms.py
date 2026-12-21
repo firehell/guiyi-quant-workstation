@@ -1,4 +1,4 @@
-"""As-observed execution facts for the six local HTDY paper legs.
+"""As-observed execution facts for HTDY and the isolated HTDY + JM trial.
 
 The two metal legs use a price-capped limit order, as in htdy_portfolio_native.
 CZCE legs use market orders. No credentials, external orders or historical fee
@@ -37,7 +37,7 @@ from app.market_data.rqdata_adapter import RQDataClient, _records, _row_date
 from app.market_data.storage import CanonicalMonthlyStore
 from app.private_settings import load_private_execution_settings
 from app.runtime_handover import runtime_directory
-from guiyi_quant.htdy_paper import product, require
+from guiyi_quant.htdy_paper import FOUR_CAPS, product, require
 from guiyi_quant.htdy_paper.session import Terms
 from guiyi_quant.paper import FeeSchedule
 from scripts.research.subing_fact_capture import instrument_payload
@@ -50,6 +50,7 @@ from scripts.research.subing_model_facts import (
 
 VERSION = "htdy_forward_terms_v2"
 AS_OF = "htdy_local_minimum_czce_pending_v1"
+FOUR_AS_OF = "htdy_four644_czce_pending_v1"
 AS_OF_CONTRACTS = {"PK2703", "UR2703"}
 CONTROLS = ("OI2705", "TA2703")
 FEE_POLICY = "rqdata_observed_simulation_fee_v1"
@@ -67,6 +68,16 @@ MARGIN_START = 1835
 SETTLE_SLOTS = (1505, 1530, 1600, 1700, MARGIN_START, 1900, 2000, 2030)
 # 上期发〔2026〕242号，2026-07-06起。研究的限价腿不使用市价单的60手上限。
 SHFE_LIMIT = "https://www.shfe.com.cn/publicnotice/notice/202606/t20260618_832171.html"
+# 焦煤期货业务细则第十一条、大商所发〔2025〕311号和〔2024〕337号。
+# Per-order quantity, daily gross opening and order messages are different limits.
+JM_RULE = {
+    "order": "https://www.btqh.com/index.php?a=show&c=index&catid=26&id=17573&m=content",
+    "daily": "https://www.gjqh.com.cn/ws-2003417-c0002_54-cn/news_82782.shtml",
+    "messages": "https://jrqh.com.cn/detail/8635",
+    "maximum_per_order": 1000,
+    "daily_open": 2000,
+    "zero_fee_messages": 4000,
+}
 # 郑商所各品种期货业务细则第七条。以当日通用下限和指令下限中较高者开仓。
 CZCE_MARKET = {
     "oi": "https://www.czce.com.cn/cn/uploadfile/2024/02/07/20240207144928864.pdf",
@@ -171,6 +182,17 @@ def _bounds(c, day, values):
     if p in ("al", "zn"):
         require(minimum == 1 and upper is not None, "PAPER_LIMIT_ORDER_UNPROVEN")
         return 1, 500, SHFE_LIMIT
+    if p == "eb":
+        # Frozen local MarketOrder model, with the observed physical contract minimum.
+        require(day >= date(2026, 12, 21) and minimum <= 1000, "PAPER_EB_RULES_UNPROVEN")
+        return int(minimum), 1000, "htdy_four_eb_market_v1"
+    if p == "jm":
+        require(
+            day >= date(2026, 12, 21) and c not in ("JM2509", "JM2601")
+            and minimum == 1 and upper is not None,
+            "PAPER_JM_RULES_UNPROVEN",
+        )
+        return 1, JM_RULE["maximum_per_order"], JM_RULE.copy()
     # The provider's generic maximum may be absent or a daily quantity, not
     # the maximum size of a single CZCE market order.
     # This version reviewed the four initial CZCE contracts. Additional
@@ -217,6 +239,10 @@ def _terms(data, *, exit_only=False):
         type(data["opening_slots"]) is int and data["opening_slots"] > 0,
         "PAPER_OPENING_SLOTS_MISSING",
     )
+    if p == "jm":
+        # One submission and up to two cancellations per minute, including exits.
+        require(3 * data["opening_slots"] <= rule["zero_fee_messages"],
+                "PAPER_JM_REPORT_LIMIT_UNPROVEN")
     for key, field in zip(FIELDS[2:], FEE_KEYS, strict=True):
         prior = values[key]
         raw = snapshot["raw"][field]
@@ -228,12 +254,25 @@ def _terms(data, *, exit_only=False):
     if exit_only:
         # The order can only liquidate an existing physical lot.
         require(data.get("exit_only") is True, "PAPER_ROLL_SCOPE")
+    elif p == "jm":
+        # V5 admits one opening of exactly four lots per signal, at most
+        # one per physical minute. Keep an additional slot for a carried intent.
+        require(
+            4 * data["opening_slots"]
+            <= min(D(values["max_order_quantity"]), rule["daily_open"]),
+            "PAPER_DAILY_OPEN_LIMIT_INSUFFICIENT",
+        )
     elif values["max_order_quantity"] is not None:
         require(
             D(values["max_order_quantity"]) >= lo * data["opening_slots"],
             "PAPER_DAILY_OPEN_LIMIT_INSUFFICIENT",
         )
-    elif (data.get("opening_limit_evidence") or {}).get("source") == AS_OF:
+    elif p == "eb":
+        # An explicit null in the feed is the native study's EB scenario. It is
+        # not evidence of an unlimited exchange allowance or an absent field.
+        require("max_order_quantity" in values and data["opening_slots"] <= 10
+                and not data.get("opening_limit_evidence"), "PAPER_EB_RULES_UNPROVEN")
+    elif (data.get("opening_limit_evidence") or {}).get("source") in (AS_OF, FOUR_AS_OF):
         _verify_pending(data, lo)
     else:
         require(data.get("opening_limit_evidence"), "PAPER_DAILY_OPEN_LIMIT_MISSING")
@@ -263,7 +302,7 @@ def _terms(data, *, exit_only=False):
     known = datetime.fromisoformat(data["known"])
     require(datetime.fromisoformat(data["quote_at"]) <= known, "PAPER_QUOTE_CLOCK")
     policy = (data.get("opening_limit_evidence") or {}).get("source")
-    source = (AS_OF if policy == AS_OF else VERSION) + ":" + _digest(data)
+    source = (policy if policy in (AS_OF, FOUR_AS_OF) else VERSION) + ":" + _digest(data)
     parts = []
     for key in FIELDS[3:]:
         amount = D(values[key])
@@ -322,6 +361,33 @@ def _code(exc):
 def load_terms(root: Path, day: date, contract: str, now: datetime) -> Terms:
     try:
         return _terms(_load(root, day, contract, now, "trading"))
+    except Exception as exc:
+        raise ValueError(_code(exc)) from None
+
+
+def load_four_terms(root, day, contract, now):
+    """Bound total possible openings including a carried intent at the dynamic cap."""
+    data = _load(root, day, contract, now, "trading")
+    terms = _terms(data)
+    cap = FOUR_CAPS[product(contract)] if terms.minimum == 1 else terms.minimum
+    daily = data["parameters"]["max_order_quantity"]
+    if (data.get("opening_limit_evidence") or {}).get("source") in (AS_OF, FOUR_AS_OF):
+        require(data["opening_limit_evidence"]["source"] == FOUR_AS_OF
+                and cap * data["opening_slots"] <= 24, "PAPER_CZCE_PENDING_UNPROVEN")
+    if daily is not None:
+        require(D(daily) >= data["opening_slots"] * cap, "PAPER_DAILY_OPEN_LIMIT_INSUFFICIENT")
+    return terms
+
+
+def load_previous_settlement(root: Path, day: date, contract: str, now: datetime) -> D:
+    """Previous settlement on the same physical quote that proved today's limits."""
+    try:
+        data = _load(root, day, contract, now, "trading")
+        terms = _terms(data)
+        value = D(data["prev_settlement"])
+        require(value.is_finite() and terms.limit_down <= value <= terms.limit_up,
+                "PAPER_PREVIOUS_SETTLEMENT_INVALID")
+        return value
     except Exception as exc:
         raise ValueError(_code(exc)) from None
 
@@ -456,7 +522,7 @@ def _trading(client, c, day, windows, params, audit, observed, bounds_proof):
         "PAPER_FEE_CLOCK",
     )
     audit["observed_fees"] = observed
-    minutes = 5 if product(c) == "zn" else 60
+    minutes = {"zn": 5, "jm": 1}.get(product(c), 60)
     # One possible deferred opening plus each completed bucket including session tails.
     slots = 1 + sum(
         (int((w.end - w.start).total_seconds() // 60) + minutes - 1) // minutes
@@ -654,7 +720,7 @@ def _witness(record, contract, day, known):
 
 def _verify_pending(data, minimum):
     # A bounded local simulation, never a dated exchange assertion. One deferred
-    # opening plus at most one minimum-size entry per 60m bucket (including tails).
+    # opening plus one entry per bucket, at the account cap in the FOUR profile.
     proof = data["opening_limit_evidence"]
     day = date.fromisoformat(data["day"])
     previous = date.fromisoformat(proof["previous"])
@@ -757,7 +823,7 @@ def limit_check(root, day, contract, now):
         return "NO_TRADING_TERMS"
     data = _load(root, day, contract, now, "trading")
     _terms(data)
-    if (data.get("opening_limit_evidence") or {}).get("source") != AS_OF:
+    if (data.get("opening_limit_evidence") or {}).get("source") not in (AS_OF, FOUR_AS_OF):
         return "LIMIT_DIRECT"
     if not (folder / f"{contract}-dated_limit.json").exists():
         return "LIMIT_PENDING"
@@ -931,9 +997,10 @@ def attempts(root, day):
 
 
 def refresh(
-    root: Path, day: date, contracts: dict[str, str], now: datetime
+    root: Path, day: date, contracts: dict[str, str], now: datetime,
+    *, clocks: dict[str, list[datetime]] | None = None,
 ) -> dict[str, str]:
-    """Bounded to a single six-leg pass per slot. Never backfill missed trading slots."""
+    """Bounded to a single mapping pass per slot. Never backfill missed trading slots."""
     require(
         contracts and all(product(c) == p for p, c in contracts.items()),
         "PAPER_TERMS_SCOPE",
@@ -947,6 +1014,16 @@ def refresh(
         return dict.fromkeys(contracts, "PAPER_WAITING_FIRST_SESSION")
     if kind == "closed":
         return dict.fromkeys(contracts, "PAPER_SETTLEMENT_PENDING")
+    if "jm" in contracts or "eb" in contracts:
+        # Friday night and Monday daytime can share a trade date. Use the
+        # already verified schedule, without extra weekend calls or attempts.
+        if now.astimezone(CST).date() > day:
+            return dict.fromkeys(contracts, "PAPER_SETTLEMENT_PENDING")
+        if kind == "trading":
+            require(clocks and clocks.keys() == contracts.keys(), "PAPER_CLOCKS_MISSING")
+            endpoint = now.replace(second=0, microsecond=0) + timedelta(minutes=1)
+            if not any(endpoint in group for group in clocks.values()):
+                return dict.fromkeys(contracts, "PAPER_WAITING_FIRST_SESSION")
     start = folder / f"v3-{tag}.start"
     done = folder / f"v3-{tag}.done"
     if start.exists():
@@ -1011,6 +1088,10 @@ def refresh(
                 params = tuple(raw) if isinstance(raw, (list, tuple)) else _records(raw)
                 observed = _observed_fees(client, set(pending.values()))
                 proofs = _intraday_limits(settings, day, pending, params, audit)
+                if set(contracts) == set(FOUR_CAPS):
+                    for c, proof in proofs.items():
+                        if proof.get("source") == AS_OF:
+                            proofs[c] = dict(proof, source=FOUR_AS_OF)
             results = {}
             for p, c in pending.items():
                 audit[p] = {}

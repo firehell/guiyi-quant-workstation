@@ -17,6 +17,7 @@ from app.runtime_bindings import _git, verify_release
 from app.runtime_cohort import require
 from app.runtime_cohort_errors import CohortError
 from app.runtime_handover import _read, _write
+from app.runtime_htdy_identity import current_policies, matches_process
 from app.runtime_identity import SUBING_PAPER_LABEL, file_snapshot, read_launchd_service
 from app.runtime_market_cohort_host import _pid_has_lock
 from app.runtime_repository import repository_common_dir
@@ -128,7 +129,7 @@ def _healthy(label, hb):
             return hb["run_id"] is None and bool(hb.get("next_open"))
         return hb["status"] in {"SESSION_BREAK", "SESSION_CLOSED", "SESSION_COMPLETE"} and bool(hb["run_id"])
     return (hb["status"] in {"RUNNING", "RUNNING_WAITING_DAY_SESSION", "SETTLED"}
-            and hb["execution_policies"] == {"A": INDEPENDENT, "B": INDEPENDENT})
+            and current_policies(hb))
 
 
 def _peer(host, label, raw, target, old, revision):
@@ -152,9 +153,7 @@ def _peer(host, label, raw, target, old, revision):
     require(timedelta() <= host.now() - stamp < timedelta(seconds=45)
             and _healthy(label, hb), _DRIFT)
     if label == HTDY_FORWARD_LABEL:
-        require(hb["revision"] == revision and hb["pid"] == pid
-                and [hb["id"], hb["activated_revision"]] == list(args[5:7])
-                and set(hb["execution_policies"]) == {"A", "B"}, _DRIFT)
+        require(matches_process(hb, arguments=args, pid=pid, revision=revision), _DRIFT)
     require(subprocess.run(["/usr/bin/pgrep", "-P", str(pid)], capture_output=True).returncode == 1, _DRIFT)
     return pid, stamp, hb.get("run_id")
 

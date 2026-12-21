@@ -109,21 +109,11 @@ owner 控制任务、架构与节奏，Codex 负责定位、实现、必要验�
 
 ## 本地联调
 
-### 独立 develop 首页联调
+### develop Web 联调
 
-看盘中心统一使用 `http://localhost:5175/market`。在同一 checkout 的 `apps/quant-web` 运行 `npm run dev:develop`，Vite 会启动同目录的只读行情 API，代理行情 HTTP、WebSocket、参考记录及消息查询。修改行情后端源码时会重载。默认使用 `services/quant-api/.venv/bin/python`，复用其他虚拟环境可设置 `GUIYI_DEVELOP_PYTHON`。行情子进程只读取本机已有的 DB、Canonical、Redis，不启动采集或后台任务。
+在 `apps/quant-web` 运行 `pnpm dev:develop`，从 `http://localhost:5175/market` 进入。Vite 启动本工作树的只读 API，并在后端源码变化时重载。HTTP 响应带有 `X-Guiyi-API-Source: develop-local`，健康探针标明启动提交。默认解释器为 `services/quant-api/.venv/bin/python`，可用 `GUIYI_DEVELOP_PYTHON` 指向其他本机环境。
 
-在 develop checkout 的仓库根目录启动独立 API：
-
-```sh
-PYTHONPATH=services/quant-api:packages/quant-core services/quant-api/.venv/bin/python -m app.develop_preview api
-```
-
-在同一 checkout 的 `apps/quant-web` 运行 `npm run dev:develop`，页面为 `http://localhost:5175/market`，未单独指定的联调服务沿用 develop 通用代理。正式5173/8000不随此命令切换。
-开发预览顶部显示环境身份。运行总览和系统状态的导航、直达链接均进入本机 5173 正式页面，系统状态保留 `#runtime`、`#quality`、`#versions` 锚点。
-
-开发 API 使用只读私有设置加载 DB、Canonical 和 Redis 依赖。首页使用品种目录、行情与研究结果。
-预览不再构建首页投影，也不启动恢复线程。正式运行状态在工作站核对。
+开发 API 只读本机 Catalog、Canonical、Redis 和已配置的只读账户连接，回测预览使用 `.run/backtest-preview/runs.sqlite3`。不启动采集、投影、恢复或交易服务，不接受写请求。运行总览和系统状态仍跳转到本机正式页面。仅在开发端打开 `http://localhost:5175/system?night_repair=1#quality` 可以同时查看本地隔离夜盘修复快照和质量明细。快照不进入正式历史或实时行情。
 
 ### HTDY 60m 冻结历史参考联调
 
@@ -203,6 +193,11 @@ services/quant-api/.venv/bin/python scripts/run_research.py --frozen-root /priva
 已启动的进程不会被重新排队。绕开这些入口直接使用外部解释器、禁用 site 初始化或以内联代码计算，没有自动限流保障。
 这里不改变正式服务、Web 任务队列、策略参数或计算身份。实时行情受压时先核对 Feed、Live 心跳、消费游标及逐分钟确认时间，
 优先降低离线研究的资源占用。恢复缓存只用于补齐观察历史，不能回放为当时的实时决策。
+
+苏冰原始研究使用开发树中的 Quant Core 源码。在仓库根目录运行焦煤研究测试可用
+`PYTHONPATH=.:services/quant-api:packages/quant-core services/quant-api/.venv/bin/python -m pytest -q tests/unit/subing_original/test_subing_jm_native.py`。
+正式集成检查继续使用锁定的发布包。复算 Universe97 和 Roll47 的原件还需要本地
+`scripts/research/subing_phase2_replay_inputs.py`、`scripts/research/subing_phase2_replay.py` 和对应归档，缺失时无法复算。
 
 #### 研究与发布资料
 

@@ -51,8 +51,8 @@ test('trend prices, signals, scope, volumes and S7 history de-dup follow origina
   assert.deepEqual([one.prices[0]?.value, one.floatingReturn, one.action, one.scope], [80, 5, '建仓 买入', undefined])
   assert.equal(trend({ buyToday: false, latestTrade: { holding: true, buyPrice: 80, buyBarIsLive: true } }).prices[0]?.value, null)
   const cases = [
-    ['wait', false, 'open', 'S2', '趋势判定线', true, false], ['hold', true, 'open', 'S3', '参考价', false, true],
-    ['wait', true, 'open', 'S4', '趋势判定线', true, true], ['wait', true, 'near_close', 'S5', '趋势判定线', true, true],
+    ['wait', false, 'open', 'S2', '建仓触发价', true, false], ['hold', true, 'open', 'S3', '参考价', false, true],
+    ['wait', true, 'open', 'S4', '建仓触发价', true, true], ['wait', true, 'near_close', 'S5', '建仓触发价', true, true],
     ['hold', true, 'near_close', 'S6', '参考价', false, true],
   ] as const
   for (const [dailySignal, buyToday, phase, id, label, scoped, volume] of cases) {

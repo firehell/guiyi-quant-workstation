@@ -152,7 +152,7 @@ def row(status, scope, reason=None, *, progress=None, **success):
 def historical_research(audit):
     status = token(audit.get("status"))
     success = status == "passed"
-    return row(
+    result = row(
         status,
         {
             "kind": "operational_full_history_audit",
@@ -167,6 +167,20 @@ def historical_research(audit):
         audit_finished_at=timestamp(audit.get("finished_at")) if success else None,
         audited_through=day(audit.get("through")) if success else None,
     )
+    # A retained attempt consumed the weekly slot, but did not run on this release.
+    if status == "not_run" and result["reason"] == "WEEKLY_AUDIT_PREDECESSOR_ATTEMPT":
+        prior = mapping(audit.get("predecessor"))
+        commit = prior.get("runtime_commit")
+        result["predecessor"] = {
+            "runtime_commit": commit if isinstance(commit, str) and re.fullmatch("[0-9a-f]{40}", commit) else None,
+            "status": token(prior.get("status")),
+            "finished_at": timestamp(prior.get("finished_at")),
+            "through": day(prior.get("through")),
+            "completed": count(prior.get("completed")),
+            "total": count(prior.get("total")),
+            "finding_count": count(prior.get("finding_count")),
+        }
+    return result
 
 
 def market(live, after_market):

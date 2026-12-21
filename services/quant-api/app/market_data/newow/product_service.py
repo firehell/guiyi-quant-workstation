@@ -17,7 +17,10 @@ from itertools import groupby
 import json
 from secrets import token_urlsafe
 from threading import Lock
-from typing import TypeVar
+from typing import TYPE_CHECKING, Literal, TypeVar
+
+if TYPE_CHECKING:
+    from .chart_study import WorkstationPath
 
 from guiyi_quant.newow.composite_explanation import calculate_composite_explanation
 from guiyi_quant.newow.context_alignment import ContextSnapshot
@@ -164,8 +167,17 @@ class ProductServiceQuery:
     decision_v2: bool = False
     path_strategy: str | None = None
     chart_reference_trades: bool = False
+    workstation_path: WorkstationPath | None = None
+    chart_study: Literal["single", "fusion"] | None = None
+    # Server-only proof from selected_close on the undated workstation route.
+    workstation_calendar_identity: str | None = None
 
     def __post_init__(self) -> None:
+        if self.workstation_calendar_identity is not None and (
+            not self.decision_v2 or self.as_of is None or len(self.workstation_calendar_identity) != 64
+            or any(c not in "0123456789abcdef" for c in self.workstation_calendar_identity)
+        ):
+            raise ValueError("NEWOW_SECTION_PARAMETER_INVALID")
         if self.path_strategy is not None and (not self.decision_v2 or self.path_strategy not in ('trend','oscillation','main_rise','fusion','osc-test','osc-test2','osc-test3','osc-test4','osc-test5')):
             raise ValueError('NEWOW_SECTION_PARAMETER_INVALID')
         if self.decision_v2 and (self.section != "explanation" or self.frequency not in ("1d", "1w", "60m")):
@@ -177,6 +189,12 @@ class ProductServiceQuery:
         object.__setattr__(self, "strategy", ProductStrategy(self.strategy))
         object.__setattr__(self, "frequency", ProductFrequency(self.frequency))
         object.__setattr__(self, "section", ProductSection(self.section))
+        if self.chart_study is not None and (
+            self.section is not ProductSection.CHART or self.chart_before or self.chart_older_window
+            or self.chart_study not in ("single", "fusion")
+            or self.chart_study == "fusion" and self.strategy is not ProductStrategy.TREND
+        ):
+            raise ValueError("NEWOW_SECTION_PARAMETER_INVALID")
         if self.chart_reference_trades and self.section is not ProductSection.CHART:
             raise ValueError("NEWOW_SECTION_PARAMETER_INVALID")
         if self.reference_part is not None:
@@ -271,6 +289,8 @@ class ChartSectionValue:
     display_events: tuple[dict, ...] = ()
     breakout_events: tuple[dict, ...] = ()
     closed_trades: tuple[ReferenceTrade, ...] = ()
+    reduce_ends: tuple[datetime, ...] = ()
+    study: dict | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1121,7 +1141,8 @@ class NewowProductService:
             context = method(product=request.product, origin=eligible[-1].trading_day, as_of=read.as_of) if method and eligible else None
             if context and context.get("reason") is None:
                 retained_calendar = self._cache.get(common_key, ("path-calendar-capture-v1",))
-                if request.as_of is not None and retained_calendar != context["identity"]:
+                captured = request.workstation_calendar_identity or retained_calendar
+                if request.as_of is not None and captured != context["identity"]:
                     from .path_calendar import unavailable
                     context = unavailable("HISTORICAL_CALENDAR_PROOF_MISSING")
                 elif request.as_of is None:
@@ -1427,7 +1448,8 @@ class NewowProductService:
             request.include_fusion,
             request.fusion_before,
             request.decision_v2, request.path_strategy,
-            request.chart_reference_trades,
+            request.chart_reference_trades, request.chart_study,
+            request.workstation_path.cache_key if request.workstation_path else None,
         )
 
     def _page_identity(
@@ -1514,7 +1536,8 @@ class NewowProductService:
                 )
             )
         elif request.section is ProductSection.EXPLANATION:
-            deliveries[request.section] = self._explanation(read, identity, decision_v2=request.decision_v2, path_strategy=request.path_strategy, cancelled=cancelled)
+            deliveries[request.section] = self._explanation(read, identity, decision_v2=request.decision_v2, path_strategy=request.path_strategy,
+                                                               workstation_path=request.workstation_path, cancelled=cancelled)
         else:
             deliveries[request.section] = self._comparator(read, identity)
         self._check_cancelled(cancelled)
@@ -1654,7 +1677,15 @@ class NewowProductService:
             for f in selected
         }
         from .display_events import project_display_events
-        display_events = project_display_events(replay)
+        reduce_ends = {h.bar_end for h in replay.hints if h.kind == "J"} if identity.strategy is ProductStrategy.MAIN_RISE else set()
+        display_events = project_display_events(replay, reduce_ends=reduce_ends)
+        study = None
+        if request.chart_study and selected and status.status is FeatureRuntimeStatus.READY:
+            from .chart_study import project_chart_study
+            study = project_chart_study(
+                reference_replay, request_as_of, selected[-1],
+                fusion=request.chart_study == "fusion", reduce_ends=reduce_ends,
+            )
         from .breakout_events import project_breakout_events
         breakout_events = project_breakout_events(
             replay, as_of=request_as_of, visible_bars=tuple(f.bar for f in selected)
@@ -1683,7 +1714,8 @@ class NewowProductService:
                 channel if identity.strategy is ProductStrategy.TREND else None,
                 price_reference,
                 breakout_events=breakout_events,
-                closed_trades=closed_trades,
+                closed_trades=closed_trades, study=study,
+                reduce_ends=tuple(f.bar.bar.bar_end for f in selected if f.bar.bar.bar_end in reduce_ends),
                 display_events=tuple(e for e in display_events
                     if (e["bar_end"], e["physical_contract"], e["segment_id"], e["calculation_segment_id"]) in visible_caution_owners),
                 caution_events=tuple(e for e in project_caution_events(replay)
@@ -1896,7 +1928,7 @@ class NewowProductService:
         return replace(value, items=items, next_before=next_before)
 
     def _explanation(
-        self, read: ProductReadSet, identity: ProductIdentity, *, decision_v2: bool = False, path_strategy: str | None = None,
+        self, read: ProductReadSet, identity: ProductIdentity, *, decision_v2: bool = False, path_strategy: str | None = None, workstation_path=None,
         cancelled: Callable[[], bool] | None = None,
     ) -> SectionDelivery:
         trend = {
@@ -1961,7 +1993,8 @@ class NewowProductService:
                             reference_price_policy=self._reference_price_policy,
                             input_quality_policy=read.input_quality_policies_by_frequency.get(freq, InputQualityPolicy.V1)), bars,
                             lifecycle_evidence=read.lifecycle_evidence_by_frequency.get(freq,()), data_interruptions=read.data_interruptions_by_frequency.get(freq,()), cancelled=cancelled)
-            addon = build_decision_v2(trend, oscillation, main, read, identity, path_strategy=path_strategy, main_paths=main_paths)
+            addon = build_decision_v2(trend, oscillation, main, read, identity, path_strategy=path_strategy,
+                                      main_paths=main_paths, workstation_path=workstation_path)
             for replays, strategy in ((trend, ProductStrategy.TREND), (oscillation, ProductStrategy.OSCILLATION)):
                 for frequency in LEGACY_PRODUCT_FREQUENCIES:
                     if frequency not in replays:

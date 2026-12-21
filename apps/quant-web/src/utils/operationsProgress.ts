@@ -5,11 +5,18 @@ export const instant = (at?: string | null) => at ? Date.parse(at) : NaN
 // Weekly audit findings remain visible in logs and exceptions.
 export const listedService = (id: string) => id !== 'weekly_audit'
 
+export const isAppService = (id: string) => id === 'api' || id === 'web'
+export const tableService = (id: string) => listedService(id) && !isAppService(id)
+
 export function serviceProgress(health?: RuntimeHealthResponse) {
   const states = Object.entries(health?.runtime_identity?.services ?? {})
-    .filter(([id]) => listedService(id)).map(([, service]) => service.process_state)
+    .filter(([id]) => tableService(id)).map(([, service]) => service.process_state)
   const known = states.filter(state => state === 'running' || state === 'idle' || state === 'unloaded')
-  return { running: known.filter(state => state === 'running').length, known: known.length, unknown: states.length - known.length }
+  return {
+    running: known.filter(state => state === 'running').length,
+    idle: known.filter(state => state === 'idle').length, unloaded: known.filter(state => state === 'unloaded').length,
+    total: states.length, unknown: states.length - known.length,
+  }
 }
 
 export function coverageProgress(health?: RuntimeHealthResponse) {

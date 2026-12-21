@@ -1,10 +1,11 @@
-"""Read-only futures display input for the public daily trend-status card."""
+"""Read-only futures display input for daily and weekly status cards."""
 from datetime import datetime, timedelta
 from decimal import Decimal
 from math import ceil
 
 from sqlalchemy import select
 from guiyi_quant.newow.models import NewowDailyBar
+from guiyi_quant.newow.product_identity import source_classification_version
 from guiyi_quant.newow.profile import NEWOW_TREND_D1_PAGE_V2
 from guiyi_quant.newow.trend_band import calculate_trend_band
 
@@ -15,6 +16,8 @@ from app.market_data.market_data_service import MarketDataError
 from app.market_data.market_phase import MarketPhase, MarketPhaseResolver
 from app.market_data.session_clock import SHANGHAI, resolved_session_windows_for_trading_day
 from app.models import TradingCalendar
+
+from .product_release import candidate_input_quality_policy
 
 
 VERSION = "guiyi_futures_completed_minute_cross_v1"
@@ -115,6 +118,77 @@ def _cross(market, symbol, contract, day, at, windows, owner, phase, *, live_rea
             "priceAt": observed[-1].bar_end if observed else None, "previewDailySignal": signal}
 
 
+def _weekly_cross(market, symbol, contract, day, at, owner, phase, live_reader=None):
+    """Weekly preview only. Rebuild the latch from completed minutes, even after restart."""
+    monday = day - timedelta(days=day.weekday())
+    previous = market.previous_trading_day(symbol, monday)
+    closed = market.completed_calendar_week(symbol=symbol, week_monday=monday, as_of=at)
+    days = [d for d, trades in market.calendar_week_facts(symbol=symbol, week_monday=monday)
+            if trades and d <= day]
+    if not days or days[-1] != day or (closed and closed[0] != day):
+        raise MarketDataError("STATUS_WEEK_CALENDAR_MISSING")
+    policy = candidate_input_quality_policy(symbol, "1w", candidate_weekly=False)
+    sessions = market.session_windows(symbol=symbol, trading_day=previous)
+    if not sessions or sessions[-1].end >= at:
+        raise MarketDataError("STATUS_WEEK_CALENDAR_MISSING")
+    base_end = sessions[-1].end
+    bars, gaps = market.query_contract_weekly_replay_quality(
+        symbol=symbol, contract=contract, through=previous, cutoff=base_end,
+        classification_version=source_classification_version("1w", policy),
+    )
+    # Only the exact preceding ten valid W1 bars may set the fixed trigger.
+    base = bars[-10:]
+    if (len(base) != 10 or base[-1].trading_day != previous or base[-1].bar_end != base_end
+            or any(g.bar_end >= base[0].bar_end for g in gaps)
+            or any(b.bar_end >= at or min(b.open, b.close, b.low, b.high) <= 0 for b in base)
+            or any(left.bar_end >= right.bar_end for left, right in zip(base, base[1:]))):
+        raise MarketDataError("STATUS_WEEKLY_BASE_MISSING")
+    line = _line(base, symbol, contract, owner.start_trading_day)
+    if line is None or line <= 0 or days[0] < owner.start_trading_day:
+        raise MarketDataError("STATUS_WEEKLY_BASE_MISSING")
+    price, price_at = base[-1].close, base[-1].bar_end
+    first = None
+    sources = set()
+    for trading_day in days:
+        windows = market.session_windows(symbol=symbol, trading_day=trading_day)
+        if not windows or windows[0].start <= price_at or (trading_day < day and windows[-1].end > at):
+            raise MarketDataError("STATUS_WEEK_CALENDAR_MISSING")
+        expected = tuple(end for end in expected_intraday_ends(windows, BarFrequency.M1) if end <= at)
+        if not expected:
+            if trading_day != day or at >= windows[-1].end:
+                raise MarketDataError("STATUS_MINUTE_COVERAGE_MISSING")
+            continue
+        try:
+            minutes = market.query(SeriesQuery(
+                SeriesKind.CONTRACT, symbol, BarFrequency.M1, windows[0].start, expected[-1], contract=contract,
+            )).bars
+        except MarketDataError as exc:
+            if (not live_reader or trading_day != day or phase not in {"open", "near_close", "break"}
+                    or exc.code not in {"DATASET_OR_PARTITION_MISSING", "PHYSICAL_DATA_MISSING"}):
+                raise
+            minutes = live_reader(symbol=symbol, contract=contract, trading_day=day, at=at, expected=expected)
+            sources.add("completed_live")
+        else:
+            sources.add("canonical")
+        if not minutes or tuple(m.bar_end for m in minutes) != expected:
+            raise MarketDataError("STATUS_MINUTE_COVERAGE_MISSING")
+        for minute in minutes:
+            if minute.trading_day != trading_day:
+                raise MarketDataError("STATUS_MINUTE_COVERAGE_MISSING")
+            if minute.is_strict_no_trade:
+                continue
+            if min(minute.open, minute.close, minute.high, minute.low) <= 0:
+                raise MarketDataError("STATUS_MINUTE_PRICE_INVALID")
+            if first is None and price < line <= minute.close:
+                first = minute.bar_end
+            price, price_at = minute.close, minute.bar_end
+    return {"weekVersion": "newow_week_cross_futures_v1", "weekKey": monday.isoformat(),
+            "minuteSource": "+".join(sorted(sources)) or None,
+            "weekDistancePct": format((line / price - 1) * 100, ".2f"),
+            "weekClosed": closed is not None, "buyThisWeek": first is not None, "weekTriggeredAt": first,
+            "baseBarEnd": base[-1].bar_end, "trendLine": str(line), "price": str(price), "priceAt": price_at}
+
+
 def _eligible_chart_day(market, symbol, day, chart_day, at, weekly):
     if not weekly:
         return chart_day == day or chart_day == market.previous_trading_day(symbol, day)
@@ -165,7 +239,7 @@ def status_observation(session, market, *, symbol, contract, chart_day, at: date
             return {**result, "reason": "STATUS_CHART_OWNER_MISMATCH"}
     except (MarketDataError, CatalogError) as exc:
         return {**result, "reason": exc.code}
-    if clock["phase"] == "post" and chart_day != day:
+    if not weekly and clock["phase"] == "post" and chart_day != day:
         return {**result, "reason": "STATUS_CLOSE_NOT_IN_CHART"}
     result.update(clock, tradingDay=day, sessionCloseAt=windows[-1].end)
     if trend:
@@ -174,7 +248,10 @@ def status_observation(session, market, *, symbol, contract, chart_day, at: date
             if allow_live:
                 from .status_live_prefix import read_status_live_prefix
                 live_reader = read_status_live_prefix
-            result.update(_cross(market, symbol, contract, day, at, windows, owner, clock["phase"], live_reader=live_reader))
+            if weekly:
+                result.update(_weekly_cross(market, symbol, contract, day, at, owner, clock["phase"], live_reader))
+            else:
+                result.update(_cross(market, symbol, contract, day, at, windows, owner, clock["phase"], live_reader=live_reader))
         except MarketDataError as exc:
             result["reason"] = exc.code
     return result

@@ -100,7 +100,7 @@ export interface MarketAfterCloseFrame {
   availability?: { status?: string; reason_code?: string }
   actions: { kind: string; signal_id?: string; source_signal_id?: string; trade_eligibility?: string;
     physical_contract?: string; bar_end?: string; trading_day?: string; segment_id?: string
-    reference_price?: string; related_build_id?: string | null; calculation_segment_id?: string }[]
+    anchor_price?: string | null; reference_price?: string; related_build_id?: string | null; calculation_segment_id?: string }[]
   hints: { kind?: string; hint_id?: string }[]
 }
 

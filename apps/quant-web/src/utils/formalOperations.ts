@@ -5,6 +5,7 @@ export function formalOperationsUrl(mode: string, name: unknown, hash = '', quer
   if (mode !== 'develop') return undefined
   if (name === 'operations') return `${formalOrigin}/workstation`
   if (name === 'system' && hash === '#quality') {
+    if (query.night_repair === '1') return undefined
     const url = new URL('/system', formalOrigin)
     for (const key of ['symbol', 'contract', 'frequency', 'trading_day', 'endpoint', 'endpoint_kind', 'observed_at']) {
       if (typeof query[key] === 'string' && query[key].length <= 64) url.searchParams.set(key, query[key])

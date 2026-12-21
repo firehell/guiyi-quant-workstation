@@ -163,4 +163,12 @@ def test_http_and_snapshot_assembly_keep_outputs_and_distinct_context_policy(
     assert reader._now() == facts.as_of
     assert http._cache is snapshot._cache is market_newow._PRODUCT_CACHE
     assert http._reference_gate is market_newow._PERSISTED_REFERENCE_GATE
-    assert snapshot._reference_gate is market_newow._PRODUCT_GATE
+    assert snapshot._gate is market_newow._PRODUCT_GATE
+    assert snapshot._persisted_reference is not None
+    assert snapshot._reference_gate is market_newow._PERSISTED_REFERENCE_GATE
+    _, chart_factory = market_newow._build_snapshot_inputs(
+        object(), lambda: False, lambda: facts.as_of, verify_reference_source=False
+    )
+    chart = chart_factory(lambda: False)
+    assert chart._persisted_reference is None
+    assert chart._gate is market_newow._PRODUCT_GATE

@@ -1,7 +1,7 @@
 import type { MarketDetailIdentity } from '../types/marketDetail.ts'
 import { activeMarketDetailRoute, serializeActiveMarketDetailIdentity } from './marketDetailRoute.ts'
 
-export const marketCenterVersion = 'market-center/v0.1.35'
+export const marketCenterVersion = 'market-center/v0.1.36'
 
 const chartKey = 'guiyi.workstation.chart.v1'
 

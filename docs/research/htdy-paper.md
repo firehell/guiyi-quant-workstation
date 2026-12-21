@@ -27,7 +27,7 @@ services/quant-api/.venv/bin/python -m pytest -q tests/unit/htdy_paper
 
 ## A、B 历史前向模拟（已封存）
 
-自 v2.0.118 起，活动入口只读 FOUR644。A、B 退出自启动，原账本保留最后持仓、待处理记录、快照及身份，不生成平仓成交，不迁入新账户。用历史只读命令 `htdy_forward.py status` 复核。
+自 v2.0.118 起，活动入口只读 FOUR644。A、B 已停止记账并退出自启动。原账本保留最后持仓、待处理记录、快照及身份，既不平仓也不迁入新账户。仅可用历史只读命令 `htdy_forward.py status` 复核。下列规则用于解释旧记录。
 
 历史三本账内用 `switch_execution` 标记从 `htdy_range_v1` 到 `htdy_independent_cost_v2` 的单向切换。
 
@@ -48,11 +48,47 @@ services/quant-api/.venv/bin/python -m pytest -q tests/unit/htdy_paper
 
 B_SECTOR、CAP30、UNCAPPED 已停用并保留原件。读回旧快照时先核对整份摘要和账本字段，再投影 A、B 并单独计算配对天数。原始快照与展示结果分别提供校验摘要。未解决的停用组待处理指令会阻止接续，不能跳过。工作站不启动记账进程，不对旧账户重新建账。
 
+## 第七批 · 火天 A 与苏冰 V5 共享资金
+
+**已于 2026-12-19 停用。** 以下仅说明历史实验。CAP30、UNCAPPED 的启动项已移出 LaunchAgents，原账保留。宿主不再接受 `shared-init` 和 `shared-run`。
+
+两组独立本地 Paper 各以 200,000 元空仓启动。每组内火天 A（AL、OI、PK、TA、UR、ZN，60 分钟，最低合规手数）与苏冰 V5（JM，15 分钟入场，4 手）共用现金、预占、保证金和日结。每边另扣 1 跳。两组共用实月行情和当日执行参数，按各自成交管理持仓。原 A、B、B_SECTOR 及柜台账户不参与，不推送、不连柜台。
+
+- CAP30 在开仓前检查预估保证金是否超过权益的 30%。UNCAPPED 不加该上限，两组都检查可用资金及策略自身风控。未成交的退出不释放资金。持仓期间实际占用可能超过 30%。
+- 火天用提交前最新已收实月分钟价，焦煤用信号参考价。已持仓按当前可核验分钟估值，开仓同时按涨停价加费用保守预占现金。[共享历史回测](strategy-batch.md)由 Plus 处理冻结资金。前向以实际收线时间、可用余额和当时可知的费率为准，逐笔结果可能不同。
+- 7 路实月分钟、6 路火天小时和 JM 的 15、30、60 分钟合计 16 路。收线后等齐同刻原件，20 秒仍缺路则记录缺口并放行已核验路线，超过 30 秒不补交易。开仓按品种排序预占，先处理已有退出义务。火天信号等待下一分钟确认意图。JM 在收到信号时形成意图，候选开盘必须在其后且具备时段内提交时点。
+- JM 独立日损计算仅使用本组焦煤贡献。预热摘要按交易日锁定，持仓重放逐根比对实收输入。减仓不算完整平仓，未成交退出保留至重新提交或换月处理。若首个跨日持仓分钟早于当日执行参数可知时刻，JM 决策以 `PAPER_JM_TERMS_UNPROVEN` 阻断，不能用晚到参数倒填。缺失或修订输入、未解决换月、费率差异、未覆盖完整时段均影响样本资格。
+- 两本 SQLite 账、共同水位、输入证明与心跳位于 `~/Library/Application Support/GuiyiQuant/shared-forward/accounts`，参数在同级 `terms`。账户身份为共同启动 ID 和组名。宿主 `com.guiyi.quant-shared-local-forward` 运行独立干净提交的 `htdy_forward.py shared-run`，只有它持有新组写锁。原宿主和原目录保持独立。开发版模拟交易中心的「本地 Paper」可切换至两组，只读查询，不触发初始化或运行。
+
+在对应工作树设置上方 PYTHONPATH，以下命令只读。第一个核对当日主力和焦煤历史预热，第二个重放账本、核对心跳、观察缺口、连续合格配对天数和费用。
+
+```sh
+services/quant-api/.venv/bin/python scripts/research/htdy_forward.py shared-probe
+services/quant-api/.venv/bin/python scripts/research/htdy_forward.py shared-status
+```
+
+## 四品种独立前向 FOUR644
+
+此账户与 A、B 隔离。启动目录为 `~/Library/Application Support/GuiyiQuant/htdy-four-forward`，任务为 `com.guiyi.quant-htdy-four-forward`。独立工作树固定到建账提交，使用受版本锁定的工作站依赖。只允许首次在该树执行 `htdy_forward.py four-init`，以后用 `four-run` 续账、`four-status` 只读核对。停用时只卸载该用户任务，保留账户、行情水位与证明文件。无 Broker、外发、真实订单或旧账户迁移。
+
+- 基准是 `FOUR_PROFILE.reference_run` 的四品种单边一跳原件。初始现金 200000 元、空仓。EB、OI、PK、UR 均为原版双向 60 分钟末端 32 根，保留信号源、窗口摘要与实际接收时刻。最早可知延迟 2 秒，经下一完成分钟创建意图，使用其后的可执行实月分钟。平仓后重新检查反向开仓。迟到、漏线、费用和换月差异保留，不补历史委托。激活前已开始的首日不计完整样本。
+- 新开仓按上日结算净增每满 30000 元加一手，OI、PK、UR 分别封顶 6、4、4。自结算高点回撤达到 2% 恢复基础量。EB 或最低量大于一手时只申请当期最低量。40% 预计保证金检查含同刻已经受理的开仓，另验保守现金预占。持仓期间不追加，无四品种强平触发器。
+- EB 沿用原研究的市价单上限模型。仅在当日参数明确提供最低量及最大量字段时处理，空最大量属于冻结模拟假设，不能证明交易所无限额。PK2703、UR2703 若使用待核对证明，四品种单独标记 `htdy_four644_czce_pending_v1`，最多六次机会、每次至多四手，日后双表未核实则不计有效日。其它未覆盖的新合约规则缺失时停止受影响腿。所有当日费率和每日结算核对沿用上述规则。
+- 开发树执行 `services/quant-api/.venv/bin/python scripts/run_research.py scripts/research/htdy_four_compare.py` 只读核对基准原件的手数、成本和逐日账本。命令末尾追加回测中心同起点、同日历、同策略的独立前向 Run 压缩文件，可比较逐笔实月、方向、数量、分钟、价格、手续费、滑点和逐日权益、保证金。首日不完整会单列。没有新成交不判一致。成交对齐仍需单独按端点和窗口复核无交易信号、迟到和拒单。禁止拿历史回放填充前向账本。
+
 ### 四品种日结与同期回测
 
 模拟交易 → 本地 Paper → 四品种 6/4/4 → 同期对比。展示已日结模拟账本和从同一起点运行至各目标日的 Plus 结果。差额一律为模拟减回测。信号按实月、收线端点和方向核对，包含无信号端点，表格数量只计买卖信号。收盘持仓按实月、有符号手数和结算成本核对。成交按实月、分钟、开平、手数、价格、手续费、滑点逐笔核对。页面的一致仅指这些字段及日结金额。实际接收延迟、未成交委托和拒绝原因仍查每日研究明细。
 
-每日任务须将送入 Plus 的四个最终信号包原样按小写品种码组成对象，压缩为 JSON gzip，逐项摘要等于原生 Run 的 `snapshot.inputs`。保留无信号端点和预热历史，激活前的端点只预热。先保存完整原件，再从开发树执行下列命令（路径换为当日原件）。
+每日 20 点从开发树按交易日顺序处理已日结的缺口。将下列日期换成当次截止日。
+
+```bash
+services/quant-api/.venv/bin/python scripts/run_research.py scripts/research/htdy_four_daily.py 2026-12-21 --fetch --run
+```
+
+该命令从建账日起连续复算，使用本机冻结研究原件和对应的 Plus 引擎。`--fetch` 允许补取所需实月、费率及交易所凭据到独立研究目录，不更新正式数据包。省略 `--run` 仅准备、核验输入。出现 `ALREADY_PUBLISHED` 时按原 Run 核验，无须再次发布。若缺分钟证据，只补同一 Run 的原件。
+
+每日任务须将送入 Plus 的四个最终信号包原样按小写品种码组成对象，压缩为 JSON gzip，逐项摘要等于原生 Run 的 `snapshot.inputs`。保留无信号端点和预热历史，激活前的端点只预热。先保存完整原件，再从开发树执行下列命令（路径换成上述命令输出的 Run 绝对路径及同目录的输入绝对路径）。
 
 ```bash
 services/quant-api/.venv/bin/python scripts/run_research.py scripts/research/htdy_four_compare.py RUN.json.gz --publish INPUTS.json.gz

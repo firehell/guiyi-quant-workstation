@@ -86,7 +86,7 @@ test('K 线先绘制，策略切换撤下旧成交，返回时复用同一回测
     await page.goto(chartUrl('i'))
     await ready(page)
     await expect.poll(() => lookups).toEqual(['newow_trend'])
-    await expect(group(page)).toHaveCount(0)
+    await expect(group(page)).toContainText('正在匹配回测')
     await expect(page.getByRole('group', { name: '切换首个副图' })).toBeVisible()
     const from = await shell(page).getAttribute('data-visible-from')
     releaseTrend()
@@ -132,25 +132,28 @@ test('甲醇无匹配回测时仅显示指标，且不请求成交', async ({ pa
   await expect(page.getByRole('button', { name: '历史回看', exact: true })).toHaveCount(0)
   await expect(page.getByRole('checkbox', { name: '委托/成交' })).toHaveCount(0)
   await expect(page.locator('.reference-callouts')).toHaveCount(0)
-  await expect(group(page)).toHaveCount(0)
+  await expect(group(page)).toContainText('暂无已完成回测')
   await expect(shell(page)).toHaveAttribute('data-research-marker-count', '0')
   expect(fills).toEqual([])
 })
 
-test('未登记的品种和周期跳过成交与回测发现请求', async ({ page }) => {
+test('退役品种跳过查询，5m 也按真实回测查询', async ({ page }) => {
   await mockChart(page)
   const requests = []
   page.on('request', request => {
     if (new URL(request.url()).pathname.startsWith('/api/v1/backtests/')) requests.push(request.url())
   })
   await page.route(latestPath, route => route.fulfill({ json: { result: null } }))
-  for (const [product, frequency] of [['bz', '30m'], ['i', '5m']]) {
-    await page.goto(chartUrl(product, frequency))
-    await ready(page)
-    await expect(group(page)).toHaveCount(0)
-    await expect(shell(page)).toHaveAttribute('data-research-marker-count', '0')
-    expect(requests).toEqual([])
-  }
+  await page.goto(chartUrl('bz'))
+  await expect(page.getByRole('heading', { name: '品种已退役' })).toBeVisible()
+  await expect(group(page)).toHaveCount(0)
+  expect(requests).toEqual([])
+  await page.goto(chartUrl('i', '5m'))
+  await ready(page)
+  await expect(group(page)).toContainText('暂无已完成回测')
+  expect(requests).toHaveLength(1)
+  expect(new URL(requests[0]).searchParams.get('signal_frequency')).toBe('5m')
+  await expect(shell(page)).toHaveAttribute('data-research-marker-count', '0')
 })
 
 test('查询失败时 K 线仍可用，并可独立重读回测', async ({ page }) => {

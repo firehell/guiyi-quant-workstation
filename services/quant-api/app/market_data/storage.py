@@ -412,6 +412,14 @@ class CanonicalMonthlyStore:
         """读取指定月 ``part.parquet``；schema 不符或 IO 失败映射为 ``StorageError``。"""
         return self._read_path(self.month_path(dataset, year, month), dataset)
 
+    def read_receipted_month(
+        self, dataset: DatasetKey, year: int, month: int, file_name: str,
+    ) -> tuple[CanonicalBar, ...]:
+        """Read only the immutable partition named by a verified publication receipt."""
+        if not isinstance(file_name, str) or not re.fullmatch(r"part\.[a-f0-9]{64}\.parquet", file_name):
+            raise StorageError("PUBLICATION_PROVENANCE_INVALID")
+        return self._read_path(self._month_directory(dataset, year, month) / file_name, dataset)
+
     def read_catalog_partition(
         self,
         partition: CatalogPartitionLike,

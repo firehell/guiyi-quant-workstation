@@ -111,7 +111,7 @@ test('candidate four-step accepts only the gap-fill model and its exact public s
   assert.equal(validateAiAnalysis(response, 'jm', asOf), false)
 })
 
-test('gap-fill ranking binds the new summary version and source to the gap-fill four-step model', () => {
+test('gap-fill ranking binds the new summary version and source to the gap-fill four-step model', async () => {
   const response = { ...output(), schema_version: 'newow_ai_analysis_v5',
     formula_version: 'newow_ai_summary_ranking_gap_fill_page_v1',
     page_source_sha256: '624f8216ebafd26f911665bef6473ec188326c87c9b0b772783b7d3cf408d836',
@@ -124,6 +124,75 @@ test('gap-fill ranking binds the new summary version and source to the gap-fill 
     },
   }
   assert.equal(validateAiAnalysis(response, 'jm', asOf), true)
+  const chart = { strategy:'main_rise', frequency:'5m', trading_day:'2026-09-24', revision:'a'.repeat(64) }
+  const request = async (path, config) => {
+    assert.equal(path, '/market/newow/historical-chart')
+    assert.deepEqual(config.params, { product:'jm', strategy:'main_rise', frequency:'5m', trading_day:chart.trading_day, section:'comparison' })
+    return { revision:chart.revision, trading_day:chart.trading_day, comparison:response }
+  }
+  // The original formula remains verifiable, but cannot populate a workstation account comparison.
+  await assert.rejects(getNewowAiAnalysis('jm', asOf, { request, chart }))
+  const native = { schema_version:'newow_backtest_comparison_v1', product:'jm', as_of:asOf, executable:false,
+    four_step_reason:'NO_NATIVE_STRATEGY', combos:output().combos.map(({strategy,frequency}) =>
+      ({strategy,frequency,reason:'no_run',summary:null,score:null,is_best:false})) }
+  const current = async (path, config) => ({ ...await request(path,config), comparison:native })
+  assert.equal(await getNewowAiAnalysis('jm', asOf, {request:current,chart}), native)
+  native.combos[0].is_best = true
+  await assert.rejects(getNewowAiAnalysis('jm', asOf, {request:current,chart}))
+  await assert.rejects(getNewowAiAnalysis('jm', asOf, { request, chart:{...chart, revision:'b'.repeat(64)} }))
   assert.equal(validateAiAnalysis({ ...response, formula_version: output().formula_version }, 'jm', asOf), false)
   assert.equal(validateAiAnalysis({ ...response, page_source_sha256: output().page_source_sha256 }, 'jm', asOf), false)
+})
+
+
+test('a fixed historical chart permits comparison but cannot switch to latest on adopt', async () => {
+  const Panel = await component(), root = element('root')
+  const chart = { strategy:'trend', frequency:'1d', trading_day:'2026-09-24', revision:'a'.repeat(64) }
+  const app = createRenderer(host).createApp(Panel, { open:true, product:'jm', asOf, historical:true, chart,
+    identityKey:'jm-historical', onAdopt:() => assert.fail('changed historical identity') })
+  app.mount(root)
+  const call = mock.calls.at(-1)
+  assert.equal(call.options.chart.revision,chart.revision)
+  call.resolve(output())
+  await nextTick()
+  await nextTick()
+  const button = find(root,n=>n.type==='button'&&text(n)==='采纳推荐')!
+  assert.equal(button.props.disabled,true)
+  button.props.onClick()
+  assert.match(text(root),/固定历史观察/)
+  app.unmount()
+})
+
+
+test('workstation comparison accepts only the pinned run and exposes no four-step page estimate', async () => {
+  const run = {runId:'sample',source:'local',resultDigest:'a'.repeat(64),frequency:'1d',strategy:'trend',
+    contracts:['JM2701'],since:'2026-09-01',through:'2026-09-23'}
+  const chart = { strategy:'trend', frequency:'1d', trading_day:'2026-09-24', revision:'a'.repeat(64), run }
+  const combos = output().combos.map(({strategy,frequency}) =>
+    ({strategy,frequency,reason:'no_run',summary:null,score:null,is_best:false}))
+  const selected = combos.find(r=>r.strategy==='trend' && r.frequency==='1d')
+  Object.assign(selected, {product:'jm',run_id:run.runId,source:run.source,result_digest:run.resultDigest,
+    contracts:run.contracts,formula_version:'formula',profile_id:'p',input_sha256:'b'.repeat(64),
+    data_revision:'c'.repeat(64),since:run.since,through:run.through,reason:null,
+    summary:{net_return:'0.01',max_drawdown:'0.02',trade_count:1,win_rate:'1',settled_at:'2026-09-23T15:30:00+08:00'}})
+  const comparison = {schema_version:'newow_backtest_comparison_v1',product:'jm',as_of:asOf,executable:false,
+    four_step_reason:'NO_NATIVE_STRATEGY',combos}
+  const request = async (_,config) => {
+    assert.equal(config.params.run_id,run.runId)
+    assert.equal(config.params.chart_source,run.source)
+    assert.equal(config.params.expected_result_digest,run.resultDigest)
+    return { revision:chart.revision, trading_day:chart.trading_day,comparison }
+  }
+  assert.equal(await getNewowAiAnalysis('jm', asOf, { request, chart }), comparison)
+  const Panel=await component(),root=element('root')
+  const app=createRenderer(host).createApp(Panel,{open:true,product:'jm',asOf,identityKey:'test',chart})
+  app.mount(root)
+  mock.calls.at(-1).resolve(comparison)
+  await nextTick()
+  await nextTick()
+  assert.match(text(root), /净收益率.*1\.00%.*日线四步法尚无回测中心独立策略/s)
+  assert.doesNotMatch(text(root), /累计参考收益|底仓 50%|期末参考估值/)
+  app.unmount()
+  selected.result_digest = 'e'.repeat(64)
+  await assert.rejects(getNewowAiAnalysis('jm', asOf, { request, chart }))
 })

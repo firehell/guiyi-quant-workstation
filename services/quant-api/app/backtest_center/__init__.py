@@ -1,6 +1,6 @@
 """Isolated, local historical research."""
 
-BACKTEST_CENTER_VERSION = "0.1.27"
+BACKTEST_CENTER_VERSION = "0.1.28"
 
 
 def _admit_offline_script():

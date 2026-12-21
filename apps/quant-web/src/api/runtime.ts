@@ -102,6 +102,7 @@ export interface RuntimeRetainedAfterMarketRun {
 
 export interface RuntimeWeeklyAuditHealth {
   predecessor?: {
+    runtime_commit?: string | null
     status: 'passed' | 'findings' | 'failed' | 'skipped_busy'
     finished_at: string
     through: string | null

@@ -220,6 +220,7 @@ export interface NewowCautionEvent {
 }
 
 export interface NewowChartValue {
+  readonly reduce_ends?: readonly string[]
   readonly breakout_events?: readonly import('../utils/newowBreakoutEvents').NewowBreakoutEvent[]
   readonly display_events?: readonly import('../utils/newowDisplayEvents').NewowDisplayEvent[]
   readonly caution_events?: readonly NewowCautionEvent[]

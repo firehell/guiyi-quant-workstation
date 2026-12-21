@@ -530,6 +530,7 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
         cost_days = execution_days(leg, packet)
         costs = DatedCosts.load(cost_profile, leg.contract, cost_days, signal_frequency=leg.signal_frequency,
                                 minimum_order_size=leg.minimum_order_size, verified_sessions=packet.sessions)
+        costs.validate_activation(leg.start)
         _require(_input_identity(packet, costs, leg.signal_publications) == expected["input_sha256"]
                  and packet.dataset_revision == expected["data_revision"],
                  "BACKTEST_PREFLIGHT_INPUT_CHANGED")

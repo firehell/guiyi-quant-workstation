@@ -29,7 +29,7 @@ import { recordingStateLabel } from '@/utils/newowRecording'
 import { useNewowHistoricalChart, useHistoricalStatus } from '@/composables/useNewowHistoricalChart'
 import { useWorkstationChartPanes } from '@/composables/useWorkstationChartPanes'
 import { useNewowBacktestFills } from '@/composables/useNewowBacktestFills'
-import type { NewowFillSelection } from '@/utils/newowBacktestFills'
+import { isRegisteredNewowBacktest, type NewowFillSelection } from '@/utils/newowBacktestFills'
 import type { KlineBarWindow } from '@/types/market'
 import MarketKlineStage from '@/components/market/detail/MarketKlineStage.vue'
 import DetailPricePreview from '@/components/market/detail/DetailPricePreview.vue'
@@ -57,6 +57,10 @@ import { projectMarketReferenceChart } from '@/utils/newowMarketReference'
 import { backtestFrequencies } from '@/utils/newowBacktestReader'
 import NewowMinuteWorkspace from '@/components/market/detail/newow/NewowMinuteWorkspace.vue'
 import NewowProductWorkspace from '@/components/market/detail/newow/NewowProductWorkspace.vue'
+import NewowPriceSources from '@/components/market/detail/newow/NewowPriceSources.vue'
+import { chartPriceSources, decisionPriceSources } from '@/utils/newowPriceSources'
+import NewowAuxiliaryReference from '@/components/market/detail/newow/NewowAuxiliaryReference.vue'
+import NewowDailyWeeklyPath from '@/components/market/detail/newow/NewowDailyWeeklyPath.vue'
 import NewowAiAnalysisDialog from '@/components/market/detail/newow/NewowAiAnalysisDialog.vue'
 import type { AiCombo } from '@/api/newowAiAnalysis'
 import '@/styles/marketDetailUnified.css'
@@ -253,10 +257,9 @@ const detailQuote = useMarketDetailQuote({ identity: explicitIdentity,
   enabled: computed(() => !candidatePreview.enabled && !historyMode.value), snapshotBefore: computed(() => newowHistoricalAsOf.value) })
 const aiOpen = ref(false)
 const aiAsOf = ref<string | null>(null)
-const aiAvailable = computed(() => !newowAfterMarketOnly.value)
-function adoptAiRecommendation(combo: AiCombo) {
+function adoptAiRecommendation(combo: Pick<AiCombo, 'strategy' | 'frequency'>) {
   const identity = explicitIdentity.value
-  if (!identity || identity.view !== 'newow' || !newowOpenFrequencies.value.includes(combo.frequency)) return
+  if (!identity || identity.view !== 'newow' || historyMode.value || !newowOpenFrequencies.value.includes(combo.frequency)) return
   aiOpen.value = false
   selectIdentity({ view: 'newow', symbol: identity.symbol, strategy: combo.strategy,
     frequency: combo.frequency, seriesKind: 'actual_dominant',
@@ -289,7 +292,7 @@ const automaticWindow = computed(() => {
   const window = automaticHistory.window.value
   if (!automaticIdentity.value || !window) return null
   const projection = projectMarketReferenceChart(window.projection.matched, chartBars.value,
-    automaticIdentity.value.symbol, automaticIdentity.value.strategy ?? 'trend', automaticIdentity.value.frequency, window.evidence.revision)
+    automaticIdentity.value.symbol, automaticIdentity.value.strategy ?? 'trend', automaticIdentity.value.frequency, window.evidence.revision, false)
   const chart = matchedArchiveChart({ status: 'ready', chart: window.chart }, projection.matched, chartBars.value)
   if (!chart || Date.parse(chart.value.bars.at(-1)!.bar_end) !== Date.parse(window.evidence.cutoff)) return null
   return { ...window, chart, projection }
@@ -344,7 +347,7 @@ const dualComparisonWindow = computed(() => {
   const id = dualComparisonIdentity.value, current = historyMode.value ? historical.window.value : automaticWindow.value, peer = dualComparison.window.value
   if (!id || !current || !peer || peer.evidence.cutoff !== current.evidence.cutoff || peer.evidence.revision !== current.evidence.revision) return null
   const projection = projectMarketReferenceChart(peer.projection.matched, chartBars.value,
-    id.symbol, 'oscillation', id.frequency, peer.evidence.revision)
+    id.symbol, 'oscillation', id.frequency, peer.evidence.revision, false)
   const chart = matchedArchiveChart({ status: 'ready', chart: peer.chart }, projection.matched, chartBars.value)
   return chart && newowComparisonCompatible(current.chart, chart) ? { projection, chart } : null
 })
@@ -354,20 +357,11 @@ const comparisonNotice = computed(() => {
     return '趋势与震荡输入的截止或行情窗口未能匹配'
   return null
 })
+const chartReference = computed(() => (historyMode.value ? historical.window.value : automaticWindow.value)?.reference)
 const publicStatusChart = computed(() => {
   if (!workstationChartScope.value || explicitIdentity.value?.newowTest) return null
   if (historyMode.value) return historical.window.value?.chart ?? null
-  return automaticWindow.value?.chart ?? null
-})
-const strategyMarkers = computed(() => {
-  const layers = newowLayers.value
-  if (pureNewow.value || !layers.actions) return []
-  const primary = newowProjection.value?.markers ?? []
-  if (savedStrategy.value !== 'dual_fusion') return primary
-  const track = (markers: typeof primary, name: string) =>
-    markers.map(marker => ({ ...marker, id: name + ':' + marker.id, label: name + marker.label }))
-  return [...(layers.trendTrack ? track(primary, '趋势') : []),
-    ...(layers.oscillationTrack ? track(dualComparisonWindow.value?.projection.markers ?? [], '震荡') : [])]
+  return automaticWindow.value ? automaticHistory.window.value?.chart ?? null : null
 })
 const strategyState = computed(() => {
   const frame = newowProjection.value?.matched.at(-1)
@@ -378,7 +372,7 @@ const strategyState = computed(() => {
   return '趋势 · ' + label(frame) + (peer ? ' / 震荡 · ' + label(peer) : '')
 })
 const publicStatus = useHistoricalStatus(() => savedStrategy.value === 'dual_fusion' && !dualComparisonWindow.value
-  ? null : publicStatusChart.value)
+  ? null : publicStatusChart.value, () => savedStrategy.value === 'dual_fusion', () => !historyMode.value, () => chartFillRun.value)
 // Ask the exchange calendar about the observation instant even when the latest quote is stale.
 const publicNow = ref(new Date().toISOString())
 watch(() => !!publicStatusChart.value && !historyMode.value && !explicitIdentity.value?.focusBarEnd && !candidatePreview.enabled,
@@ -390,16 +384,27 @@ watch(() => !!publicStatusChart.value && !historyMode.value && !explicitIdentity
   }, { immediate: true })
 const publicObservationAt = computed(() => historyMode.value || explicitIdentity.value?.focusBarEnd || candidatePreview.enabled
   ? null : publicNow.value)
+const sharedPrices = computed(() => publicStatus.decision.value?.prices)
+const priceSources = computed(() => [
+  ...chartPriceSources(displayChart.value ?? null, chartPriceSummary.value),
+  ...decisionPriceSources(sharedPrices.value),
+])
 const publicDual = computed(() => {
-  const base = publicStatusChart.value, peer = dualComparisonWindow.value?.chart
+  const base = publicStatusChart.value, peer = dualComparisonWindow.value && dualComparison.window.value?.chart
   if (savedStrategy.value !== 'dual_fusion' || !base || !peer || !newowComparisonCompatible(base, peer)) return null
   const model = buildNewowProductChartModel(base)
   return newowDualDominance(model, [model, buildNewowProductChartModel(peer)])
 })
-const newowAiCutoff = computed(() => {
-  if (!newowAfterMarketOnly.value) return aiAsOf.value
-  return sourceEvidence.value?.cutoff ?? chartBars.value.filter(bar => bar.confirmed !== false && bar.marketSource === 'canonical').at(-1)?.time ?? null
+const comparisonChart = computed(() => {
+  const chart = publicStatusChart.value
+  const trading_day = chart?.value?.bars.at(-1)?.trading_day
+  const revision = chart?.meta.shared_input_proof?.market_input_sha256
+  if (!chart || !trading_day || !revision || !newowAfterMarketOnly.value || !canRecomputeNewow) return null
+  const { strategy, frequency } = chart.meta.identity
+  return { strategy, frequency, trading_day, revision, run: chartFillRun.value?.strategy === strategy ? chartFillRun.value : null }
 })
+const aiAvailable = computed(() => !newowAfterMarketOnly.value || !!comparisonChart.value)
+const newowAiCutoff = computed(() => newowAfterMarketOnly.value ? publicStatusChart.value?.meta.as_of ?? null : aiAsOf.value)
 const newowChartDisplay = computed(() => {
   const mode = explicitIdentity.value?.newowMode === 'dual' ? 'dual_fusion' : explicitIdentity.value?.strategy ?? 'trend'
   const empty = { lines: [], levels: [], main: emptyWorkstationNewowMain(mode) }
@@ -450,8 +455,7 @@ const newowChartDisplay = computed(() => {
   return {
     lines: [...(layers.structure && showPrimary ? primary.lines : []), ...display.lines,
       ...(layers.structure && showComparison ? comparison.projection.lines : [])],
-    levels: dual ? [...display.levels.filter(level => level.id !== 'stop-price'),
-      ...comparisonDisplay.levels.filter(level => level.id === 'stop-price')] : display.levels,
+    levels: display.levels,
     main: {
       ...display.main,
       volumes: mergeWorkstationNewowVolume(showPrimary ? display.main.volumes : empty.main.volumes, comparisonDisplay.main.volumes),
@@ -771,7 +775,7 @@ onUnmounted(() => chartSession.dispose())
           <label v-if="!isNewowView" class="execution-toggle"><input v-model="showExecutions" type="checkbox"> 委托/成交</label>
         </template>
       </MarketDetailViewNav>
-      <NewowAiAnalysisDialog v-if="isNewowView" :available="aiAvailable" :product-label="[selectedProductName, header?.displayContract].filter(Boolean).join(' · ')" :open="aiOpen" :product="routeResult.identity.symbol" :as-of="newowAiCutoff" :identity-key="identityKey" @close="aiOpen = false" @adopt="adoptAiRecommendation" />
+      <NewowAiAnalysisDialog v-if="isNewowView" :available="aiAvailable" :historical="historyMode" :chart="comparisonChart" :product-label="[selectedProductName, header?.displayContract].filter(Boolean).join(' · ')" :open="aiOpen" :product="routeResult.identity.symbol" :as-of="newowAiCutoff" :identity-key="identityKey" @close="aiOpen = false" @adopt="adoptAiRecommendation" />
       <NewowChartSettings v-if="isNewowView && newowAfterMarketOnly" workstation :open="settingsOpen"
         :context-label="[selectedProductName, header?.displayContract, marketFrequencyLabel(routeResult.identity.frequency), savedStrategy === 'dual_fusion' ? '双策略' : newowDisplayLabel(savedStrategy)].filter(Boolean).join(' · ')"
         :identity-key="identityKey" v-model:annotations="chartAnnotations" v-model:overlays="chartOverlays" v-model:layers="newowLayers"
@@ -859,15 +863,24 @@ onUnmounted(() => chartSession.dispose())
                 {{ historical.window.value.bars.at(-1)?.physicalContract }} · {{ historical.window.value.bars.length }} 根已核验
                 · 输入 {{ historical.window.value.evidence.revision.slice(0, 12) }}</template>
             </p>
-            <div v-if="!pureNewow && !historyMode" class="chart-context-cards">
-              <NewowPublicStatusPanels workstation :chart="publicStatusChart" :checking="automaticHistory.loading.value || publicStatus.loading.value"
-                :decision="publicStatus.decision.value" :observation-at="publicObservationAt" :live-observation="!!publicObservationAt" :strategy="savedStrategy"
+            <div v-if="!pureNewow && !routeResult.identity.newowTest" class="chart-context-cards">
+              <NewowPublicStatusPanels workstation :chart="publicStatusChart" :checking="(historyMode ? historical : automaticHistory).loading.value || publicStatus.loading.value"
+                :decision="publicStatus.decision.value" :study="publicStatus.study.value" :observation-at="publicObservationAt" :live-observation="!!publicObservationAt" :strategy="savedStrategy"
                 :main-rise-state="mainRiseState" :dominant="publicDual?.dominant" :dominant-ready="!!publicDual" :dominant-as-of="publicStatusChart?.meta.as_of" />
-              <section class="chart-price-card"><h3>参考价格</h3>
+              <section class="chart-price-card"><h3>参考价格 · 主图通道 {{ displayChart?.meta.identity.frequency }}</h3>
                 <div>目标参考 <b>{{ chartPriceSummary.target?.display_value ?? '—' }}</b></div>
                 <div>吸筹参考 <b>{{ chartPriceSummary.absorb?.display_value ?? '—' }}</b></div>
                 <small v-if="sourceEvidence && (chartPriceSummary.target || chartPriceSummary.absorb)">{{ newowObservationSourceLabels[sourceEvidence.kind] }} · {{ formatBeijingInstant(sourceEvidence.cutoff) }}</small>
-                <small v-else>当前快照暂无已核验参考价格</small>
+                <small v-else>当前快照暂无已核验主图价格</small>
+                <template v-if="sharedPrices">
+                  <h3>跨周期共享 · 趋势通道</h3>
+                  <div>目标 {{ sharedPrices.shared.target?.frequency }} <b>{{ sharedPrices.shared.target?.display_value ?? '—' }}</b></div>
+                  <div>吸筹 {{ sharedPrices.shared.absorb?.frequency }} <b>{{ sharedPrices.shared.absorb?.display_value ?? '—' }}</b></div>
+                  <small v-if="sharedPrices.shared.absorb?.support_cap_applied">吸筹已按 {{ sharedPrices.current_price.frequency }} 已完成收盘价封顶</small>
+                </template>
+                <div class="source-details">
+                  <NewowPriceSources :rows="priceSources" :guard-status="sharedPrices?.guard_status" label="参考价格来源" />
+                </div>
               </section>
             </div>
             <div v-if="automaticHistory.error.value || comparisonNotice || publicStatus.unavailable.value" class="chart-recovery" role="status">
@@ -889,7 +902,7 @@ onUnmounted(() => chartSession.dispose())
               :period="routeResult.identity.frequency" :series-kind="routeResult.identity.seriesKind"
               :visible-main-indicators="pureNewow ? [] : workstationLayers.overlays" range-detector-source-identity="" :range-detector-anchor-time="null"
               :volume-scoring="false" :show-derived-markers="false" :marker-selection-enabled="false"
-              :research-markers="[...strategyMarkers, ...chartFills.markers.value]"
+              :research-markers="chartFills.markers.value"
               :saved-reference-lines="newowChartDisplay.lines" :reference-levels="newowChartDisplay.levels"
               :newow-main="newowChartDisplay.main" :newow-identity="identityKey"
               @visible-window-change="fillViewport = $event"
@@ -916,16 +929,25 @@ onUnmounted(() => chartSession.dispose())
                 </div>
               </template>
             </MarketKlineStage>
-            <div v-if="chartFillRun || chartFills.failed.value" class="workstation-quick-pane" role="group" aria-label="回测成交">
-              <RouterLink v-if="chartFillRun && showChartFillLink" :to="{ name: 'backtests', params: { runId: chartFillRun.runId } }">本地回测成交</RouterLink>
-              <span v-else-if="chartFillRun">本地回测成交</span>
+            <NewowAuxiliaryReference v-if="!pureNewow && publicStatusChart && chartReference"
+              :key="chartReference.frequency + chartReference.bar_end + chartReference.physical_contract" :value="chartReference" />
+            <button v-if="!pureNewow && comparisonChart" type="button" class="comparison-entry" @click="aiOpen = true">
+              AI 六组合 · {{ comparisonChart.trading_day }} · 回测中心
+            </button>
+            <NewowDailyWeeklyPath v-if="!pureNewow && publicStatus.decision.value" :chart-frequency="publicStatusChart?.meta.identity.frequency" :decision="publicStatus.decision.value"
+              :loading="publicStatus.loading.value" error="" />
+            <div v-if="fillSelection && isRegisteredNewowBacktest(fillSelection)" class="workstation-quick-pane" role="group" aria-label="回测成交">
+              <RouterLink v-if="chartFillRun && showChartFillLink" :to="{ name: 'backtests', params: { runId: chartFillRun.runId } }">回测中心 · 查看 Run</RouterLink>
+              <span v-if="chartFillRun" :title="chartFillRun.resultDigest">{{ chartFillRun.source === 'local' ? '本地' : '已发布库' }} · {{ chartFillRun.runId.slice(0, 10) }} · {{ chartFillRun.since }} 至 {{ chartFillRun.through }}</span>
+              <span v-else-if="chartFills.discovering.value">正在匹配回测…</span>
+              <span v-else-if="!chartFills.failed.value">此品种、策略和周期暂无已完成回测</span>
               <span v-if="chartFills.failed.value" role="status">回测成交暂不可用</span>
               <button v-if="chartFills.failed.value" type="button" @click="chartFills.retry.value++">重读成交</button>
             </div>
             <p v-if="!historyMode && routeResult.identity.newowTest" role="status">此历史策略入口不属于盘后系列。</p>
             <p v-else-if="!newowFrequencyOpen" role="status">当前周期没有牛哇盘后结果，保留行情底图。</p>
             <p v-if="strategyState && !pureNewow" class="market-detail-page__reference-note" role="status" data-testid="newow-strategy-state">
-              {{ strategyState }} · 策略观察 {{ strategyMarkers.length }} 处
+              {{ strategyState }} · 信号状态独立于回测成交
             </p>
             <p v-else-if="automaticIdentity && automaticHistory.window.value && !automaticWindow" role="status">复算窗口与当前行情未对齐，暂不显示策略图层。</p>
           </template>
@@ -1046,11 +1068,13 @@ onUnmounted(() => chartSession.dispose())
 .dialog-footer button:last-child { background:var(--gy-accent); color:var(--gy-text-on-accent); }
 .chart-source-bar .repaint-label { color: var(--gy-status-warning); }
 .chart-context-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr)); gap:6px; padding:6px; background:var(--gy-bg-app); }
+.comparison-entry { padding:9px 14px; font-size:12px; cursor:pointer; text-align:left; border:1px solid var(--gy-border); border-radius:6px; color:var(--gy-text-primary); background:var(--gy-bg-panel); }
 .chart-context-cards:empty { display:none; }
 .chart-context-cards > :deep(section), .chart-price-card, .chart-context-cards > p { background:var(--gy-bg-panel); border:1px solid var(--gy-border); border-radius:5px; padding:6px 9px; margin:0; min-width:0; }
 .chart-context-cards > p { color:var(--gy-text-muted); font-size:12px; }
 .chart-price-card { display:grid; grid-template-columns:1fr 1fr; gap:4px 8px; font-size:11px; color:var(--gy-text-secondary); }
 .chart-recovery { display:flex; align-items:center; gap:8px; padding:4px 9px; font-size:12px; }
+.source-details { grid-column:1/-1; max-height:20rem; overflow:auto; }
 .chart-price-card small { grid-column:1/-1; }
 .chart-context-cards :deep(h3) { font-size:12px; margin:0 0 4px; }
 .chart-context-cards :deep(.strategy-status p) { margin:4px 0; font-size:12px; }

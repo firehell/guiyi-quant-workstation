@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 
 from app.market_data.domain import BarFrequency, CanonicalBar, SeriesKind, SeriesPageQuery
 from app.market_data.market_data_service import MarketDataError, MarketDataService
+from app.market_data.errors import InfrastructureError
+from app.market_data.market_home_overview import (
+    MarketHomeOverviewError, _query_weekly_through_target, after_interruption, home_quality_reasons,
+)
 from app.market_data.research_metrics import ResearchMetrics, Trend, calculate_research_metrics, completed_trend
 
 
@@ -47,6 +52,7 @@ class ProductResearchSnapshot:
     metrics: ResearchMetrics
     recent_daily: tuple[CanonicalBar, ...]
     metric_contract: str | None
+    quality_reasons: tuple[str, ...] = ()
 
 
 class MarketResearchService:
@@ -65,6 +71,51 @@ class MarketResearchService:
         if not bars or bars[-1].trading_day != daily.trading_day:
             return "unavailable", None, None
         return completed_trend(bars), bars[-1].trading_day, bars[-1].bar_end
+
+    def board_snapshot(
+        self, identity: ResearchSeriesIdentity, completed_day: Callable[[], date],
+    ) -> ProductResearchSnapshot:
+        """Only the watch board opts into verified source interruptions."""
+        if identity.series_kind is not SeriesKind.CONTRACT or not identity.contract:
+            raise MarketDataError("PHYSICAL_CONTRACT_REQUIRED")
+        try:
+            return self.product_snapshot(identity)
+        except MarketDataError as exc:
+            if exc.code != "PRICE_UNAVAILABLE":
+                raise
+        market = self._market_data
+        symbol, contract = identity.symbol, identity.contract
+        try:
+            day = completed_day()
+            dominant = next((d for d in market.list_latest_dominants() if d.symbol == symbol), None)
+            if (not dominant or dominant.actual_contract != contract or day > dominant.dominant_mapping_date
+                    or market.dominant_segment_for_day(symbol, day).contract != contract):
+                raise MarketDataError("DOMINANT_CONTEXT_MISSING")
+            bars, gaps = market.query_physical_daily_quality_as_of(
+                symbol=symbol, contract=contract, trading_day=day, limit=300,
+            )
+            daily = after_interruption(bars, gaps)
+            if not daily or daily[-1].trading_day != day:
+                raise MarketDataError("PRICE_UNAVAILABLE")
+            weeks, weekly_gaps, reasons = _query_weekly_through_target(
+                market, symbol=symbol, contract=contract, target_as_of=day, limit=80,
+            )
+        except (InfrastructureError, MarketHomeOverviewError) as exc:
+            raise MarketDataError("MARKET_HOME_DATA_INTEGRITY_ERROR") from exc
+        if not gaps and not weekly_gaps:
+            raise MarketDataError("PRICE_UNAVAILABLE")
+        weekly = after_interruption(weeks, weekly_gaps)
+        if weekly and weekly[-1].bar_end > daily[-1].bar_end:
+            raise MarketDataError("MARKET_HOME_DATA_INTEGRITY_ERROR")
+        metrics = calculate_research_metrics(daily, weekly)
+        return ProductResearchSnapshot(
+            symbol=symbol, product_name=dominant.product_name, sector=dominant.sector,
+            exchange=dominant.exchange, series_kind=identity.series_kind, contract=contract,
+            as_of=day, current_dominant=dominant.actual_contract,
+            dominant_mapping_date=dominant.dominant_mapping_date, metrics=metrics,
+            recent_daily=daily[-80:], metric_contract=contract,
+            quality_reasons=home_quality_reasons(metrics, bool(gaps), bool(weekly_gaps), reasons),
+        )
 
     def product_snapshot(self, identity: ResearchSeriesIdentity) -> ProductResearchSnapshot:
         daily = self._market_data.query_page(

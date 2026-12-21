@@ -16,9 +16,9 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 - 市场首页提供行情列表、扫描和合约视图，品种目录、运行健康、分钟行情与研究数据各自读取。浏览器不推算策略状态。
 - 板块筛选与排序在浏览器完成。分钟报价由批量 WebSocket 更新，按物理合约区分昨收和当前价格。
 - 通用 Research Overlay 仅 `none | htdy`；Newow 使用自身 typed API 和 Workspace 图层，不注册为通用 Overlay。SuBing 的正式 `S↑/S↓` marker 只来自 Event；HTDY 与 SuBing 主图不展示参考交易或收益，也不加载历史参考回放。图表设置保留通用 EMA、MACD、Range Detector 与合约控制。
-- 正式 Market 详情提供自由看盘和牛哇指标；用户可选择趋势、震荡、双策略或主升浪的本地回测结果，选择只影响成交叠加。成交按品种、策略和周期精确匹配最近完成的回测，终笔平仓提示读取该回测已记录的每笔净盈亏。指标与回测成交独立加载。见[工作台合同](openspec/specs/workstation-ui/spec.md)。
+- 正式 Market 详情提供自由看盘和牛哇指标；用户可选择趋势、震荡、双策略或主升浪的本地回测结果，同一回测的成交、仓位、已平仓净盈亏及结算供主图、提醒、决策锚点与波段路径使用。策略和指标单独计算。成交按品种、策略和周期精确匹配最近完成的回测，终笔平仓提示读取该回测已记录的每笔净盈亏。指标与回测成交独立加载。见[工作台合同](openspec/specs/workstation-ui/spec.md)。
 - 盘中行情图层使用米筐已完成分钟 K 线，日线和周线从 Canonical 读取，四副图按需复算。实时详情只显示经确认的行情及其可用状态。
-- 策略详情不显示模糊的“全历史策略效果”，不把账户收益、持仓、订单或成交混入参考交易，也不恢复已退役策略事件。首页独立模拟交易监控可只读展示 TqKq 账户事实；Newow 的固定统计窗口 ReferenceTrade 摘要是只读研究投影，与该账户事实分离。
+- 策略详情不显示模糊的“全历史策略效果”，不把账户收益、持仓、订单或成交混入参考交易，也不恢复已退役策略事件。首页独立模拟交易监控可只读展示 TqKq 账户事实；历史 ReferenceTrade 仅供原资产与复盘读取，工作站无回测时不从策略动作推断仓位或收益。
 
 自由看盘和火天大有六周期（5m/15m/30m/60m/1d/1w）成交量采用 `subing_volume_tier_display_v1`：保留红绿柱，本根量相对同物理合约、同计算段的前一根已完成量，2≤倍数<3在柱顶显示蓝色圆点，倍数≥3显示紫色菱形；低档、无前根、零分母、质量中断及未确认输入不标记。不恢复成交量说明文字、按钮或弹窗。这是独立展示扩展，不修改仅30m分档的研究因子、预警规则或策略动作；牛哇保持现有成交量展示。
 
@@ -40,7 +40,7 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## 模拟交易中心
 
-`/simulations` 与 `/api/v1/simulations` 提供账户、策略登记、原生读回和权益采样查询。[火天大有本地 Paper](docs/research/htdy-paper.md) 按 A、B、B_SECTOR 隔离只读。独立 SimNow 观察宿主沿用 VeighNa CTP，火天大有执行链可在隔离环境验收。见 [模拟交易中心合同](openspec/specs/simulation-center/spec.md)。
+`/simulations` 与 `/api/v1/simulations` 提供账户、策略登记、原生读回和权益采样查询。[火天大有本地 Paper](docs/research/htdy-paper.md) 分别读取 A、B 和独立的 FOUR644 账户。B_SECTOR 仅保留历史记录。独立 SimNow 观察宿主沿用 VeighNa CTP，火天大有执行链可在隔离环境验收。见 [模拟交易中心合同](openspec/specs/simulation-center/spec.md)。
 
 ## 交易日志与复盘中心
 
@@ -67,7 +67,7 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 - 日线收盘报价通过有界 `actual_dominant + 1d + limit=2` 独立读取并标记时间/非实时。参考记录随文档纵向滚动，首次可见读取一次、cursor 手动加载更多；解释和独立比较器按需读取。长身份/原始时间仍可在来源和详情中查询，缺失或不兼容证据不填示例值。
 - 主动作只有各策略自己的 `BUILD/CLEAR`；J、D1–D6、4/7/11、阶段、风险和结构信息是 `quantity_effect=none` 的 Hint。无主动作是有效策略结果，不能与 `EVIDENCE_REQUIRED`、`NOT_APPLICABLE` 或照妖镜重绘混写成“无信号”。
 - 主升浪完整物理 owner 生命周期从黄带开始、此前无真实或 warm-up BUILD、首次黄转蓝时，允许输出经 reader lifecycle evidence 证明的 `CLEAR + INITIAL_CLEAR_NO_ENTRY`。页面标为“清仓（无入场）”，不制造 BUILD、ReferenceTrade、零收益、订单或账户事实；裁剪窗口与分页不承担生命周期证明。
-- ReferenceTrade 是可从固定输入与版本重算的只读投影，不是 Position、Order、Account、Execution、Fill 或 AlertEvent。趋势使用慢线 B、震荡使用 BUILD Low/CLEAR High、主升浪使用 MA45 作为语义参考价；价格与收益使用 Decimal，零手续费、零滑点，不推断手数、资金或真实可成交性。
+- ReferenceTrade 是可从固定输入与版本重算的只读投影，不是 Position、Order、Account、Execution、Fill 或 AlertEvent。趋势使用慢线 B、主升浪使用 MA45 作阈值。工作站信号解释保留 `newow_gap_fill_price_v1`，建仓取阈值与有效 Open 的较高值，清仓取较低值。震荡沿用 BUILD Low/CLEAR High。价格与收益使用 Decimal，零手续费、零滑点，不推断手数、资金或真实可成交性。已保存的历史快照继续按原身份读取。
 - 未清仓记录保持 `OPEN`；主力区段结束但没有 CLEAR 时为 `ROLLOVER_INTERRUPTED`，只使用旧物理合约、旧区段、同周期最后 completed Close 单列参考浮动，不伪造 CLEAR、不跨合约或跨频补价、不计入 CLOSED 统计。
 - 多周期解释必须携带各输入周期 `bar_end` 与快照 `as_of`，不能用未来完成的周线回填历史 60m 决策。`display_window` 与显式 `performance_since/performance_through` 相互独立；缩放或分页不改变参考交易身份与统计。
 - 五窗口页面比较器保持独立页面身份；其同 Bar Close、样本末理论平仓或参数排名不能写入三策略 ReferenceTrade、主动作或正式图表参数。照妖镜保持 `repainting=true / formal_signal_eligible=false`，只供回看，不进入交易、收益或历史当时可知事实。
@@ -85,7 +85,7 @@ Newow 提供显式历史快照入口：当前数据缺失时可主动选择已�
 RB四周期趋势、震荡及独立双策略是早期分阶段验收范围；当前开放与验收状态见 `STATUS.md`。
 
 十八组合为当前代码支持面，不表示所有品种、窗口与面板均通过生产数据或Runtime验收。
-日线、日周、60m 和短分钟为历史分阶段交付顺序。当前支持范围以 v36 能力合同为准。
+日线、日周、60m 和短分钟为历史分阶段交付顺序。支持范围由下方正式能力合同决定。
 同周期主图、主动作/状态、选定副图和ReferenceTrade按各自输入独立验收；依赖未开放周期的
 完整综合解释继续明确不可用。`decision_v2`及路径仍只接受1d/1w/60m，不将短分钟替换成60m。
 旧链接、偏好和API必须与能力合同一致；不改变HTDY/SuBing/Free、通用分钟链路或正式运行配置。
@@ -94,7 +94,7 @@ RB四周期趋势、震荡及独立双策略是早期分阶段验收范围；当
 按各周期 completed Bar、`bar_end` 与 `as_of` 验证；数据已下载/派生不等于产品已开放。
 新版综合评分、公式、参考价格和推送不随日周恢复或 60m 开放自动变更。
 
-实际分阶段开放由 `GET /api/v1/market/newow/product-capabilities` 作为 Web 与 typed API 的共同 authority；
+后端以[能力合同](services/quant-api/app/market_data/newow/capability_contracts.json)和[发布范围](services/quant-api/app/market_data/newow/product_release.py)确定准入，[生成器](tools/generate_newow_capabilities.mjs)据此生成 Web 合同。旧能力查询路由已退出工作站。
 当前 `newow_product_capabilities_v39` 使用 `daily_weekly_intraday_current`，D1 支持现役 43 品种，
 W1 与四个分钟周期使用各自已核验的 41 品种名单。IC、IM 的 Newow 周线和分钟周期仍待核验。
 旧 v31/v32 历史截止、v33 与 v34 候选及 v35／v36 发布合同按各自原身份保存。
@@ -130,7 +130,7 @@ RQData -> staging + hard validation -> Canonical Parquet
 - RQData 是唯一外部行情事实源，Canonical Parquet 是唯一 active Historical Bar 存储，PostgreSQL 不存 Bar。
 - 盘中正式来源为 RQData `bar_<contract>` 实时推送的已完成 1m，经物理合约、交易日、Session 和接收时间校验后进入 Live。5m、15m、30m、60m 由同物理合约、同 Session 的完整 1m 桶聚合。历史补取的分钟只用于展示与预热，盘中新决策由符合既有准入条件的新源完成观察触发。旧 Tick 来源、事件和决策原件作为历史审计证据保存。
 - RQData `1m` session 首根时间是首根 `bar_end`；adapter 必须先减一分钟，将其规范化为统一 `(start, end]` 的排他 start。Canonical 仍只有一个 V2 当前事实，不并行创建 data-version。
-- V2 的 `active_products.txt` 定义 57 个研究品种，`operational_products.txt` 定义持续 Runtime 授权。PD（钯金）、PT（铂金）与 RS（油菜籽）已列入退役名单。
+- V2 的 [研究清单](data/universe/active_products.txt) 定义 43 个研究品种，[运行清单](data/universe/operational_products.txt) 独立定义持续 Runtime 授权。[退役清单](data/universe/retired_products.txt) 与历史研究样本均不用于新增订阅。
 - 物理 Dataset 只有 `continuous` 与 `contract`；`actual_dominant` 只通过 `MainContractMap rank=1` 有效区间拼接。
 - `MarketDataService` 是 Historical consumer 的唯一入口；Redis Live 只承载当日 observation，不能提升为 Canonical。
 - 同物理 contract 的上市有效期内真实 warm-up Bar 可与 rank1 required Bar 共存；它不改变 actual-dominant owner，且任何越界/非 session Bar 都 fail-closed。唯一维护入口是 hash-locked `data contract-warmup`：dry-run 只读，真实 RQData/Canonical apply 必须在 `AGENTS.md` 定义的交办范围内；数据补全或历史候选闭环无需逐批人工批准，由执行者冻结并校验 exact plan hash。

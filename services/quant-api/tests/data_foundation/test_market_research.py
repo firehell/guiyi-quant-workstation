@@ -270,3 +270,56 @@ class _FakeMarketDataService:
             if kwargs["frequency"].value == "1d"
             else self.physical_weekly
         )
+
+
+def test_board_verified_interruption_restarts_each_frequency_and_keeps_strict_reader() -> None:
+    from types import SimpleNamespace
+
+    import pytest
+    from app.market_data.market_data_service import MarketDataError
+
+    class Reader(_FakeMarketDataService):
+        gap = 5
+        fault = "PRICE_UNAVAILABLE"
+
+        def query_page(self, request):
+            raise MarketDataError(self.fault)
+
+        def query_physical_daily_quality_as_of(self, **kwargs):
+            assert kwargs == dict(symbol="jm", contract="JM2510", trading_day=date(2025, 1, 30), limit=300)
+            return (self.daily[:self.gap] + self.daily[self.gap + 1:],
+                    (SimpleNamespace(bar_end=self.daily[self.gap].bar_end),))
+
+        def session_windows(self, **kwargs):
+            return [SimpleNamespace(end=self.daily[-1].bar_end)]
+
+        def query_contract_weekly_replay_quality(self, **kwargs):
+            assert kwargs["cutoff"] == self.daily[-1].bar_end
+            return self.weekly[:15] + self.weekly[16:], (SimpleNamespace(bar_end=self.weekly[15].bar_end),)
+
+    reader = Reader()
+    service = MarketResearchService(reader)
+    identity = ResearchSeriesIdentity("jm", "contract", "JM2510")
+
+    def day():
+        return date(2025, 1, 30)
+
+    with pytest.raises(MarketDataError, match="PRICE_UNAVAILABLE"):
+        service.product_snapshot(identity)
+    snapshot = service.board_snapshot(identity, day)
+    assert snapshot.recent_daily == reader.daily[6:]
+    assert snapshot.metrics == calculate_research_metrics(reader.daily[6:], reader.weekly[16:])
+    assert snapshot.metrics.daily_trend == "up"
+    assert snapshot.metrics.weekly_trend == "unavailable"
+    assert set(snapshot.quality_reasons) == {"daily_price_interrupted", "weekly_price_interrupted", "weekly_rewarming"}
+    reader.gap = 28
+    short = service.board_snapshot(identity, day)
+    assert short.metrics.volume_ratio20 is None and "daily_rewarming" in short.quality_reasons
+    reader.gap = 29
+    with pytest.raises(MarketDataError, match="PRICE_UNAVAILABLE"):
+        service.board_snapshot(identity, day)
+    with pytest.raises(MarketDataError, match="DOMINANT_CONTEXT_MISSING"):
+        service.board_snapshot(ResearchSeriesIdentity("jm", "contract", "JM2509"), day)
+    reader.fault = "BAR_IDENTITY_CONFLICT"
+    with pytest.raises(MarketDataError, match="BAR_IDENTITY_CONFLICT"):
+        service.board_snapshot(identity, day)

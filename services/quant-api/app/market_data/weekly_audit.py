@@ -439,6 +439,7 @@ def _predecessor_summary(content: bytes) -> dict[str, object]:
     """Keep handover bytes intact and expose only the previous service's validated result."""
     raw = json.loads(content)
     return {
+        "runtime_commit": raw["runtime_commit"],
         "status": raw["status"], "finished_at": raw["finished_at"],
         "through": raw.get("through"), "completed": raw["completed"], "total": raw["total"],
         "finding_count": raw["finding_count"] if raw["status"] in {"passed", "findings"} else None,

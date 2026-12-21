@@ -142,6 +142,7 @@ class FakeResearchService:
                 atr14_percentile252=Decimal("0.8"),
             ),
             recent_daily=(bar,),
+            quality_reasons=(),
         )
 
 

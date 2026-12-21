@@ -1,0 +1,80 @@
+{
+  "version": "lms405-first-short-protection-input-v1",
+  "rule": "lms405-first-short-protection-v1",
+  "contract": "LH2605",
+  "trading_day": "2026-04-07",
+  "session": "DAY",
+  "start": "2026-04-07T10:30:00+08:00",
+  "cutoff_exclusive": "2026-04-07T11:05:00.000002+08:00",
+  "plan": {
+    "revision": {
+      "id": "S5285007364983115",
+      "contract": "LH2605",
+      "published_at": "2026-04-07T10:03:00+08:00",
+      "known_at": "2026-04-07T10:04:00+08:00",
+      "source": "https://www.sina.cn/news/detail/5285007364983115.html",
+      "operations": [
+        "PROTECT_EARLY",
+        "PROTECT_REGULAR"
+      ],
+      "expires_at": "2026-04-07T15:00:00+08:00"
+    },
+    "purpose": "PROTECT_ORIGINAL_SHORT",
+    "band": [
+      "9225",
+      "9300"
+    ],
+    "evidence": "作者明确把 9225–9300 与反弹中断相联，要求在突破 9300 前找 V+ 保护空单利润，并指定盘整反弹时用多头 V+。用公开文中的两个端点作研究保护带。第二种研究路径用区内收盘控制。正文版本未标，历史编辑状态未验证。"
+  },
+  "preimage": {
+    "kind": "RESEARCH_ASSUMPTION",
+    "evidence": "假设窗口开始前已有原空一单位，尚无保护多或独立 M。原文回补自述不足以确定当时的腿、账户、数量或 4.0.5 归属。",
+    "book": {
+      "contract": "LH2605",
+      "episode": "lh2605-20260407-first-protection",
+      "direction": "SHORT",
+      "known_at": "2026-04-07T10:04:00+08:00",
+      "original": "1",
+      "protection": "0",
+      "counter_m": "0",
+      "attempt": 1
+    }
+  },
+  "selection": {
+    "frozen_at": "2026-11-29T21:55:47+08:00",
+    "baseline_commit": "ad5676633cad502da1c6e1aa0d2f0ff4a80bfa09",
+    "baseline_rule_sha256": "fec2f637ed661644c38ca3cb85706c3118ce7c6b2da97147d8081181d545c4b4",
+    "window_policy": "盘中公布后，第一个完整独立竞价连续段为 10:30。该段固定观察首 35 根已完成 1m。仅比较所选段，排除 10:04 至早段结束的盘面，亦不把其他时段首触带入。",
+    "rule_policy": "沿用 1→1/5→1 连续关键 K 和 1m 严格收越，区内收盘包含端点，区前需低于近沿且确认分钟前无完成触区。形态的母 K 和确认限于冻结窗口，确认的执行候选新鲜度为一分钟。按原 wait-survival 的边界收回或同周期反向确认诊断同一候选有效性。首触只取本窗口完成 1m 的包络相交。无法分清的分钟内顺序显式保留。",
+    "exclusions": {
+      "development_checkpoints": [
+        "JM2701",
+        "SH2701",
+        "V2609"
+      ],
+      "paired_bands": [
+        "RU2701",
+        "FG2701",
+        "SH2701",
+        "I2701"
+      ],
+      "wait_survival": [
+        "RU2701",
+        "SH2701",
+        "JM2701",
+        "OI2701"
+      ],
+      "earlier_same_role_or_already_replayed": [
+        "FG2601",
+        "JM2601",
+        "FG2609",
+        "SA2609",
+        "TA2609",
+        "LH2701"
+      ],
+      "other_lh2605_use": "30aea8aef0 于 2026-04-15 用 LH2605 检查 9280 旧空试错退出，使用 S5288088578560326，4 月 7 日计划与此规则均未参与；3 月 27 日 S5281012641957537 仅列来源 pre-screen，未做市场回放。",
+      "other_roles": "OI2605 锁定后反向 M、CF2609/P2701 原多的镜像保护或强侧目标、JD2607 原多防守和 P2609 未能定位同用途长保护带均排除。"
+    },
+    "coverage_policy": "计划、用途与开发清单先选，留待读取 Catalog 确认。行情结果不触发替换样本。"
+  }
+}

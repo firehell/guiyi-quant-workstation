@@ -69,6 +69,7 @@ RETIRED_ENTRYPOINTS = (
     "apps/quant-web/package-lock.json",
 )
 RETIRED_HTTP_404_PATHS = (
+    "/api/v1/market/newow/product-capabilities",
     "/api/v1/market/research/home-overview",
     "/api/v1/market/newow/home-projection",
     "/api/dashboard/summary",

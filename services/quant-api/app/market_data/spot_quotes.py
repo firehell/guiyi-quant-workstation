@@ -1,5 +1,6 @@
-"""Daily SunSirs spot benchmarks for the Market overview."""
-from datetime import date, datetime
+"""Display-only daily spot benchmarks for the Market overview."""
+from datetime import date, datetime, timedelta
+from threading import Lock
 from decimal import Decimal, InvalidOperation
 import fcntl
 from html.parser import HTMLParser
@@ -8,13 +9,15 @@ import logging
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
-from urllib.request import urlopen
+import subprocess
+import os
 from zoneinfo import ZoneInfo
+
+from app.core.env import PROJECT_ROOT
 
 from app.runtime_handover import runtime_directory
 
 _BEIJING = ZoneInfo("Asia/Shanghai")
-_SOURCE = "https://www.100ppi.com/sf/"
 _CACHE = runtime_directory() / "market-sunsirs-spot-quotes.json"
 _SYMBOLS = {
     "铜": "cu", "螺纹钢": "rb", "锌": "zn", "铝": "al", "黄金": "au",
@@ -39,12 +42,15 @@ class _SpotTable(HTMLParser):
     def __init__(self):
         super().__init__()
         self.rows: list[list[str]] = []
+        self.parents: list[tuple[list[str], list[str] | None]] = []
         self.row: list[str] | None = None
         self.cell: list[str] | None = None
 
     def handle_starttag(self, tag, attrs):
         if tag == "tr":
-            self.row = []
+            if self.row is not None:
+                self.parents.append((self.row, self.cell))
+            self.row, self.cell = [], None
         elif tag in {"td", "th"} and self.row is not None:
             self.cell = []
 
@@ -58,15 +64,16 @@ class _SpotTable(HTMLParser):
             self.cell = None
         elif tag == "tr" and self.row is not None:
             self.rows.append(self.row)
-            self.row = None
+            self.row, self.cell = self.parents.pop() if self.parents else (None, None)
 
 
 def _parse_quotes(html: str, today: date) -> dict:
     table = _SpotTable()
     table.feed(html)
     published = None
+    clock = None
     in_quotes = False
-    quotes: dict[str, dict[str, str]] = {}
+    entries = []
     for row in table.rows:
         if not row:
             continue
@@ -74,20 +81,41 @@ def _parse_quotes(html: str, today: date) -> dict:
         if "来源：生意社" in text:
             stamp = re.search(r"(\d{4})年(\d{1,2})月(\d{1,2})日", text)
             if stamp:
+                if published is not None:
+                    raise ValueError("Ambiguous SunSirs publication")
                 published = date(*(int(part) for part in stamp.groups()))
+                clock = re.search(r"\b(?:[01]\d|2[0-3]):[0-5]\d\b", text)
         if "现货" in row and "最近合约" in row and "主力合约" in row:
+            if in_quotes or row[:2] != ["商品", "现货"] or published is None:
+                raise ValueError("Unexpected SunSirs columns")
             in_quotes = True
         if not in_quotes or len(row) != 8 or row[0] not in _SYMBOLS:
             continue
-        name = row[0]
+        if published is None or published > today:
+            raise ValueError("Invalid SunSirs publication date")
+        entries.append((row[0], row[1]))
+    if published is None:
+        raise ValueError("Missing SunSirs publication")
+    quotes = _benchmarks(entries, published)
+    if clock:
+        for quote in quotes.values():
+            quote["published"] = clock.group()
+    return quotes
+
+
+def _benchmarks(entries, published: date) -> dict:
+    quotes: dict[str, dict[str, str]] = {}
+    for name, value in entries:
+        if name not in _SYMBOLS or not re.fullmatch(r"[0-9]{1,10}(?:[.][0-9]{1,8})?", value):
+            continue
         symbol = _SYMBOLS[name]
         try:
-            price = Decimal(row[1])
+            price = Decimal(value)
         except InvalidOperation:
             continue
         if not price.is_finite() or price <= 0:
             continue
-        if published is None or published > today or symbol in quotes:
+        if symbol in quotes:
             raise ValueError("Invalid SunSirs spot table")
         quotes[symbol] = {
             "price": format(price, "f"), "date": published.isoformat(),
@@ -100,15 +128,18 @@ def _parse_quotes(html: str, today: date) -> dict:
 
 
 def _query(today: date) -> dict:
-    with urlopen(_SOURCE, timeout=8) as response:
-        raw = response.read(1_000_001)
-    if len(raw) > 1_000_000:
-        raise ValueError("SunSirs spot table too large")
-    try:
-        html = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        html = raw.decode("gb18030")
-    return _parse_quotes(html, today)
+    # A plain HTTP response may only contain the page bootstrap.
+    script = PROJECT_ROOT / "apps/quant-web/scripts/readSunSirs.mjs"
+    result = subprocess.run(
+        ["/opt/homebrew/bin/node", str(script)], cwd=script.parent,
+        env={k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR", "LANG") if k in os.environ},
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=26, check=True,
+    )
+    quotes = _parse_quotes(result.stdout.decode("utf-8"), today)
+    # The nested spread tables must not displace product/spot columns.
+    if not {"cu", "ta", "m", "si"} <= quotes.keys():
+        raise ValueError("Incomplete SunSirs exchange sections")
+    return quotes
 
 
 def _save(path: Path, snapshot: dict) -> None:
@@ -129,7 +160,8 @@ def daily_spot_quotes() -> dict:
     _CACHE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with _CACHE.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        today = datetime.now(_BEIJING).date()
+        now = datetime.now(_BEIJING)
+        today = now.date()
         try:
             snapshot = json.loads(_CACHE.read_text(encoding="utf-8"))
             if (not isinstance(snapshot, dict)
@@ -140,8 +172,14 @@ def daily_spot_quotes() -> dict:
                 raise ValueError("MARKET_SPOT_QUOTE_CACHE_INVALID")
         except (FileNotFoundError, ValueError):
             snapshot = {"attempted_on": None, "quotes": {}}
-        snapshot["quotes"] = {symbol: quote for symbol, quote in snapshot["quotes"].items() if symbol in active}
-        if snapshot["attempted_on"] == today.isoformat():
+        snapshot["quotes"] = {
+            symbol: quote for symbol, quote in snapshot["quotes"].items()
+            if symbol in active and isinstance(quote.get("instrument"), str)
+            and _SYMBOLS.get(quote["instrument"].split("（")[0]) == symbol
+            and quote["date"] <= today.isoformat()
+        }
+        # Save the single daily attempt for the afternoon publication.
+        if (now.hour, now.minute) < (16, 30) or snapshot["attempted_on"] == today.isoformat():
             return snapshot["quotes"]
 
         # Claim the day before contacting the provider, including across restarts.
@@ -157,3 +195,66 @@ def daily_spot_quotes() -> dict:
                 snapshot["quotes"][symbol] = quote
         _save(_CACHE, snapshot)
         return snapshot["quotes"]
+
+
+# Fixed universe and once per Beijing session phase per API process. These are
+# reference prices, never historical bars, settlement prices or trading inputs.
+_RQ_METALS = {"AU9999.SGEX": ("au", "上海金午盘基准价", "元/克"),
+              "AG9999.SGEX": ("ag", "上海银午盘基准价", "元/千克")}
+_RQ_INDICES = {"000905.XSHG": ("ic", "中证500收盘", "点"),
+               "000852.XSHG": ("im", "中证1000收盘", "点")}
+_rq_lock = Lock()
+_rq_phase: tuple[date, int] | None = None
+_rq_cache: dict[str, dict[str, str]] = {}
+
+
+def _reference_rows(frame, instruments, field, through):
+    result = {}
+    if frame is None:
+        return result
+    if list(frame.index.names) != ["order_book_id", "date"] or not frame.index.is_unique:
+        raise ValueError("REFERENCE_IDENTITY_INVALID")
+    for (code, stamp), value in frame[field].items():
+        symbol, name, unit = instruments[code]
+        day = stamp.date()
+        if day > through or value is None:
+            continue
+        price = Decimal(str(value))
+        if not price.is_finite() or price <= 0:
+            continue
+        if symbol not in result or result[symbol]["date"] < day.isoformat():
+            result[symbol] = dict(price=format(price, "f"), date=day.isoformat(),
+                                  unit=unit, instrument=f"{name} · {code}", source="rqdata", code=code)
+    return result
+
+
+def rq_reference_quotes() -> dict:
+    from app.market_data.rqdata_adapter import RQDataClient
+
+    global _rq_phase
+    with _rq_lock:
+        now = datetime.now(_BEIJING)
+        today = now.date()
+        # Exclude intraday provisional closes. Recheck after publication.
+        minute = now.hour * 60 + now.minute
+        phase = (today, sum(minute >= t for t in (15 * 60 + 15, 18 * 60)))
+        if phase != _rq_phase:
+            _rq_phase = phase
+            through = today if phase[1] else today - timedelta(days=1)
+            start = through - timedelta(days=14)
+            try:
+                api = RQDataClient().api
+            except Exception:
+                logging.getLogger(__name__).warning("SPOT_REFERENCE_CLIENT_UNAVAILABLE")
+                return dict(_rq_cache)
+            for instruments, field in ((_RQ_METALS, "noon"), (_RQ_INDICES, "close")):
+                try:
+                    if field == "noon":
+                        frame = api.get_spot_benchmark_price(list(instruments), start, through)
+                    else:
+                        frame = api.get_price(list(instruments), start_date=start, end_date=through,
+                                              frequency="1d", fields=["close"], adjust_type="none")
+                    _rq_cache.update(_reference_rows(frame, instruments, field, through))
+                except Exception:
+                    logging.getLogger(__name__).warning("SPOT_REFERENCE_READ_FAILED_%s", field)
+        return dict(_rq_cache)

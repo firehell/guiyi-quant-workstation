@@ -1,3 +1,5 @@
+import { runParams, type NewowChartRun } from '../utils/newowBacktestFills.ts'
+import { validRunIdentity, validRunMetrics, type RunIdentity, type RunMetrics } from '../utils/newowChartStudy.ts'
 import { previewInstant } from '../utils/candidatePreviewInstant.ts'
 
 export interface AiSummary {
@@ -57,7 +59,26 @@ export interface AiAnalysis {
   combos: AiCombo[]
   four_step?: AiFourStep | null
 }
-type Transport = (path: string, config: { params: { product: string; as_of: string }; signal?: AbortSignal; timeout: number }) => Promise<unknown>
+export interface RunCombo extends Pick<AiCombo, 'strategy' | 'frequency' | 'score' | 'is_best'>, Partial<Omit<RunIdentity, 'strategy' | 'frequency'>> {
+  summary: RunMetrics | null
+  reason: 'unsettled' | 'no_run' | 'unverified' | null
+}
+export interface RunComparison {
+  schema_version: 'newow_backtest_comparison_v1'
+  product: string
+  as_of: string
+  combos: RunCombo[]
+  executable: false
+  four_step_reason: 'NO_NATIVE_STRATEGY'
+}
+export interface ComparisonChart {
+  run?: NewowChartRun | null
+  strategy: string
+  frequency: string
+  trading_day: string
+  revision: string
+}
+type Transport = (path: string, config: { params: Record<string, string>; signal?: AbortSignal; timeout: number }) => Promise<unknown>
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const integer = (v: unknown): v is number => Number.isSafeInteger(v) && Number(v) >= 0
 const decimal = (v: unknown): v is string => typeof v === 'string' && /^-?\d+(?:\.\d+)?$/.test(v) && Number.isFinite(Number(v))
@@ -129,7 +150,38 @@ export function validateAiAnalysis(value: unknown, product: string, asOf: string
     && best === (value.combos.some(c => record(c) && record(c.summary) && Number(c.summary.trade_count) >= 3) ? 1 : 0)
 }
 
-export async function getNewowAiAnalysis(product: string, asOf: string, options: { signal?: AbortSignal; request?: Transport; historicalSnapshot?: boolean } = {}): Promise<AiAnalysis> {
+function verifiedComparison(value: unknown, product: string, asOf: string, chart: ComparisonChart): value is RunComparison {
+  if (!record(value) || value.schema_version !== 'newow_backtest_comparison_v1' || value.product !== product ||
+      value.executable !== false || value.four_step_reason !== 'NO_NATIVE_STRATEGY' || typeof value.as_of !== 'string' ||
+      previewInstant(asOf) === null || previewInstant(value.as_of) !== previewInstant(asOf) ||
+      !Array.isArray(value.combos) || value.combos.length !== 6) return false
+  const keys = new Set<string>()
+  let best = 0, scored = 0
+  for (const row of value.combos as RunCombo[]) {
+    const key = row?.strategy + ':' + row?.frequency
+    if (!row || !['trend','oscillation'].includes(row.strategy) || !['1d','1w','60m'].includes(row.frequency) ||
+        keys.has(key) || typeof row.is_best !== 'boolean') return false
+    keys.add(key)
+    const pin = chart.run?.frequency === row.frequency && chart.run.strategy === row.strategy ? chart.run : null
+    if (row.reason !== null && !['no_run','unverified','unsettled'].includes(row.reason)) return false
+    if (row.reason === null || row.reason === 'unsettled') {
+      if (!validRunIdentity(row as RunIdentity, product, row.strategy, row.frequency, pin)) return false
+    }
+    if (row.reason !== null ? row.summary !== null :
+      !row.summary || row.through! > chart.trading_day || !validRunMetrics(row.summary, asOf)) return false
+    if (row.score !== null) {
+      if (!decimal(row.score) || Number(row.score) < 0 || Number(row.score) > 1 || !row.summary || row.summary.trade_count < 3) return false
+      scored++
+    }
+    if (row.is_best) {
+      if (row.score === null) return false
+      best++
+    }
+  }
+  return scored === 0 ? best === 0 : scored >= 2 && best === 1
+}
+
+export async function getNewowAiAnalysis(product: string, asOf: string, options: { signal?: AbortSignal; request?: Transport; historicalSnapshot?: boolean; chart?: ComparisonChart | null } = {}): Promise<AiAnalysis | RunComparison> {
   if (options.historicalSnapshot) asOf = historicalAnalysisAsOf(asOf)
   const transport = options.request ?? (async (path, config) => {
     const { default: request } = await import('./request.ts')
@@ -137,7 +189,17 @@ export async function getNewowAiAnalysis(product: string, asOf: string, options:
   })
   let value: unknown
   try {
-    value = await transport('/market/newow/ai-analysis', { params: { product, as_of: asOf }, signal: options.signal, timeout: 35000 })
+    if (options.chart) {
+      const { strategy, frequency, trading_day, revision } = options.chart
+      const data = await transport('/market/newow/historical-chart', { params: {
+        product, strategy, frequency, trading_day, section: 'comparison', ...runParams(options.chart.run),
+      }, signal: options.signal, timeout: 95000 })
+      if (!record(data) || !digest(revision) || data.revision !== revision || data.trading_day !== trading_day ||
+        !verifiedComparison(data.comparison, product, asOf, options.chart)) throw new Error('NEWOW_SNAPSHOT_GENERATION_CONFLICT')
+      return data.comparison
+    } else {
+      value = await transport('/market/newow/ai-analysis', { params: { product, as_of: asOf }, signal: options.signal, timeout: 35000 })
+    }
   } catch (error) {
     const response = record(error) && record(error.response) ? error.response : null
     const detail = response && record(response.data) && record(response.data.detail) ? response.data.detail : null

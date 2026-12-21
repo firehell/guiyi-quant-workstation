@@ -426,13 +426,39 @@ test('research links retain the selected run and case without starting a task', 
   expect(writes).toEqual([])
 })
 
+test('trade journal retains the selected week through reload and browser history', async ({ page }) => {
+  await mockSources(page)
+  await page.goto('/trade-journal?day=2026-11-26')
+  const reviews = page.getByRole('button', { name: '日周复盘', exact: true })
+  await reviews.click()
+  await expect(reviews).toHaveAttribute('aria-pressed', 'true')
+  const dayUrl = page.url()
+  await page.getByRole('button', { name: '交易周', exact: true }).click()
+  await expect(page).toHaveURL(url => url.searchParams.get('tab') === 'reviews'
+    && url.searchParams.get('day') === '2026-11-26' && url.searchParams.get('period') === 'week')
+  await page.reload()
+  await expect(reviews).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: '交易周', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByText('周起始 2026-11-23')).toBeVisible()
+  await expect(page.getByLabel('选择日期')).toHaveValue('2026-11-26')
+  await page.goBack()
+  await expect(page).toHaveURL(dayUrl)
+  await expect(reviews).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: '交易日', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByLabel('选择日期')).toHaveValue('2026-11-26')
+})
+
 test('operations keeps verified coverage and task links when other sources fail', async ({ page }) => {
   const bar = minute => `2026-11-27T14:${minute}:00+08:00`
   let backtestReads = 0
   let paperReads = 0
   await mockSources(page, route => route.fulfill({ json: {
     status: 'degraded', generated_at: bar(32),
-    runtime_identity: { services: { api: { process_state: 'running' }, archive: { process_state: 'idle' }, weekly_audit: { process_state: 'idle' } } },
+    runtime_identity: { services: {
+      api: { process_state: 'running' }, web: { process_state: 'running' }, weekly_audit: { process_state: 'idle' },
+      after_market: { process_state: 'idle' }, late_provider_recovery: { process_state: 'idle' },
+      live_market: { process_state: 'running' }, 'market-feed': { process_state: 'running' },
+    } },
     components: { db: { status: 'ok' }, redis: { status: 'ok' },
       after_market: { status: 'ok', last_successful_trading_day: '2026-11-26' },
       live_market: { status: 'degraded', operational_count: 3, coverage: {
@@ -457,7 +483,8 @@ test('operations keeps verified coverage and task links when other sources fail'
   })
   await page.setViewportSize({ width: 1164, height: 960 })
   await page.goto('/workstation')
-  await expect(page.getByLabel('运行读回摘要')).toContainText('1 / 2 在线')
+  await expect(page.getByLabel('运行读回摘要')).toContainText('2 / 4 运行中')
+  await expect(page.getByLabel('运行读回摘要')).toContainText('2 项等待调度')
   await expect(page.getByLabel('运行读回摘要')).toContainText('0 / 2 品种')
   await expect(page.locator('.op-strip .missing')).toHaveCount(3)
   await expect(page.getByText('应到 — · 实际 — · 首缺 —')).toBeVisible()

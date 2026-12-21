@@ -301,6 +301,7 @@ class BreakoutEventOut(_Out):
 
 
 class ChartValueOut(_Out):
+    reduce_ends: list[AwareDatetime] = Field(default_factory=list)
     breakout_events: list[BreakoutEventOut] = Field(default_factory=list)
     display_events: list[DisplayEventOut] = Field(default_factory=list)
     caution_events: list[CautionDisplayEventOut] = Field(default_factory=list)

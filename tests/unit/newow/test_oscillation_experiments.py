@@ -70,16 +70,30 @@ def test_test2_locked_target_does_not_follow_rolling_hhv():
     assert r[-1].state.target_price == D(120) and not r[-1].signals
 
 
-def test_restart_prefix_and_segment_reset():
+@pytest.mark.parametrize("kind", list(ExperimentKind))
+def test_restart_prefix_and_segment_reset(kind):
     bars = tuple(bar(i, h=120 if i == 0 else 110) for i in range(20))
-    for kind in ExperimentKind:
+    if kind is ExperimentKind.TEST5:
+        from guiyi_quant.newow import oscillation_trueup as trueup
+
+        assert kind.formula_version == trueup.OSCILLATION_FORMULA_VERSION
+        with pytest.raises(ValueError, match="NEWOW_TEST5_REQUIRES_TRUEUP_PRODUCT"):
+            calculate_experiment_series(bars, kind)
+        all_result = trueup.calculate_oscillation_series(bars)
+        prefix = trueup.calculate_oscillation_series(bars[:12])
+        restored = trueup.restore_oscillation_state(asdict(prefix[-1].state))
+        assert restored == prefix[-1].state and restored.holding
+        assert trueup.step_oscillation(restored, bars[12]) == all_result[12]
+        reset = trueup.step_oscillation(restored, bar(12, segment="b"))
+        assert reset == trueup.calculate_oscillation_series((bar(12, segment="b"),))[0]
+    else:
         all_result = calculate_experiment_series(bars, kind)
         prefix = calculate_experiment_series(bars[:12], kind)
-        assert prefix == all_result[:12]
         restored = restore_experiment_state(asdict(prefix[-1].state))
         assert step_experiment(restored, bars[12], kind) == all_result[12]
         reset = step_experiment(restored, bar(12, segment="b"), kind)
-        assert not reset.signals and reset.state.history_count == 1
+    assert prefix == all_result[:12]
+    assert not reset.signals and reset.state.history_count == 1
 
 
 def test_ideal_same_bar_close_and_no_forceclose():

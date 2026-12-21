@@ -1,10 +1,12 @@
-"""Two active local forward accounts. No broker or outbound order adapter."""
+"""Isolated HTDY and shared-strategy forward cohorts. No broker or outbound order adapter."""
 
+import fcntl
 import json
 import os
 import re
 import signal
 import sqlite3
+import subprocess
 import sys
 from contextlib import closing
 from dataclasses import replace
@@ -20,8 +22,10 @@ from zoneinfo import ZoneInfo
 from app.market_data.observation_stream import FORWARD_MAX_DELAY
 from app.runtime_handover import runtime_directory
 from app.simulation_center.htdy_forward_store import (
+    FOUR_PROFILE,
     GROUPS,
     PROFILE,
+    SHARED_PROFILE,
     books,
     identity,
     open_db,
@@ -30,7 +34,7 @@ from app.simulation_center.htdy_forward_store import (
     stamp,
     summary,
 )
-from guiyi_quant.htdy_paper import PRODUCTS, frequencies, product, require
+from guiyi_quant.htdy_paper import FOUR_CAPS, PRODUCTS, SHARED_PRODUCTS, frequencies, product, require
 from guiyi_quant.htdy_paper.journal import canonical
 from guiyi_quant.htdy_paper.local import _restore, _wire
 from guiyi_quant.htdy_paper.execution import INDEPENDENT, can_submit
@@ -89,6 +93,7 @@ def check_run_binding(profile, revision, pins):
     require(
         re.fullmatch("[0-9a-f]{40}", activated or "")
         and re.fullmatch("[0-9a-f]{40}", revision)
+        and (profile.get("policy") != FOUR_PROFILE or activated == revision)
         and (
             (not pins and activated == revision)
             or tuple(pins) == (profile["id"], activated, revision)
@@ -97,17 +102,19 @@ def check_run_binding(profile, revision, pins):
     )
 
 
-def setup(target, revision=None):
+def setup(target, revision=None, *, shared=False, four=False):
+    require(not (four and shared), "FORWARD_PROFILE_MISMATCH")
+    policy = FOUR_PROFILE if four else SHARED_PROFILE if shared else PROFILE
     require(
         target.parent.resolve() == target.parent and not os.path.lexists(target),
         "FORWARD_ALREADY_EXISTS",
     )
     root = Path(mkdtemp(dir=target.parent, prefix=".forward-"))
     private(root)
-    for name in ("profile.json", "signals.sqlite", *(g + ".sqlite" for g in GROUPS)):
+    for name in ("profile.json", "signals.sqlite", *(g + ".sqlite" for g in policy["frequencies"])):
         require(not os.path.lexists(root / name), "FORWARD_ALREADY_EXISTS")
     profile = dict(
-        policy=PROFILE, id=uuid4().hex, activated=stamp(utc()), revision=revision
+        policy=policy, id=uuid4().hex, activated=stamp(utc()), revision=revision
     )
     publish(root, "profile.json", profile, new=True)
     for book in books(root, profile).values():
@@ -123,6 +130,10 @@ def setup(target, revision=None):
         CREATE TABLE observations(day TEXT,book TEXT,source TEXT,signal TEXT,status TEXT,PRIMARY KEY(book,source));
         CREATE INDEX signal_day ON observations(day,book);
         """)
+        if shared:
+            db.execute("CREATE TABLE jm_warmup(day TEXT PRIMARY KEY,proof TEXT NOT NULL)")
+            db.execute("CREATE TABLE jm_inputs(day TEXT,period TEXT,endpoint TEXT,digest TEXT NOT NULL,"
+                       "PRIMARY KEY(day,period,endpoint))")
         db.execute("INSERT INTO metadata VALUES (?)", (canonical(profile),))
     require(not os.path.lexists(target), "FORWARD_ALREADY_EXISTS")
     os.rename(root, target)
@@ -152,10 +163,10 @@ def limit_checks(provider, root, day, mapping, now):
     return checks
 
 
-def report(root):
+def report(root, *, shared=False, four=False):
     from scripts.research import htdy_forward_terms as provider
 
-    profile = identity(root)
+    profile = identity(root, shared=shared, four=four)
     with closing(open_db(root, profile, readonly=True)) as db:
         result = {}
         boundaries = set()
@@ -222,8 +233,8 @@ def report(root):
             revision=hb.get("revision", profile["revision"]),
             activated_revision=profile["revision"],
             policy=profile["policy"],
-            active_groups=list(result),
-            execution_started=stamp(boundary) if boundary else None,
+            active_groups=[] if shared else list(result),
+            execution_started=stamp(boundary) if boundary else (profile["activated"] if shared or four else None),
             accounts=result,
             paired_days=streak,
             day={k: row[k] for k in row.keys() if k != "scope"} if row else None,
@@ -292,15 +303,20 @@ def execution_boundary(root, now, *, apply=False):
 
 
 class Forward:
+    shared = False
+    four = False
+
     def __init__(self, root, feed, provider, clock=utc, *, revision=None, roll=None):
         self.roll = roll
         self.resume_at = clock()
         self.root, self.feed, self.provider, self.clock = root, feed, provider, clock
-        self.profile = identity(root)
+        self.profile = identity(root, shared=self.shared, four=self.four)
+        self.products = tuple(FOUR_CAPS) if self.four else SHARED_PRODUCTS if self.shared else PRODUCTS
         self.revision = revision or self.profile["revision"]
         self.start = datetime.fromisoformat(self.profile["activated"])
         self.books = books(root, self.profile)
         self.db = open_db(root, self.profile)
+        # Never silently drop a queued instruction from a retired account.
         waiting = self.db.execute("SELECT DISTINCT book FROM observations WHERE status='WAIT'")
         if any(group not in self.books for (group,) in waiting):
             self.db.close()
@@ -340,9 +356,12 @@ class Forward:
             (canonical(sorted(self.issues)), str(self.day)),
         )
 
+    def periods(self, p):
+        return {frequencies(g)[p] for g in self.books}
+
     def enter(self, day, mapping, clocks, now):
         require(
-            set(mapping) == set(clocks) == set(PRODUCTS)
+            set(mapping) == set(clocks) == set(self.products)
             and all(product(c) == p and clocks[p] for p, c in mapping.items()),
             "FORWARD_MAPPING_INVALID",
         )
@@ -391,8 +410,8 @@ class Forward:
         self.latest = {}
         self.expected = {
             (p, f): set(self.feed.signal_ends(day, p, f))
-            for p in PRODUCTS
-            for f in {frequencies(g)[p] for g in GROUPS}
+            for p in self.products
+            for f in self.periods(p)
         }
         require(all(self.expected.values()), "FORWARD_SIGNAL_SCHEDULE_UNPROVEN")
         self.seen = {
@@ -438,6 +457,9 @@ class Forward:
         self.old_contracts.add(fill["contract"])
         self.roll_done[group, product(fill["contract"])] = fill["known_at"]
 
+    def persistent_exit(self, obs):
+        return False
+
     def expire_missed(self):
         now = self.clock()
         for g, state in self.states.items():
@@ -462,7 +484,7 @@ class Forward:
                 )
                 if (g, obs.source_id) in self.restored_reverse:
                     self.expire_signal(g, obs, "INTERRUPTED_REVERSE")
-                elif obs.contract != self.mapping[p] or late:
+                elif obs.contract != self.mapping[p] or (late and not self.persistent_exit(obs)):
                     self.expire_signal(
                         g, obs, "CONTRACT_CHANGED" if not late else "MISSED_INTENT"
                     )
@@ -494,7 +516,8 @@ class Forward:
         )
         order = next((x for x in self.states[g].pending if x.terms.contract == c), None)
         if order is None:
-            if now < ends[0] - MINUTE:
+            # Native four-product rolls create the intent at the first 1m callback.
+            if now < (ends[0] if self.four else ends[0] - MINUTE):
                 return "WAITING_SESSION"
             retrying = self.states[g].execution_policy == INDEPENDENT and any(
                 k.startswith(f"execute/roll/{self.day}/{c}/") and v is None
@@ -551,7 +574,7 @@ class Forward:
 
     def process_rolls(self):
         pending = {}
-        for g in GROUPS:
+        for g in self.books:
             for lot in self.old_positions(g):
                 c = lot.contract
                 try:
@@ -571,7 +594,8 @@ class Forward:
         }
 
     def terms(self, p, now):
-        spec = self.provider.load_terms(
+        loader = self.provider.load_four_terms if self.four else self.provider.load_terms
+        spec = loader(
             self.root.parent / "terms", self.day, self.mapping[p], now
         )
         require(
@@ -588,12 +612,13 @@ class Forward:
         self.refresh_at = now.replace(second=0, microsecond=0) + MINUTE
         try:
             self.latest["refresh"] = self.provider.refresh(
-                self.root.parent / "terms", self.day, self.mapping, now
+                self.root.parent / "terms", self.day, self.mapping, now,
+                **({"clocks": self.clocks} if self.shared or self.four else {}),
             )
             self.latest.pop("provider", None)
         except Exception as exc:
             self.latest["provider"] = code(exc)
-        for p in PRODUCTS:
+        for p in self.products:
             try:
                 self.terms(p, self.clock())
                 self.ready[p] = "READY"
@@ -729,7 +754,7 @@ class Forward:
         ):
             self.fail(f"{g}:{p}:ROLL_BARRIER")
             return "BLOCKED:ROLL_BARRIER"
-        end = candidate(self.clocks[p], now)
+        end = candidate(self.clocks[p], now, retry=self.shared or self.four)
         try:
             spec = self.terms(p, now)
         except ValueError as exc:
@@ -772,8 +797,20 @@ class Forward:
         if end - MINUTE <= now:
             self.fail(f"{g}:{p}:MISSED_ORDER_WINDOW")
             return "BLOCKED:MISSED_ORDER_WINDOW"
+        extra = {}
+        if (self.shared or self.four) and p != "jm" and not any(x.contract == obs.contract for x in state.positions):
+            # Match the native HTDY leg's prior physical quote at submission.
+            # Keep the originating signal unchanged for reverse/deferred identity.
+            row = self.db.execute(
+                "SELECT endpoint, price, source FROM bars WHERE day=? AND symbol=? AND period='1m' "
+                "ORDER BY endpoint DESC LIMIT 1", (str(self.day), p),
+            ).fetchone()
+            if not row or now - datetime.fromisoformat(row["endpoint"]) > FORWARD_MAX_DELAY:
+                self.fail(f"{g}:{p}:NO_RECENT_ENTRY_QUOTE")
+                return "BLOCKED:NO_RECENT_ENTRY_QUOTE"
+            extra["opening_quote"] = (datetime.fromisoformat(row["endpoint"]), D(row["price"]), row["source"])
         role = self.commit(
-            g, key, "plan", signal=obs, terms=spec, now=now, expected_end=end
+            g, key, "plan", signal=obs, terms=spec, now=now, expected_end=end, **extra
         )[1]["role"]
         return role
 
@@ -866,8 +903,13 @@ class Forward:
         )
         if f == "1m":
             self.execute(event, p, end)
+        self.observe(event, p, f, end, now)
+
+    def observe(self, event, p, f, end, now):
+        if f == "1m":
             return
-        groups = [g for g in GROUPS if frequencies(g)[p] == f]
+        source = event.observation_id
+        groups = [g for g in self.books if frequencies(g)[p] == f]
         try:
             require(now - end <= FORWARD_MAX_DELAY, "FORWARD_LATE_RECEIPT")
             obs = self.feed.signal(event, groups[0], now)
@@ -888,6 +930,8 @@ class Forward:
             return
         for g in groups:
             signal = replace(obs, group=g)
+            if self.shared:
+                signal = replace(signal, reference_price=D(str(event.data["close"])))
             self.db.execute(
                 "INSERT INTO observations VALUES(?,?,?,?,?)",
                 (
@@ -898,6 +942,12 @@ class Forward:
                     "WAIT" if obs.directions else "NO_SIGNAL",
                 ),
             )
+
+    def intent_time(self, p, obs):
+        known = obs.seen
+        if self.four:
+            known = max(known, obs.end + timedelta(seconds=FOUR_PROFILE["signal_delay_seconds"]))
+        return next((t for t in self.clocks[p] if t > known), None)
 
     def intent_received(self, p, intent, now):
         row = self.db.execute(
@@ -912,14 +962,16 @@ class Forward:
             <= now
         )
 
-    def decisions(self):
+    def carried(self):
         for g, state in self.states.items():
             for obs in state.reverse:
                 result = self.plan(g, obs, self.clock(), "reverse")
                 if result.startswith("BLOCKED:"):
                     self.expire_signal(g, obs, result)
             for obs in self.states[g].deferred:
-                if obs.day < self.day:
+                if self.persistent_exit(obs):
+                    self.resume_exit(g, obs)
+                elif obs.day < self.day:
                     p = product(obs.contract)
                     at = self.clock()
                     intent = self.clocks[p][0]
@@ -930,16 +982,21 @@ class Forward:
                         result = self.plan(g, obs, at, "next")
                         if result.startswith("BLOCKED:"):
                             self.expire_signal(g, obs, result)
+
+    def waiting(self):
         rows = self.db.execute(
             "SELECT book,source,signal FROM observations WHERE status='WAIT' ORDER BY rowid"
         ).fetchall()
-        for g, source, payload in rows:
-            obs = _restore(json.loads(payload))
+        return [(g, source, _restore(json.loads(payload))) for g, source, payload in rows]
+
+    def decisions(self):
+        self.carried()
+        for g, source, obs in self.waiting():
             now = self.clock()
             require(obs.day == self.day, "FORWARD_CARRIED_WAIT")
             p = product(obs.contract)
             # The native strategy first reacts at the next completed minute.
-            intent = next((t for t in self.clocks[p] if t > obs.seen), None)
+            intent = self.intent_time(p, obs)
             committed = any(
                 prefix + source in self.commands[g]
                 for prefix in ("signal/", "defer/signal/")
@@ -995,10 +1052,10 @@ class Forward:
             self.latest["settlement_wait"] = "AWAITING_DATED_MARGIN"
             return
         self.latest.pop("settlement_wait", None)
-        for p in PRODUCTS:
+        for p in self.products:
             if self.ready.get(p) != "READY":
                 self.fail(p + ":TERMS_INCOMPLETE")
-            for f in {"1m", "60m"} | ({"5m"} if p == "zn" else set()):
+            for f in {"1m"} | self.periods(p):
                 actual = {
                     datetime.fromisoformat(r[0])
                     for r in self.db.execute(
@@ -1009,7 +1066,7 @@ class Forward:
                 expected = self.clocks[p] if f == "1m" else self.expected[p, f]
                 if set(expected) != actual:
                     self.fail(p + ":" + f + ":COVERAGE_GAP")
-        for g in GROUPS:
+        for g in self.books:
             for lot in self.old_positions(g):
                 self.fail(f"{g}:{lot.contract}:ROLL_UNRESOLVED")
             key = "settle/" + str(self.day)
@@ -1075,6 +1132,8 @@ class Forward:
             return "RUNNING_ROLL_PENDING"
         if all(value == "READY" for value in self.ready.values()):
             return "RUNNING"
+        if self.four and self.ready and set(self.ready.values()) == {"PAPER_WAITING_FIRST_SESSION"}:
+            return "RUNNING_WAITING_DAY_SESSION"
         if any(value == "READY" for value in self.ready.values()):
             if all(
                 x in ("READY", "PAPER_WAITING_FIRST_SESSION")
@@ -1109,18 +1168,28 @@ class Forward:
         )
 
 
-def run(root, revision):
+class FourForward(Forward):
+    four = True
+
+
+def run(root, revision, *, four=False):
     from htdy_forward_feed import Feed
     from scripts.research import htdy_forward_terms as provider
 
     stop = Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
-    feed = Feed()
+    if four:
+        from scripts.research.htdy_forward_feed import FourFeed
+        feed = FourFeed()
+        host_class = FourForward
+    else:
+        feed = Feed()
+        execution_boundary(root, utc(), apply=True)
+        host_class = Forward
     from scripts.research import htdy_forward_roll as roll
 
-    execution_boundary(root, utc(), apply=True)
-    host = Forward(root, feed, provider, revision=revision, roll=roll)
+    host = host_class(root, feed, provider, revision=revision, roll=roll)
     try:
         while not stop.is_set():
             try:
@@ -1141,8 +1210,58 @@ def run(root, revision):
 def main(cmd, *pins):
     os.umask(0o077)
     require(cmd not in {"init", "run", "preview-execution"}, "LEGACY_FORWARD_RETIRED")
-    require(cmd == "status" and not pins, "FORWARD_COMMAND_INVALID")
-    print(json.dumps(report(ROOT), ensure_ascii=False))
+    four = cmd.startswith("four-")
+    if four:
+        cmd = cmd.removeprefix("four-")
+        require(cmd in {"init", "status", "run"}, "FORWARD_COMMAND_INVALID")
+    shared = cmd.startswith("shared-")
+    if shared:
+        cmd = cmd.removeprefix("shared-")
+        require(cmd in {"status", "probe"}, "SHARED_FORWARD_RETIRED")
+    base = runtime_directory() / "shared-forward" if shared else BASE
+    if four:
+        base = runtime_directory() / "htdy-four-forward"
+    root = base / "accounts" if shared or four else ROOT
+    require(not pins or cmd == "run", "FORWARD_COMMAND_INVALID")
+    if cmd == "status":
+        print(json.dumps(report(root, shared=shared, four=four), ensure_ascii=False))
+        return
+    if shared and cmd == "probe":
+        from scripts.research.shared_forward import probe
+        print(json.dumps(probe()))
+        return
+    require(cmd in ("init", "run"), "FORWARD_COMMAND_INVALID")
+    private(base)
+    fd = os.open(base / "owner.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r+"):
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        repo = Path(__file__).resolve().parents[2]
+        revision = subprocess.check_output(
+            ["/usr/bin/git", "-C", str(repo), "rev-parse", "HEAD"], text=True
+        ).strip()
+        require(re.fullmatch("[0-9a-f]{40}", revision), "FORWARD_REVISION_INVALID")
+        if cmd == "run":
+            check_run_binding(identity(root, shared=shared, four=four), revision, pins)
+        if four or shared or cmd == "run":
+            require(
+                not subprocess.check_output(
+                    [
+                        "/usr/bin/git",
+                        "-C",
+                        str(repo),
+                        "status",
+                        "--porcelain",
+                        "--untracked-files=no",
+                    ]
+                ),
+                "FORWARD_TREE_DIRTY",
+            )
+        if cmd == "init":
+            print(json.dumps(setup(root, revision, shared=shared, four=four)))
+        elif four:
+            run(root, revision, four=True)
+        else:
+            run(root, revision)
 
 
 if __name__ == "__main__":

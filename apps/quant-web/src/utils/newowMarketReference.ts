@@ -51,7 +51,7 @@ export function archiveMatchesRecompute(
 
 export function projectMarketReferenceChart(
   frames: readonly MarketAfterCloseFrame[], bars: readonly BarData[],
-  product: string, strategy: string, frequency: string, sourceRevision: string | null = null,
+  product: string, strategy: string, frequency: string, sourceRevision: string | null = null, includeArchiveMarkers = true,
 ) {
   const byTime = new Map<number, MarketAfterCloseFrame>()
   const ambiguous = new Set<number>()
@@ -98,6 +98,7 @@ export function projectMarketReferenceChart(
       }
       line.points.push({ time: bar.time, value })
     }
+    if (!includeArchiveMarkers) continue
     for (const action of frame.actions) {
       if ((action.calculation_segment_id && action.calculation_segment_id !== frame.calculation_segment_id)
         || (action.segment_id && action.segment_id !== frame.segment_id)
@@ -109,12 +110,17 @@ export function projectMarketReferenceChart(
       if (!build && action.kind !== 'REDUCE' && action.kind !== 'CLEAR' && action.kind !== 'CLOSE') continue
       const id = action.signal_id ?? action.source_signal_id
       if (typeof id !== 'string' || !id) continue
+      const reference = Number(action.reference_price), threshold = Number(action.anchor_price)
+      const gap = frame.formula_versions?.includes('newow_gap_fill_price_v1') && threshold > 0 &&
+        reference === bar.open && (build ? reference > threshold : action.kind === 'CLEAR' && reference < threshold)
+      const label = build ? '建仓观察' : action.kind === 'REDUCE' ? '减仓观察'
+        : action.trade_eligibility === 'INITIAL_CLEAR_NO_ENTRY' ? '清仓观察（无入场）' : '清仓观察'
       markers.push({
         id, time: bar.time,
         fact: { layer: 'research_actions', sourceIdentity: sourceRevision ?? id, formulaVersion, physicalContract: frame.physical_contract, frequency: frame.frequency },
-        label: build ? '建仓观察' : action.kind === 'REDUCE' ? '减仓观察'
-          : action.trade_eligibility === 'INITIAL_CLEAR_NO_ENTRY' ? '清仓观察（无入场）' : '清仓观察',
-        tooltip: '牛哇历史复算 · 策略动作，仅供观察',
+        label: gap ? label + '·跳空' : label,
+        tooltip: gap ? (build ? '跳空高开' : '跳空低开') + ' · 阈值 ' + action.anchor_price + ' · 开盘参考价 ' + action.reference_price
+          : '牛哇历史复算 · 策略动作，仅供观察',
         shape: build ? 'arrowUp' : 'arrowDown',
         position: build ? 'belowBar' : 'aboveBar', tone: build ? 'up' : 'down',
       })

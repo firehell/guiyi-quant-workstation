@@ -8,7 +8,7 @@ import DataSystemMaintenance from '@/components/workstation/DataSystemMaintenanc
 import { readWorkstationHealth } from '@/api/runtime'
 import { readStrategies } from '@/api/strategyCenter'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
-import { listedService } from '@/utils/operationsProgress'
+import { isAppService, listedService, tableService } from '@/utils/operationsProgress'
 import { systemOperationsVersion, componentRows, healthLabel, marketGapGroups, needsAttention } from '@/utils/workstationHealth'
 import { marketCenterVersion } from '@/utils/workstationRoutes'
 import { workstationUiVersion } from '@/utils/workstationNavigation'
@@ -75,8 +75,7 @@ const services = computed(() => {
   })
 })
 const runtimeRows = computed(() => services.value.filter(row => listedService(row.id)))
-const isAppService = (id: string) => id === 'api' || id === 'web'
-const tableRows = computed(() => runtimeRows.value.filter(row => !isAppService(row.id)))
+const tableRows = computed(() => services.value.filter(row => tableService(row.id)))
 const attentionRows = computed(() => runtimeRows.value.filter(row => needsAttention(row.identity?.status)
   || (row.business && needsAttention(row.business))
   || (isAppService(row.id) && row.identity?.status !== 'disabled'
@@ -268,7 +267,12 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
       <section class="ws-panel">
         <h2>历史质量审计</h2>
         <dl><dt>{{ priorAudit ? '本周结果（旧版本）' : '结果' }}</dt><dd>{{ healthLabel(auditResult?.status) }}</dd>
-          <template v-if="priorAudit"><dt>已审计品种</dt><dd>{{ priorAudit.completed }} / {{ priorAudit.total }}</dd></template>
+          <template v-if="priorAudit">
+            <dt>当前版本</dt><dd>{{ healthLabel(audit?.status) }}</dd>
+            <dt v-if="priorAudit.runtime_commit">审计提交</dt>
+            <dd v-if="priorAudit.runtime_commit"><code>{{ priorAudit.runtime_commit.slice(0, 9) }}</code></dd>
+            <dt>已审计品种</dt><dd>{{ priorAudit.completed }} / {{ priorAudit.total }}</dd>
+          </template>
           <dt>覆盖截至</dt><dd>{{ auditResult?.through ?? '—' }}</dd>
           <dt>问题数</dt><dd>{{ auditResult?.finding_count ?? '—' }}</dd><dt>完成时刻（北京）</dt><dd>{{ formatBeijingInstant(auditResult?.finished_at) }}</dd>
         </dl>

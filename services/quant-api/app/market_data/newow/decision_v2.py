@@ -38,6 +38,7 @@ def build_decision_v2(
     *,
     path_strategy=None,
     main_paths=None,
+    workstation_path=None,
 ):
     cutoff = read.as_of
     current_frames = [
@@ -74,7 +75,11 @@ def build_decision_v2(
     ages = {"trend": {}, "oscillation": {}}
     facts = []
     prefixes = {}
-    for axis, replays in (("trend", trend), ("oscillation", oscillation)):
+    main_facts = []
+    axes = [("trend", trend), ("oscillation", oscillation)]
+    if main_paths:
+        axes.append(("main_rise", main_paths))
+    for axis, replays in axes:
         for frequency, period in PERIODS.items():
             replay = replays.get(frequency)
             frames = (
@@ -92,7 +97,6 @@ def build_decision_v2(
                 and frame.availability.status is FeatureRuntimeStatus.READY
                 and (frame.bar.bar.physical_contract, frame.bar.bar.segment_id) == owner
             )
-            state = SIGNALS.get(frame.main_state) if ready else None
             prefix = (
                 [
                     f
@@ -105,6 +109,17 @@ def build_decision_v2(
                 if ready
                 else []
             )
+            # The local signal adapter requires 11 K bars. A physical
+            # warm-up prefix counts, but its actions are never exposed.
+            if ready and len(prefix) < 11:
+                ready = sum(
+                    f.bar.calculation_segment_id == frame.bar.calculation_segment_id
+                    and (f.bar.bar.physical_contract, f.bar.bar.segment_id) == owner
+                    and f.bar.bar.bar_end <= frame.bar.bar.bar_end for f in replay.frames
+                ) >= 11
+                if not ready:
+                    prefix = []
+            state = SIGNALS.get(frame.main_state) if ready else None
             actions = [a for f in prefix for a in f.actions]
             last = actions[-1] if actions else None
             positions = {f.bar.bar.bar_end: i for i, f in enumerate(prefix)}
@@ -113,10 +128,11 @@ def build_decision_v2(
                 if last and last.bar_end in positions
                 else -1
             )
-            states[axis][period] = state
-            ages[axis][period] = age
+            if axis != "main_rise":
+                states[axis][period] = state
+                ages[axis][period] = age
             prefixes[(axis, frequency)] = prefix
-            facts.append(
+            (main_facts if axis == "main_rise" else facts).append(
                 {
                     "role": f"{axis}_{period}",
                     "state": state,
@@ -128,6 +144,7 @@ def build_decision_v2(
                     else None,
                     "segment_id": frame.bar.bar.segment_id if ready else None,
                     "calculation_segment_id": frame.bar.calculation_segment_id if ready else None,
+                    "last_signal_trading_day": last.trading_day.isoformat() if last else None,
                     "last_signal": {
                         "action_id": last.signal_id,
                         "kind": last.kind.value,
@@ -339,7 +356,7 @@ def build_decision_v2(
         )
     paths = build_daily_weekly_path(
         as_of=cutoff,
-        current=path_current,
+        current=path_current, signals_only=workstation_path is not None,
         periods={
             freq.value: (
                 states["trend"][PERIODS[freq]],
@@ -384,7 +401,15 @@ def build_decision_v2(
         )
 
     selected_replay = valid_path_context(selected_replay, identity.frequency)
-    paths["history"] = project_historical_path(
+    # ETA uses raw daily, then weekly channel prices. Its destination is
+    # distinct from the capped status card and per-period entry costs.
+    destinations = {
+        kind: next((channels[freq][index] for freq in (ProductFrequency.DAILY, ProductFrequency.WEEKLY)
+                    if freq in channels and channels[freq][index] is not None), None)
+        for index, kind in enumerate(("target", "cost"))
+    }
+    project_path = workstation_path.project if workstation_path is not None else project_historical_path
+    paths["history"] = project_path(
         replay=selected_replay,
         daily=valid_path_context(
             selected.get(ProductFrequency.DAILY), ProductFrequency.DAILY
@@ -395,24 +420,7 @@ def build_decision_v2(
         cutoff=cutoff,
         prices=prices if anchor else None,
         frequency=identity.frequency.value,
-        price_overrides={
-            "target": next(
-                (
-                    str(p.value)
-                    for freq in (ProductFrequency.DAILY, ProductFrequency.WEEKLY)
-                    if (p := channels.get(freq, (None, None))[0]) is not None
-                ),
-                None,
-            ),
-            "cost": next(
-                (
-                    str(p.value)
-                    for freq in (ProductFrequency.DAILY, ProductFrequency.WEEKLY)
-                    if (p := channels.get(freq, (None, None))[1]) is not None
-                ),
-                None,
-            ),
-        },
+        price_overrides={key: str(fact.value) if fact else None for key, fact in destinations.items()},
         calendar_context=getattr(read, "path_calendar", None),
         snapshot_trading_day=snapshot_trading_day,
         strategy=path_strategy,
@@ -427,10 +435,18 @@ def build_decision_v2(
         if path_strategy == "fusion"
         else None,
     )
-    paths["version"] = "guiyi_daily_weekly_path_v3"
+    source = paths["history"].get("source")
+    if source:
+        source["destinations"] = {key: fact.wire() if fact else None for key, fact in destinations.items()}
+    if workstation_path is None:
+        paths["version"] = "guiyi_daily_weekly_path_v3"
     for row in paths["periods"]:
+        if row["frequency"] == "60m":
+            # The private batch field has no proved futures equivalent.
+            row.update(stop=None, stop_reason="EVIDENCE_REQUIRED")
         replay = trend.get(ProductFrequency(row["frequency"]))
         row["formula_versions"] = (
             list(replay.identity.formula_versions) if replay else []
         )
-    return {"cdv2": cdv2, "prices": prices, "daily_weekly_path": paths}
+    return {"cdv2": cdv2, "prices": prices, "daily_weekly_path": paths,
+            **({"main_rise_facts": main_facts} if main_facts else {})}

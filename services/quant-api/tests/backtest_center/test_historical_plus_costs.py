@@ -267,3 +267,90 @@ def test_ec_order_terms_hold_across_market_activation_and_refuse_unverified_days
         ec_reviewed.opening_budget(rows, sources, "1d", sessions)
     with pytest.raises(BacktestError, match="PLUS_ORDER_REPORT_FEE_UNVERIFIED"):
         ec_reviewed.opening_budget(rows, sources, "30m", sessions[:1])
+
+
+def _minute_terms(tmp_path, monkeypatch, contract, day, *, maximum, cap, schedule):
+    from app.backtest_center import plus_costs
+
+    exchange = "CFFEX" if contract.startswith(("IC", "IM")) else "DCE"
+    row = {
+        "contract": contract, "trading_date": day.isoformat(), "commission_type": "by_volume",
+        "long_margin_ratio": "0.08", "short_margin_ratio": "0.08", "min_order_quantity": "1.0",
+        "max_order_quantity": None if exchange == "DCE" else "500.0",
+        "open_commission": "1", "close_commission": "1", "close_commission_today": "1",
+        "settlement_margin": {"long_margin_ratio": "0.08", "short_margin_ratio": "0.08"},
+        "market_order": {"minimum_quantity": 1, "maximum_quantity": maximum, "gross_day_open_limit": cap},
+        "reporting_fee": {"fee_schedule": schedule},
+    }
+    index, member = write_cost_index(tmp_path, monkeypatch, row, exchange=exchange)
+    for module in (historical_plus_costs, plus_costs):
+        monkeypatch.setattr(module, "INTRADAY_INDEX_SHA256", sha256(index.read_bytes()).hexdigest())
+    return index, member
+
+
+@pytest.mark.parametrize(("contract", "day"), [("EB2701", date(2026, 11, 23)), ("JD2701", date(2026, 11, 17)),
+                                               ("A2701", date(2026, 11, 16))])
+def test_november_activation_and_open_budget(tmp_path, monkeypatch, contract, day):
+    from datetime import timedelta
+
+    index, member = _minute_terms(tmp_path, monkeypatch, contract, day, cap=None,
+                                  maximum=300 if contract.startswith("JD") else 1000,
+                                  schedule="dce_20260601_first_4000_zero_v1")
+    start = datetime.combine(day, time(9), ZoneInfo("Asia/Shanghai"))
+    sessions = (Session(day, start, start + timedelta(minutes=75)),)
+    costs = DatedCosts.load(index, contract, (day,), signal_frequency="5m", verified_sessions=sessions)
+    costs.validate_activation(day)
+    assert costs.opening_budget.days[day] == (14, None)
+    with pytest.raises(BacktestError, match="PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED"):
+        costs.validate_activation(day - timedelta(days=1))
+    for frequency, windows in (("1d", sessions), ("5m", ()), ("1w", sessions)):
+        with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_NOT_VERIFIED"):
+            DatedCosts.load(index, contract, (day,), signal_frequency=frequency, verified_sessions=windows)
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
+        DatedCosts.load(index, contract, (day + timedelta(days=1),), signal_frequency="5m", verified_sessions=sessions)
+    member.write_bytes(member.read_bytes() + b"x")
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_CHANGED_DURING_RUN"):
+        costs.verify_unchanged()
+
+
+@pytest.mark.parametrize(("cap", "maximum", "schedule"), [(1, 300, "dce_20260601_first_4000_zero_v1"),
+                                                          (None, 1000, "dce_20260601_first_4000_zero_v1"),
+                                                          (None, 300, "unknown")])
+def test_rejects_conflicting_jd_limits(tmp_path, monkeypatch, cap, maximum, schedule):
+    day = date(2026, 11, 17)
+    index, _ = _minute_terms(tmp_path, monkeypatch, "JD2701", day, maximum=maximum, cap=cap, schedule=schedule)
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_NOT_VERIFIED"):
+        DatedCosts.load(index, "JD2701", (day,), signal_frequency="5m",
+                        verified_sessions=(Session(day, datetime(2026, 11, 17, 9), datetime(2026, 11, 17, 10)),))
+
+
+@pytest.mark.parametrize("product", ["ic", "im"])
+def test_index_minutes_require_dated_market_bounds(tmp_path, monkeypatch, product):
+    from app.backtest_center.plus_costs import uses_minimum_size
+
+    contract = product.upper() + "2612"
+    day = date(2026, 11, 16)
+    index, _ = _minute_terms(tmp_path, monkeypatch, contract, day, maximum=10, cap=500,
+                             schedule="cffex_20260601_graduated_order_messages_v1")
+
+    def window(start, end):
+        return Session(day, datetime.combine(day, start, ZoneInfo("Asia/Shanghai")),
+                       datetime.combine(day, end, ZoneInfo("Asia/Shanghai")))
+
+    sessions = (window(time(9, 30), time(11, 30)), window(time(13), time(15)))
+    with pytest.raises(BacktestError, match="PLUS_CFFEX_TERMS_UNVERIFIED"):
+        DatedCosts.load(index, contract, (day,), signal_frequency="5m", minimum_order_size=True)
+    for period, slots in (("5m", 46), ("15m", 14), ("30m", 6), ("60m", 2)):
+        for mode in ("trend", "oscillation", "main_rise", "dual_fusion"):
+            assert uses_minimum_size(product, "newow_" + mode, period)
+        costs = DatedCosts.load(index, contract, (day,), signal_frequency=period, minimum_order_size=True,
+                                verified_sessions=sessions)
+        costs.validate_activation(day)
+        assert costs.minimum_market_bounds[day] == (1, 1, 10)
+        assert costs.opening_budget.days[day] == (slots, 500)
+    assert not uses_minimum_size(product, "newow_trend", "1d")
+    assert not uses_minimum_size(product, "other", "5m")
+    for period, minimum in (("5m", False), ("1d", True), ("1w", True)):
+        with pytest.raises(BacktestError, match="PLUS_CFFEX_TERMS_UNVERIFIED"):
+            DatedCosts.load(index, contract, (day,), signal_frequency=period, minimum_order_size=minimum,
+                            verified_sessions=sessions)

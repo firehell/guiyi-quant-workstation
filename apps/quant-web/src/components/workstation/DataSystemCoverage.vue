@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { RuntimeLiveMarketHealth, RuntimeWeeklyAuditHealth } from '@/api/runtime'
+import DevelopNightRepair from './DevelopNightRepair.vue'
 import ContractHourCoverage from './ContractHourCoverage.vue'
 import DataSystemContractMonth from './DataSystemContractMonth.vue'
 import { useDetailOverlay } from '@/components/market/detail/overlay/useDetailOverlay'
@@ -16,6 +17,7 @@ const props = defineProps<{
   loading: boolean
   refreshRevision: number
 }>()
+const develop = import.meta.env.MODE === 'develop'
 const route = useRoute()
 const router = useRouter()
 const scrollTop = defineModel<number>('scrollTop', { default: 0 })
@@ -105,6 +107,7 @@ watch([() => route.fullPath, historyWindow], () => {
 
 <template>
   <div class="system-grid">
+    <DevelopNightRepair v-if="develop && route.query.night_repair === '1'" :refresh-revision="refreshRevision" />
     <DataSystemContractMonth view="quality" :refresh-revision="refreshRevision" />
     <section class="ws-panel system-wide">
       <div class="system-panel-heading">

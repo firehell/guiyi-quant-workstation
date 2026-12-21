@@ -21,14 +21,25 @@ test('first gap and last observation prove specific minutes, leaving intervening
 
 test('online services do not mask delayed business, and closed products are outside the denominator', () => {
   const health = {
-    runtime_identity: { services: { api: { process_state: 'running' }, archive: { process_state: 'idle' }, weekly_audit: { process_state: 'idle' }, unknown: {} } },
+    runtime_identity: { services: { live_market: { process_state: 'running' }, after_market: { process_state: 'idle' }, weekly_audit: { process_state: 'idle' }, unknown: {} } },
     components: { live_market: { operational_count: 4, coverage: {
       JM: row, CU: { state: 'ok', expected_bar_end: at(31), last_observed_bar_end: at(31) },
       RB: { state: 'not_due', expected_bar_end: at(29) }, AU: { state: 'unverified' },
     } } },
   } as unknown as RuntimeHealthResponse
-  assert.deepEqual(serviceProgress(health), { running: 1, known: 2, unknown: 1 })
+  assert.deepEqual(serviceProgress(health), { running: 1, idle: 1, unloaded: 0, total: 3, unknown: 1 })
   assert.deepEqual(coverageProgress(health), { due: 2, complete: 1, unknown: 1, notDue: false })
   health.components.live_market.coverage = Object.fromEntries(['JM', 'CU', 'RB', 'AU'].map(key => [key, { state: 'not_due' }]))
   assert.deepEqual(coverageProgress(health), { due: 0, complete: 0, unknown: 0, notDue: true })
+})
+
+test('overview counts the four system table services and separates scheduled jobs', () => {
+  const running = { process_state: 'running' }
+  const idle = { process_state: 'idle' }
+  const services = { api: running, web: running, weekly_audit: idle, after_market: idle,
+    late_provider_recovery: idle, live_market: running, 'market-feed': running }
+  const health = { runtime_identity: { services } } as unknown as RuntimeHealthResponse
+  assert.deepEqual(serviceProgress(health), { running: 2, idle: 2, unloaded: 0, total: 4, unknown: 0 })
+  services.live_market = { process_state: 'unloaded' }
+  assert.deepEqual(serviceProgress(health), { running: 1, idle: 2, unloaded: 1, total: 4, unknown: 0 })
 })

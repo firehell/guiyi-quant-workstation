@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { homeSnapshotCache } from '@/api/homeSnapshotCache'
 import { getProductResearch } from '@/api/market'
 import { invalidateMarketWatchOwners, readMarketWatchOwners } from '@/api/marketWatchOwners'
-import { researchBoardItem, validateCachedResearchRow, type ResearchRow } from '@/utils/marketHomeBoard'
+import { researchBoardItem, researchFailureLabel, validateCachedResearchRow, type ResearchRow } from '@/utils/marketHomeBoard'
 import { createSessionResources } from '@/utils/newowSessionResources'
 import type { DominantContractItem } from '@/types/market'
 
@@ -118,7 +118,7 @@ export function useMarketHomeResearch() {
             if (owner.dominant_mapping_date !== targetDay) throw new Error('STALE_MAPPING')
             const fetchRow = (hour: boolean) => resources.load(keyOf(owner, hour), async inner => {
               const result = await getProductResearch({ symbol: owner.product.toLowerCase(), seriesKind: 'contract',
-                contract: owner.actual_contract, includeHourly: hour }, inner)
+                contract: owner.actual_contract, includeHourly: hour, boardQuality: true }, inner)
               return { row: researchBoardItem(owner, result), acceptedAt: Date.now() }
             }, entry => entry.row.data_as_of, signal)
             const entry = await fetchRow(includeHourly)
@@ -130,10 +130,10 @@ export function useMarketHomeResearch() {
               if (!previous || previous.data_as_of < row.data_as_of) {
                 accept(daily, entry)
               }
-              if (!row.hourlyBarEnd) failed.value.push(owner.product.toUpperCase() + '（60分钟）')
+              if (!row.hourlyBarEnd) failed.value.push(owner.actual_contract + ' 60 分钟指标不可用')
             } else accept(daily, entry)
-          } catch {
-            if (!signal.aborted) failed.value.push(owner.product.toUpperCase())
+          } catch (cause) {
+            if (!signal.aborted) failed.value.push(researchFailureLabel(owner, cause))
           }
           if (!signal.aborted) done.value++
         }
@@ -170,6 +170,6 @@ export function useMarketHomeResearch() {
   }
   onScopeDispose(cancel)
   const status = computed(() => error.value || ((running.value || done.value || cancelled.value)
-    ? (cancelled.value ? '已取消' : running.value ? '正在读取' : '已检查') + ' ' + done.value + ' / ' + total.value + (failed.value.length ? ' · 未读到 ' + failed.value.join('、') : '') : ''))
+    ? (cancelled.value ? '已取消' : running.value ? '正在读取' : '已检查') + ' ' + done.value + ' / ' + total.value + (failed.value.length ? ' · ' + failed.value.join(' · ') : '') : ''))
   return { restore, run, cancel, clearStatus, invalidate, running, reads, scanReads, owners, stale, scanStale, status }
 }

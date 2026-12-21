@@ -35,6 +35,22 @@ def test_publish_writes_only_one_validated_month_parquet(tmp_path) -> None:
     assert not tuple(tmp_path.rglob("*.bak"))
 
 
+def test_receipt_requires_exact_immutable_month_and_digest(tmp_path):
+    store = CanonicalMonthlyStore(tmp_path)
+    request = _request((_bar(1),))
+    old = store.publish(request).parquet_path
+    newer = store.publish(_request((_bar(1), _bar(2)))).parquet_path
+    assert store.read_receipted_month(request.dataset, 2025, 1, old.name) == request.bars
+    for name in ("part.parquet", "../" + old.name, old.name.upper(), str(old)):
+        with pytest.raises(StorageError, match="PUBLICATION_PROVENANCE_INVALID"):
+            store.read_receipted_month(request.dataset, 2025, 1, name)
+    with pytest.raises(StorageError):
+        store.read_receipted_month(request.dataset, 2025, 2, old.name)
+    old.write_bytes(newer.read_bytes())
+    with pytest.raises(StorageError, match="PARTITION_CONTENT_HASH_MISMATCH"):
+        store.read_receipted_month(request.dataset, 2025, 1, old.name)
+
+
 def test_bounded_catalog_reader_matches_tuple_reader(tmp_path) -> None:
     store = CanonicalMonthlyStore(tmp_path)
     result = store.publish(_request((_bar(1), _bar(2))))

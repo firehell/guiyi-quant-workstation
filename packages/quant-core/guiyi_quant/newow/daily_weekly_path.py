@@ -5,7 +5,7 @@ from .cross_period_prices import PriceSource
 VERSION = "guiyi_daily_weekly_path_v2"
 
 
-def build_daily_weekly_path(*, as_of, current, periods):
+def build_daily_weekly_path(*, as_of, current, periods, signals_only=False):
     rows = []
     for frequency in ("1w", "1d", "60m"):
         state, frames, target = periods.get(frequency, (None, (), None))
@@ -49,6 +49,11 @@ def build_daily_weekly_path(*, as_of, current, periods):
             == (*owner, calc)
         )
         row["target"] = target.wire() if valid_target else None
+        if signals_only:
+            row["status"] = "ready" if valid_target else "partial"
+            row["reason"] = None if valid_target else "TARGET_UNAVAILABLE"
+            rows.append(row)
+            continue
         open_entries = {}
         cleared_entry = None
         for frame in frames:
@@ -107,10 +112,10 @@ def build_daily_weekly_path(*, as_of, current, periods):
         )
         rows.append(row)
     return {
-        "version": VERSION,
+        "version": "guiyi_daily_weekly_backtest_v1" if signals_only else VERSION,
         "as_of": as_of.isoformat(),
-        "page_parity": True,
+        "page_parity": not signals_only,
         "executable": False,
         "periods": rows,
-        "source_note": "独立周、日、60分钟趋势 BUILD 参考成本与同周期 Canonical HHV10 目标（期货适配，非牛哇私有 batch 价格）；页面示意，不保证未来路径，不代表成交。",
+        "source_note": "各周期仅示趋势信号与通道目标，成交取自所选回测。" if signals_only else "独立周、日、60分钟趋势 BUILD 参考成本与同周期 Canonical HHV10 目标（期货适配，非牛哇私有 batch 价格）；页面示意，不保证未来路径，不代表成交。",
     }

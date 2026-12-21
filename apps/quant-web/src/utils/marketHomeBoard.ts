@@ -31,6 +31,9 @@ export function validateCachedResearchRow(value: unknown, includeHourly = false)
 }
 
 export interface BoardRow {
+  spot?: number | null
+  basis?: number | null
+  basisRate?: number | null
   symbol: string
   name: string
   sector: string
@@ -57,7 +60,7 @@ export interface BoardRow {
   qualityReasons?: string[]
 }
 
-export type BoardSort = 'symbol' | 'price' | 'change' | 'volume' | 'interest' | 'ratio' | 'oiChange'
+export type BoardSort = 'spot' | 'basis' | 'basisRate' | 'symbol' | 'price' | 'change' | 'volume' | 'interest' | 'ratio' | 'oiChange'
 export const trendLabel = { up: '偏多', down: '偏空', neutral: '中性', unavailable: '待核验' }
 
 export function boardRows(
@@ -98,7 +101,7 @@ export function boardRows(
   })
 }
 
-export function sortBoardRows(rows: readonly BoardRow[], key: BoardSort, descending: boolean, absolute = false) {
+export function sortBoardRows<T extends BoardRow>(rows: readonly T[], key: BoardSort, descending: boolean, absolute = false) {
   return [...rows].sort((a, b) => {
     const order = descending ? -1 : 1
     if (key === 'symbol') return order * a.symbol.localeCompare(b.symbol)
@@ -160,6 +163,30 @@ export function verifiedBoardOwners(owners: DominantContractItem[]) {
 }
 
 /** A physical series is eligible only for the verified rank-one owner and mapping day. */
+const qualityLabels: Record<string, string> = {
+  daily_price_interrupted: '日线从最后一次缺价后重算',
+  weekly_price_interrupted: '周线从最后一次缺价后重算',
+  daily_rewarming: '日线预热中',
+  weekly_rewarming: '周线预热中',
+  weekly_history_unavailable: '周线历史覆盖待核验',
+  weekly_price_unavailable: '周线价格待核验',
+}
+export function boardQualityText(row: BoardRow) {
+  return row.qualityReasons?.map(reason => qualityLabels[reason]).filter(Boolean).join(' · ') ?? ''
+}
+
+export function researchFailureLabel(owner: DominantContractItem, error: unknown): string {
+  const contract = owner.actual_contract.toUpperCase()
+  const response = (error as { response?: { status?: number; data?: { detail?: { code?: string } } } })?.response
+  if (response?.status === 409 && response.data?.detail?.code === 'PRICE_UNAVAILABLE') {
+    return `${contract} 部分历史价格不可用，无法更新指标`
+  }
+  if (error instanceof Error && ['STALE_MAPPING', 'RESEARCH_OWNER_OR_DAY_UNVERIFIED'].includes(error.message)) {
+    return `${contract} 合约或日期待核验`
+  }
+  return `${contract} 指标读取失败`
+}
+
 export function researchBoardItem(owner: DominantContractItem, result: ProductResearchResponse): ResearchRow {
   const symbol = owner.product.toLowerCase(), contract = owner.actual_contract.toUpperCase()
   const last = result.recent_daily.at(-1), previous = result.recent_daily.at(-2)

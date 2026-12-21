@@ -18,7 +18,7 @@ def harness(monkeypatch,tmp_path):
     from app.db import readonly, url
     from app import private_settings
     from app.market_data import catalog,market_data_service,storage,actual_dominant_research
-    products=[s for s in (runner.ROOT/'data/universe/operational_products.txt').read_text().splitlines() if s]
+    products, _ = runner.research_universe()
     calls=[]
     class Session:
         def __init__(self,*a,**kw):pass
@@ -50,6 +50,23 @@ def harness(monkeypatch,tmp_path):
     return calls
 
 
+def test_original_cohort_is_independent_of_current_symbols_and_windows():
+    sectors, starts = runner.research_universe()
+    assert len(sectors) == len(starts) == 60
+    assert {'pd', 'pt', 'rs', 'rm'} <= sectors.keys()
+    assert 'im' not in sectors and starts['a'] == date(2023, 1, 1)
+    assert starts['ps'] > starts['a']
+
+
+def test_same_size_universe_drift_fails_before_creating_output(tmp_path, monkeypatch):
+    changed = tmp_path/'changed.csv'
+    changed.write_bytes(runner.UNIVERSE.read_bytes().replace(b'\nrm,', b'\nim,'))
+    monkeypatch.setattr(runner, 'UNIVERSE', changed)
+    with pytest.raises(ValueError, match='RESEARCH_UNIVERSE_INVALID'):
+        runner.run(tmp_path/'audit', date(2023, 6, 30))
+    assert not (tmp_path/'audit').exists()
+
+
 def test_failed_segment_cannot_leak_partial_rows_or_blind_candidates(harness,monkeypatch,tmp_path):
     from tests.unit.subing_range.test_learning import sample_bars
     def broken(bars,symbol,frequency,source,sector,pool,splits):
@@ -75,6 +92,8 @@ def test_mapping_tail_is_requested_not_silently_clipped(harness,monkeypatch,tmp_
     out=tmp_path/'mapping'
     runner.run(out,date(2023,6,30))
     assert len(calls)==60
+    assert json.loads((out/'snapshot.json').read_text())['universe_sha256'] == runner.UNIVERSE_SHA256
+    assert json.loads((out/'run.json').read_text())['universe_sha256'] == runner.UNIVERSE_SHA256
     assert all(r['status']=='UNAVAILABLE' and r['diagnostic']['stage']=='mapping' for r in json.loads((out/'coverage.json').read_text()))
 
 

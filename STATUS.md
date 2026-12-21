@@ -1,19 +1,172 @@
-## 2026-12-19｜工作站 v2.0.104 发布范围
+## 2026-12-20 22:28｜工作站 v2.0.118 火天大有四品种前向验证
 
-- 运行总览、策略运行和任务不再加载旧苏冰 Paper 或已退役的牛哇策略监控。运行服务计数与服务表均排除历史质量周审计，审计结果和异常保留。牛哇指标归档继续运行。
-- IC、IM 恢复股指分类。分时图只读对应实月、同交易日已完成日线的涨跌停价。缺少有效上下限时留空。历史窗口查询保留筛选条件，主力准备区分日线源价异常和周线依赖，已归档缺口与新缺口分列。
-- 共享 JM SimNow 的日盘核账代码仅识别有授权记录的请求。发布不改变账户、核账授权、报单状态或策略。火天大有本地 Paper 保持 A、B。苏冰在研内容和火天大有保护版本继续排除。
+- [#829](https://github.com/firehell/guiyi-quant-workstation/pull/829) 合入 `01cf07fc87`，发布 [v2.0.118](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.118)。模拟中心 v0.1.31、策略中心 v0.1.18。正式 API 和 Web 已切至第 194 代，五项行情服务保留第 192 代，七项身份一致。82 份网页文件与发布清单相符。
+- 两个中心仅以 FOUR644 为火天大有活动模拟账户。[前向验证](docs/research/htdy-paper.md#四品种前向阶段分析)按 5、20、60、120 个完整交易日展示进度和截止日分析，对账覆盖单列。60、120 日同时核验日结与分钟收盘最大回撤。正式页面已验证概览、阶段切换、刷新和封存提示。
+- A、B 已退出自启动并原样封存。A 保留 OI2705 多 1 手，B 保留 OI2705 多 1 手和 ZN2702 空 1 手，无未决委托。旧账、信号库及最后持仓核验一致，未平仓或迁账。旧专用核验已暂停，早晚联合巡检的本地火天大有部分改查 FOUR644。20 点任务继续按原日程对账、归因和核验阶段证据。
+- FOUR644 独立进程、冻结提交 `ebc6e2e3fc`、20 万元原账户及账本不变。苏冰进程与账本未切换。12 月 21 日启动日部分覆盖、待日结，完整日和已对账日均为 0，空仓、零成交。首份自然对账、成交与各阶段报告待观察，未改变交易权限。
+
+## 2026-12-20 15:50｜工作站 v2.0.117 精简系统服务表
+
+- [#828](https://github.com/firehell/guiyi-quant-workstation/pull/828) 合入 `37fae14f06`，发布 [v2.0.117](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.117)。系统运行中心 v0.3.35。系统服务表保留盘后归档、延迟行情恢复、盘中行情 Runtime 和 Market Feed。Quant API 与工作台 Web 继续参与健康检查和异常计数，异常时在表格上方提示，版本管理保留部署身份。
+- 正式 API 与 Web 已切至第 193 代，五项行情服务保留第 192 代。七项身份一致，82 份 Web 文件与发布清单一致。两组托管 Paper 与四品种独立前向进程和账本核对一致。
+
+## 2026-12-20 15:32｜工作站 v2.0.116 四品种同期差异归因
+
+- [#827](https://github.com/firehell/guiyi-quant-workstation/pull/827) 合入 `dcf22e58b6`，发布 [v2.0.116](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.116)。模拟中心 v0.1.30，行情基础 v0.2.46。第 192 代七项服务与 82 份线上 Web 文件核验通过。两份已禁用且卸载的旧候选启动定义按原字节归档，原生校验后清理 v2.0.113 与 v2.0.115。原托管 Paper 账本与四组行情窗口复验一致。
+- [四品种同期差异分析](docs/research/htdy-paper.md#同期差异归因)随 20:00 对账执行。原独立前向进程、参数、账本及游标不变。12 月 21 日为未完整覆盖的启动交易日，正式页面与接口均为待日结。首份自然差异分析仍待日结与同期回测产生差异。
+
+## 2026-12-20 15:26｜工作站 v2.0.115 火天大有主图连续显示
+
+- [#825](https://github.com/firehell/guiyi-quant-workstation/pull/825) 随 v2.0.114 连接换月两侧相邻有效点并关闭各段末值水平线。[#826](https://github.com/firehell/guiyi-quant-workstation/pull/826) 合入 `1c3103717b`，发布 [v2.0.115](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.115) 和行情中心 v0.1.35。向前翻页使用行情层合并后的完整窗口。正式页面 PS 主连日线 480 根，ZK1、ZD1、ZD2 各连续绘制 479 段。保留分合约计算、换月价差和真实缺口。
+- API 与 Web 切至第 191 代，行情底座五项绑定沿用第 189 代。七项服务身份匹配，82 份 Web 文件逐一核验，三组 Paper 进程和账本摘要保持不变。清理无引用的 v2.0.114 发布树后已复核。
+
+## 2026-12-20 15:13｜工作站 v2.0.113 火天大有四品种同期对比
+
+- [#824](https://github.com/firehell/guiyi-quant-workstation/pull/824) 合入 `80e504d966`，发布 [v2.0.113](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.113)。模拟中心 v0.1.29，行情基础 v0.2.45。第 189 代七项服务、82 份线上文件、四组历史窗口及两项托管 Paper 原账本已核验。原 Redis 和 43 品种进度保留，v2.0.112 旧发布树已清理。
+- 模拟交易 → 本地 Paper → 四品种 6/4/4 → 同期对比。沿用 20:00 任务和原独立进程，日结后由[同期核对入口](docs/research/htdy-paper.md#四品种日结与同期回测)保存每日结果，再从页面接口读回。账户、账本、游标与交接前一致。正式页面已验证切换、刷新及 12 月 21 日启动日待日结状态。首份自然对账与双曲线实测仍待日结和同期 Run。
+
+## 2026-12-20 14:21｜工作站 v2.0.112 火天大有四品种独立 Paper 接入模拟中心
+
+- [#822](https://github.com/firehell/guiyi-quant-workstation/pull/822) 在 v2.0.111 引入模拟中心 v0.1.28 的四品种只读账户与收益展示。[#823](https://github.com/firehell/guiyi-quant-workstation/pull/823) 合入 `8cd3d62959`，发布 [v2.0.112](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.112)，旧版本清理时核对独立前向进程依赖。首次交接中 API 安装路径导致 API 与 Web 短暂不可用，修正后核对了应用根目录及线上文件。
+- 第 188 代七项服务身份、81 份线上 Web 文件和四组历史窗口通过核验。43 品种保留原 Redis 和进度，原两项托管 Paper 接续原账本。v2.0.111、v2.0.110 旧发布树已清理，服务复核通过。
+- 模拟交易 → 本地 Paper → 四品种 6/4/4 读取 `FOUR644` 原账户。独立进程沿用 `ebc6e2e3fc`，启动身份、账本和游标不变。菜油、花生、尿素动态上限分别为 6、4、4 手，苯乙烯按合约最低量，全部 60 分钟。初始资金和当前权益均为 20 万元，空仓、零成交，`auto_order=false`。12 月 21 日启动交易日未覆盖全天，等待日盘执行参数、自然成交及结算后与回测核对。
+
+## 2026-12-20 13:40｜工作站 v2.0.110 苏冰 Paper 首次建账采集重试
+
+- [v2.0.110](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.110) 经 [#821](https://github.com/firehell/guiyi-quant-workstation/pull/821) 合入 `1c07a46d42`。模拟中心 v0.1.27、行情基础 v0.2.42。第 186 代七项服务与两项 Paper 已切换，仍用原 Redis 和 43 品种进度，验证后已自动清理 v2.0.109。
+- 新组合等 15 品种全部有正式分钟线并通过预热、前缀校验后再采集。各品种按实际发起时间最多三次，明确失败后依次至少间隔 4、15 分钟。成功结果复用，未决调用不重发。
+- 原组合 776 条事件与接续证明通过。12 月 21 日主力和预热 15/15，已到期夜盘完成线 1,607/1,607，15 品种均未消耗采集机会。最早 09:01 检查启动，仍待开盘实际完成线、执行事实及新组合建账，`auto_order=false`。
+
+## 2026-12-20 12:38｜工作站 v2.0.109 退役 JM SimNow，完整发布自动收尾
+
+- [v2.0.109](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.109) 经 [#820](https://github.com/firehell/guiyi-quant-workstation/pull/820) 合入 `13ea97933e`。七项服务第 185 代与两项 Paper 共用正式发布树，行情基础 v0.2.41 沿用独立环境、原 Redis 和 43 品种进度。完整本机发布命令验证交接后自动移除了 v2.0.108，清理后复核了运行身份、81 份 Web 文件、四个副图及历史回看。
+- JM 共享 SimNow 已停用并卸载，12 月 21 日 08:45 自动核账已取消。启动配置和核账文件已归档，原账本 914 条事件和 3,148 份样本读回不变，保留人工锁定、历史查询和通用交易能力。未登录柜台或报单。
+- 火天大有本地 Paper A、B 保留 1、2 笔持仓，等待日盘。苏冰 Paper 沿用原账本，仍等待执行事实。新版本自然开盘、盘后与周审计待观察。
+
+## 2026-12-20 11:30｜工作站 v2.0.108 统一正式发布树
+
+- [v2.0.108](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.108) 经 [#819](https://github.com/firehell/guiyi-quant-workstation/pull/819) 合入 `6678adcf40`。七项服务第 184 代共用应用发布树，行情基础 v0.2.40 保留独立锁和解释器。四项常驻就绪、三项定时已加载。43 品种沿用原 Redis 和消费进度，81 份线上 Web 文件、四组副图及历史回看已核验。
+- 苏冰 Paper、火天大有 Paper、JM SimNow 已迁至同一树。苏冰 776 条事件和接续证明不变，仍等待执行事实。火天 A、B 保留 1、2 笔持仓，13 路水位与账本一致。JM 事件 914 仍人工锁定，12 月 21 日 08:45 原核账任务未领取。未登录柜台或报单。
+- 已移除应用 v2.0.107 和行情 v0.2.39 两棵旧树，保留标签。清理后已复核进程、依赖隔离、账本和服务身份。新版本自然开盘、盘后与周审计待观察。
+
+## 2026-12-20 11:14｜火天大有 Paper 与 JM SimNow 已切至 v2.0.107
+
+- 火天大有 A、B 从 `c6fde53fd4` 接续原启动身份，心跳推进，13 路行情水位、持仓、成交和账本与切换前一致，正式 API 已读回。A、B 分别保留 1、2 笔持仓，等待日盘。B_SECTOR、CAP30、UNCAPPED 仍封存。
+- JM 共享 SimNow 守护进程已切到同一发布树。晨间策略只更新执行代码摘要，保留原账户、Run、914 条事件、3,148 份柜台样本和单次核账文件。事件 914 仍为 `MANUAL_REQUIRED`，原定 12 月 21 日 08:45 核账已安排、未领取。未登录柜台、未解除锁定、未报单。实际核账与开盘接管待验。
+- 两棵旧运行工作树已移除，清理后再次核验两项进程及账户，工作站七服务身份匹配。
+
+## 2026-12-20 10:52｜苏冰共享 Paper 已切至 v2.0.107
+
+- 独立 Paper 进程已从 `c6fde53fd4` 接管，工作目录、启动参数、唯一账户锁和连续心跳已核验。新旧版本 43 份 Paper 源文件摘要一致，旧组合 776 条事件、链头、投影和重启证明均未改变。七项工作站服务绑定未变，v2.0.99 发布树已移除，保留标签。
+- 15 品种组合仍为 `WAITING_EXECUTION_FACTS`，未新建账户，`auto_order=false`。北京时间 12 月 21 日 09:01 起可检查初始化条件，仍需正式完成线与当日执行事实。
+
+## 2026-12-20 10:47｜工作站 v2.0.107 已上线
+
+- [v2.0.107](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.107) 经 [#818](https://github.com/firehell/guiyi-quant-workstation/pull/818) 合入 `c6fde53fd4`。八中心清单及 81 份线上 Web 文件已验证。API、Web 与行情基础 v0.2.39 的五项服务统一到第 183 代，四项常驻、三项定时，43 品种沿用原 Redis 和消费进度。
+- Reference Worker 已排空、禁用并卸载，移除绑定、监控和旧副图归档接口。保留历史记录。主力控盘、主力照妖镜、涨跌动能、趋势转折按需复算。12 月 18 日 RB 5m、AL 60m、AG 1d、CU 1w 的四副图、截止时点与行情修订逐值核对一致，RB 5m 历史回看同源一致。
+- 五组模拟账本、两份信号库、JM 账本及所核配置切换前后一致。苏冰 Paper、HTDY 和 JM 独立进程未切换。休市交接完成，新版自然开盘与盘后任务待观察。
+
+## 2026-12-19 22:14｜工作站 v2.0.106 已上线
+
+- [v2.0.106](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.106) 经 [#817](https://github.com/firehell/guiyi-quant-workstation/pull/817) 合入 `f00cc07305`，统计与研究中心 v0.3.10。已读回八中心清单及正式接口，81 份线上 Web 文件与构建逐字节一致。API 和 Web 为第 182 代，六项未受影响的服务保持第 180 代。
+- 正式统计与研究中心的多品种研究新增第九批。43 品种、516 份入场账户核验结果、独立因子、回吐保护、32 组共享资金、12 月分品种贡献和逐日对账已验证。离线研究源码附件对应开发提交 `536f2afad`，结果快照只在本机安装。
+- 五组复盘可读，A、B 在用，B_SECTOR、CAP30、UNCAPPED 保留停用归档。切换前后五组模拟账本、持仓、两份信号库与配置一致。已结算至 12 月 18 日，新版连续合格配对为 0 日。自然行情验证待继续，未晋升策略。
+
+## 2026-12-19 21:35｜工作站 v2.0.105 已上线
+
+- [v2.0.105](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.105) 经 [#816](https://github.com/firehell/guiyi-quant-workstation/pull/816) 合入 `b13e660fbb`。API 与 Web 为第 181 代，81 个线上文件与发布清单一致。共享合同未变，另六项服务保持第 180 代，八项服务绑定已核对。SimNow 账本和盘前核账两份配置、火天大有与共享模拟账未变。
+- 正式页面实测自由看盘、火天大有和牛哇参考的读数栏均为深色，侧栏可收展，四周期显示同一实月的正式历史行情。RB 的 5 分钟、15 分钟、30 分钟和日线单图并发读回指标，均截至 12 月 18 日 15:00。扩展回归有两项旧牛哇用例在 v2.0.104 与本版均失败，涉及副图数量和历史链接提示。
+- 本次对齐已验证的看盘和导航改动，保留现役运行保护。未发布仍在编辑的第九批复核及苏冰等研究文件。
+
+## 2026-12-19 21:06｜工作站 v2.0.104 已上线
+
+- [v2.0.104](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.104) 经 [#815](https://github.com/firehell/guiyi-quant-workstation/pull/815) 合入 `929854edc1`。第 180 代延续 43 品种和原 Redis，八项服务身份匹配。正式 Web 81 份文件与发布清单一致。五本模拟账、两份信号库和配置摘要保持一致。
+- 运行页不再读取旧苏冰 Paper，移除牛哇策略监控，继续归档指标。服务表和概览统一排除历史质量周审计，周审计仍调度并在日志和异常中显示。读回 5/7 在线，两项等待调度，保留共享 JM2705 SimNow 的人工核账提示。
+- 同步股指分类、实月日线涨跌停展示、已归档缺口提示、主力准备源价和周线依赖、覆盖筛选与重查。涨跌停值仅随已完成的同交易日实月日线提供。共享 JM 的核账代码已发布，本次没有启用新授权或恢复报单。苏冰在研内容和火天大有保护版本继续排除。
 
 ## 2026-12-19 20:29｜工作站 v2.0.103 已上线，五组本地模拟统一复盘
 
 - [v2.0.103](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.103) 经 [#814](https://github.com/firehell/guiyi-quant-workstation/pull/814) 合入 `1819713e57`。模拟中心 v0.1.24、统计与研究 v0.3.9、策略中心 v0.1.15、系统运行 v0.3.29、行情底座 v0.2.36。周审计区分旧版结果，SimNow 同一故障合并提示，不解除人工核账。正式交接在端口占用时停于旧绑定，核对后从原计划恢复。第 179 代五个常驻服务就绪，三个日历任务待命，沿用 Redis 和 43 品种进度。82 份 Web 制品与清单一致。
 - 「模拟交易中心 → 本地 Paper → 五组模拟复盘」可查 A、B 已核验日结和 B_SECTOR 停用存档，CAP30、UNCAPPED 只有初始账，无日结。五组原账、两份信号库及两份配置哈希一致。仍只运行 A、B，等待自然行情。多品种研究新增「第八批复核」，历史结果 164 / 258 格，缺证与原矩阵分开，未修改运行策略。
 
-## 2026-12-19｜工作站 v2.0.102 发布范围
+## 2026-12-19 16:50｜本地 Paper 只保留火天 A、B
 
-- 本地 Paper 只显示并接续火天大有 A、B，保留原账。B_SECTOR 及两组共享资金实验已停用。账户规则见[本地 Paper](docs/research/htdy-paper.md)。
-- 研究中心提供任务与历史、因子和事件定义、历史策略配对原件及日结复盘。配对档案仅用于已见历史描述统计。系统运行中心支持分钟缺口和待核验筛选，单独显示 Web 构建与连接的 API。模拟账户与复盘页标明证据来源。
-- 沿用原有策略公式、行情范围与撮合口径。苏冰新增研究与火天保护版本不在本次发布范围。具体服务版本以本机绑定和实际读回为准。
+- 专用进程 `com.guiyi.quant-htdy-local-forward` 从固定副本 `6bff37b43f` 接续原启动身份和消费进度。A 全部 60 分钟，B 仅沪锌 5 分钟。切换时 A 持 OI2705 多 1 手，B 持 OI2705 多 1 手及 ZN2702 空 1 手。新口径有效配对日为 0，等待日盘。未开启真实下单。
+- B_SECTOR 停在原账的最后状态。共享实验 CAP30、UNCAPPED 已停止并移出登录启动项。五本账和两份信号库交接前后校验一致。各自私有目录下的 `handover-ab-20261219` 留存交接备份。仅切换本地 Paper，正式工作站页面未随本次变更发布。见[运行与历史归档口径](docs/research/htdy-paper.md)。
+
+## 2026-12-19 11:18｜第七批两组共享资金本地 Paper 已独立启动，等待日盘
+
+- `com.guiyi.quant-shared-local-forward` 从固定副本 `33e1bd488e` 运行。共同启动 ID `4f0f412e5ee3406f82fc04d7cd2694c5`，CAP30、UNCAPPED 各 20 万元，火天 A 六品种与苏冰 V5 焦煤在组内共用资金。仅 CAP30 加开仓预估保证金 30% 限制。两组单边独立扣一跳，`auto_order=false`。见[运行、恢复与对照口径](docs/research/htdy-paper.md#第七批--火天-a-与苏冰-v5-共享资金)。
+- 两组零持仓、零委托、零成交，进程和心跳已核对。12 月 21 日交易日 7 个实月、16 路时段及 JM2705 预热已核验，夜盘早于启动，首日不计完整配对。等待 09:00 日盘后实月参数、09:01 起自然完成线和后续信号、成交、日结。启动时有效配对日为零。
+- 原三组进程及原账本、信号库、账户配置摘要均保持不变。开发版「模拟交易中心 → 本地 Paper」已对实际账本做只读切换验收。工作站正式页面仍为 v2.0.100，未切换原服务、柜台或交易阶段。
+
+## 2026-12-19 10:11｜工作站 v2.0.100 已上线，火天大有三组前向模拟保留原账和持仓
+
+- [工作站 v2.0.100](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.100) 经 [#811](https://github.com/firehell/guiyi-quant-workstation/pull/811) 合入 `499ccea660`，已核对远端标签、清单和制品。回测中心 v0.1.27 和模拟中心 v0.1.21 统一火天大有的独立滑点成本及平仓重试时序。同期上线全品种两档成本研究、共享资金回放、模拟复盘及唐奇安重试修正。
+- 工作站第 175 代五个常驻服务就绪，三个定时服务待命。行情底座 v0.2.34 沿用原 Redis、43 路订阅及消费进度，保留 12 月 19 日周巡检结果。首次 Feed 排空超时后核清原绑定和数据进度，撤销旧计划，再次交接通过。线上 84 个 Web 文件与发布清单一致。EG2702 日线两条来源价格不可用，原预留继续保护，日线和周线仍待验。苏冰 Paper 与 JM 仍运行于 v2.0.99。
+- 北京时间 10:06:50，原三本账分别从 13、39、39 条事件变为 14、40、40 条，各追加同一时刻的 `htdy_independent_cost_v2` 切换记录。原 91 条事件、13 笔成交、手续费、权益、持仓和消费进度核对一致。A 保留 OI2705 多 1 手，B 和 B_SECTOR 各保留 OI2705 多 1 手、ZN2702 空 1 手。已留存切换前备份。后续须用能读新旧事件的版本接续，不用旧程序回退账本。
+- 隔离发布检查及切换后进程、心跳、账本和接口读回通过。当前休市，等待日盘。12 月 21 日交易日夜盘已使用旧规则，不计入新版连续配对样本。待按自然行情核验六品种参与、独立扣费和未成交平仓重试。未启用真实交易。
+
+## 2026-12-18 20:51｜工作站 v2.0.99 已统一应用服务
+
+- [工作站 v2.0.99](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.99) 经 [#810](https://github.com/firehell/guiyi-quant-workstation/pull/810) 合入 `49fd869983`，已核对远端发布清单。市场中心 v0.1.30、模拟中心 v0.1.20、系统运维中心 v0.3.25。API 和 Web 为第 173 代，归档进程为第 174 代。苏冰 Paper 和 JM 守护也从该提交运行。行情底座 v0.2.33 与 HTDY `f225b96177` 未重启，连同 develop 共保留四棵工作树。v2.0.87、.96、.97、.98 的旧工作树已移除，标签保留。
+- 12 月 18 日盘后回执对应 43 个品种六周期，258 份归档均有四个副图，文件修改时间均早于交接，清理后复核归档状态为 current，不可用数为零。IC、IM 的 12 个正式 API 组合可读，1m 保持拒绝。共享合同一致，未迁移生产数据库。端口升级预检在归档进程已同版时会拒绝重复升级，当前状态按绑定、运行进程、端口归属和 HTTP 读回核验。
+- 苏冰原组合 776 条事件链和重启证明未变，无新活动组合，`auto_order=false`。Paper 在交接前后均为 `WAITING_EXECUTION_FACTS`，新组合最早可进入初始化检查的时间为北京时间 12 月 21 日 09:01。JM 事件 914 保持 `MANUAL_REQUIRED`，账户绑定、事件和 3,148 份柜台样本摘要未变，未执行登录、对账或解除暂停。
+- 隔离发布检查通过，另行抽查的三个牛哇诊断栏用例、历史链接和光标定位在 v2.0.98 与本版均失败，仍待单独处理。
+
+## 2026-12-18 17:16｜JM SimNow 进程已切换，原事件等待盘前核账
+
+- [工作站 v2.0.98](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.98) 和 [模拟中心 v0.1.19](https://github.com/firehell/guiyi-quant-workstation/releases/tag/simulation-center/v0.1.19) 对应 `64d8177382`。只切换独立 JM 共享 SimNow 守护进程，已核对 launchd、PID 79201、实际工作目录及 SDK。其余服务保持原绑定。隔离 PostgreSQL 和锁定版 SDK 回归 262 项通过。正式 JM2705 的 345 个分钟点预热完成，3 根补线及其派生周期均不触发交易。
+- 一般迟到或缺口保留柜台读回和风险状态，要求完整行情、两根连续及时分钟线与新双轮对账。原事件 914 仍为 `MANUAL_REQUIRED`，SQLite 和模拟库尾部一致，样本 3148 后未新增读回，原账本无持仓或未决委托。此前缺少原日收盘快照，盘前须核对原日盯市结算单和新日两轮柜台证据，不能单靠新日余额恢复。
+- 17:15 第一套前置仍拒绝 TCP 连接。今晚 21:00 的正式时段属于 12 月 21 日，JM 主力与 12 月 22 日日历暂缺。盘前复核、结算单实际格式、开盘新原件及自然执行均待验。
+
+## 2026-12-18 16:09｜苏冰共享 Paper 已交接托管，JM SimNow 保持人工锁定
+
+- [工作站 v2.0.97](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.97) 已发布，模拟中心 v0.1.18、回测中心 v0.1.26。苏冰共享 Paper 从 `87e0e32cd1` 托管，原八项服务未重启。旧 16 品种组合序号 776 的链头、空仓和缺日前序证明已重验，移除旧活动指针，历史事件和封存证明保留。正式 API 显示 15 品种、尚未建账、`auto_order=false`，进程心跳持续。
+- 12 月 21 日 15 个品种时段已齐，正式主力 0/15，12 月 22 日日历 0/15。正式时段解析器在 20:30 选中 12 月 21 日。11 个夜盘品种与 4 个纯日盘品种均满足完成流、预热及执行事实条件后，最早 12 月 21 日 09:01 建立独立 100 万元模拟组合。
+- 12 月 17 日 JM2705 的 22:08、22:09 原件均于 22:10:09 确认，22:10:58 在第 914 条事件锁定。最后策略分钟 22:07，最后柜台快照 22:10:57 为空仓且无当日委托、成交。原账本重放无未决，历史委托一笔零成交。12 月 18 日盘后原版只读核验和新版正式恢复均登录超时。最后样本仍为 3148，未追加封存事件、确认结算或下单，账户状态仍为 `MANUAL_REQUIRED`。不得用不同交易日的快照替代原日收盘核验。
+
+## 2026-12-18 15:42｜工作站 v2.0.96 已在归档前切换
+
+- [v2.0.95](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.95) 与 [v2.0.96](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.96) 已发布。正式 API、Web、指标归档采用 v2.0.96，行情五项采用 Market Foundation v0.2.33，均指向 `928be15d8`。首次交接遇到 Feed 进程变化，已取消未提交的交接并恢复旧服务。按新预检于 15:39 切至第 172 代，八项身份匹配，五项运行，三项定时待命。
+- 已核对原 Redis、来源与完成流、订阅、索引、游标和预热记录。12 月 18 日 43 个品种共 301 项就绪。正式 Web 全部 82 个文件匹配发布清单，策略目录有 6 项，火天大有 Paper 的 A、B、B_SECTOR 分别读到 1、5、5 笔成交。
+- 盘后最近成功交易日为 12 月 17 日。今日 18:05 归档、下一交易日正式主力确认及夜盘自然消费待验。独立 SimNow 未切换，检查时进程已退出，无新成功读回证据。苏冰共享 Paper 仍返回 `PORTFOLIO_SCOPE_HANDOFF_PENDING`。
+
+## 2026-12-18 08:50｜冻结研究副本共享离线名额
+
+- 本工作区 API 开发虚拟环境已升级[直跑检查](docs/DEVELOPMENT.md#离线批量研究)。普通研究和冻结副本合计两个计算名额。已验证满额排队、进程退出释放及清空环境的同步子进程。未修改冻结源码或切换正式服务。
+- 雷行健三份旧副本分别通过启动器、直接文件和模块帮助入口验证。苏冰旧提交 `4fad51862` 的 8 个运行记录恢复及独立进程重启核对通过。直接绕开开发入口调用外部解释器仍不受控。
+
+## 2026-12-17 23:30｜开发工作区离线研究直跑限流
+
+- 当前 develop 的 API 开发虚拟环境已启用[直接运行检查](docs/DEVELOPMENT.md#离线批量研究)。文件、模块和启动器共用两个名额，已核对真实帮助入口的阻塞、释放和原生解释器交接。未切换正式服务。
+- 独立冻结副本不改写。已核实并降低另一个年度研究派发进程及其六个子进程的调度优先级。22:58 至 23:25 逐根检查应到 290 根 1m，全部按时完成。
+
+## 2026-12-17 23:04｜离线研究降载后，夜盘消费追平
+
+- 22:56 核对到 11 个并发年度研究进程，已下调调度优先级，后续新发现的同类进程也已降级。未终止回测或重启行情。23:04 复核 Feed、Live 心跳有效，消费游标到达来源流尾。按正式时段逐根核对 22:58 至 23:04 的 122 根应到分钟线，均有按时完成的原件，最大延迟 4.84 秒。
+- 截至 23:00 的两小时内，22:44 至 22:46 缺少原件的 70 根 1m 及关联的 60 根 5m、30 根 15m 均已读到恢复缓存。此前另有 909 根 1m 未满足前向准入。恢复缓存与迟到记录保留原身份，不能据此补认实时信号。
+- 后续批量离线研究使用[统一启动入口](docs/DEVELOPMENT.md#离线批量研究)。已启动任务保留原进程，未加入新队列。
+
+## 2026-12-17 22:51｜12 月 18 日主力历史补齐，预热记录已核销
+
+- ZN2702、FG2703、FU2703、IC2703、IM2703 补入 224,175 根 1m，按正式链路补齐派生线、日线和周线。原版行情服务按 12 月 18 日正式主力、历史截止 12 月 17 日逐项读回，43 个品种七周期 301/301 通过。ZN2702 前 49,500 根的摘要未变，核对了 30 份维护回执。
+- 原 30 个夜盘合约中，29 个合约的 156 项依赖等待、42 项待核验已按计划核销。旧版读回 210/210 就绪。保留 ZN2702 原失败和 11 次请求预留，关联补齐回执 `aec5cd6d4fd3`。当日合计预留 134 次、405,088 根，16 项受保护预留未变。v2.0.94 原预热交接检查通过。未给日盘合约补造预热任务。
+- 提前按正式主力确认全名单、失败隔离、核验及页面改动仅在 develop，未发布或切换。八项服务绑定与前次一致。22:51 夜盘订阅 43/43 匹配，消费有延迟，22:44 至 22:46 有 70 根分钟线在完成流和恢复缓存中均未读到。盘中覆盖需单独跟踪，不能用历史核验替代。
+
+## 2026-12-17 21:02｜工作站 v2.0.94 已发布，本机交接受阻
+
+- [PR #805](https://github.com/firehell/guiyi-quant-workstation/pull/805) 合入 main，合并提交 `1ea6c5ae66` 与[工作站 v2.0.94](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.94) 的 `e0a5b524a1` 源码树一致。已读回[八中心清单](https://github.com/firehell/guiyi-quant-workstation/releases/download/v2.0.94/release-manifest.json)和全部 11 个组件引用，8 个更新，3 个沿用。六项策略库、火天大有 Paper 成交实例和 BD、路遥策略退役已纳入发布。
+- 本机八项服务绑定匹配。API 与 Web 仍为 v2.0.92，行情 v0.2.29，指标归档 v2.0.90。正式端口尚无本地 Paper 和火天大有末端信号研究接口。公式包共享合同不同，无法单独切换端口。扩展浏览器回归有 22 项行情详情用例在前版同样失败，另 2 项单独复测均通过。
+- 12 月 17 日盘后归档完成，牛哇指标归档已更新。12 月 18 日主力映射和时段已核对 43/43。开盘前按原需求独立读回 30 个夜盘合约的七周期历史，189/210 项完整，ZN2702、FU2703、FG2703 各七项不完整。预热任务状态与物理覆盖分开记录。
+- ZN2702 的 1m 预热已登记一次尝试，2 至 7 月的 49,500 根可读，8 至 12 月仍有五个待补窗口。交接报 `CONTRACT_PREPARATION_READBACK_REQUIRED`，保留原预算和进度，未重试或改写账本。须先处置原尝试并在共同休市窗口重新预检。
+- 21:01 和 21:02 正式订阅映射与 43 个品种的 rank1 一致。30 个夜盘合约逐一核对了两根按时完成的 1m 原件，来源流和完成流各 60 条，Live 游标追平。其余 13 个品种休市，汇总覆盖显示 `unverified`。上述结果来自原运行版本。
+
+## 2026-12-17 19:42｜工作站 v2.0.93 发布
+
+- [PR #804](https://github.com/firehell/guiyi-quant-workstation/pull/804) 已合入 main。合并提交 `50fb037ab4` 和[发布版本](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.93) `477e568da8` 的源码树一致。已从 GitHub 读回[八中心清单](https://github.com/firehell/guiyi-quant-workstation/releases/download/v2.0.93/release-manifest.json)、11 个组件引用和计算包摘要。7 个组件更新，4 个沿用原版。
+- 火天大有 26 份报告可核验。使用独立 Plus 历史包重跑 D1，原 Run `b4eb0f4031` 与新 Run `1fcc816403` 的 3,169 笔成交经济字段、726 日日结和 332,790 条分钟记录一致。新增身份和暂停字段保留在新记录中。原三组本地 Paper 只读，苏冰 V5 和 BD 路遥保持研究身份。
+- 首次交接预检为 `MINUTE_RELEASE_NEXT_DAY_RANK1_PENDING`。19:42 查得下一交易日 0/43，等原有 Feed 准备。此时 API 与 Web 仍为 v2.0.92，行情和指标归档保持原绑定。
 
 ## 2026-12-16 22:10｜苏冰 V5 独立研究策略
 
@@ -28,21 +181,11 @@
 - 43 个品种的目标日主力映射和时段齐备。Feed、Live 读回上一日已清理状态，Redis 实例、源流和完成流、消费游标、合约预热进度与交接前一致。夜盘 30 个品种的 210 项历史预热中，137 项就绪，73 项仍等待既有尝试解决。21:00 后的自然行情另验。
 - 两份旧端口候选启动配置已移出启动目录，核实无引用后移除工作站 v2.0.88、行情 v0.2.27 及本次已合并任务树。保留原标签、盘后历史和运行记录。共享 SimNow 仍使用 v2.0.87，账户未切换。
 
-## 2026-12-16 18:49｜正式端口与牛哇指标归档交接
+## 2026-12-16 18:55｜本机八项服务与发布树
 
-- [v2.0.88](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.88) 已发布。API、Web 第 167 代和牛哇指标归档第 168 代已切换。八项部署身份一致。行情五项继续绑定 Market Foundation v0.2.27，共享 SimNow 仍持有原发布树。
-- 浏览器已在系统状态的服务表与数据链路核对牛哇指标归档。交接使用 12 月 16 日同一凭证，重启后重新核对副图，核验期间显示“正在生成副图”。
-
-- 确认已无启动配置、绑定、运行进程或工作目录引用后，非强制移除了 v2.0.86 发布树，保留标签与归档标记。
-
-## 2026-12-16 18:38｜本机服务退役
-
-- 已核对并撤下停用的首页投影和空闲的日志轮转，撤下后两项均未加载。其余八项绑定逐项保持不变。保留原有日志与历史资料。
-- 牛哇指标归档沿用 `reference-worker` 内部身份。12 月 16 日盘后已读回 43 个品种、6 个周期的归档凭证。该结果属于原运行版本。
-
-## 2026-12-04 18:10｜盘后归档与正式工作台读回
-
-- 12 月 4 日盘后归档于 18:08 首次尝试通过。57 个品种完成 Canonical 读回，共记录 1,008 项分区发布，清理验证通过。18:10 本机 API、Web 为 v2.0.29 代次 122，Runtime 状态为 ok。
+- [工作站 v2.0.88](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.88) 的 API、Web 为第 167 代，牛哇指标归档为第 168 代。行情五项仍为 Market Foundation v0.2.27。八项部署身份匹配，Feed、Live 和共享 SimNow 未切换。
+- 首页投影与日志轮转已从本机撤下，旧日志与历史记录保留。旧策略计算已退役。12 月 16 日盘后 43 个品种、6 个周期共 258 个组合，重新核对后缺失为 0。正式页面的服务表、数据链路和部署版本均显示牛哇指标归档。
+- [完整清理版 v2.0.89](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.89) 与 Market Foundation v0.2.28 已发布。全组切换预检返回 `MINUTE_RELEASE_QUIET_WINDOW_UNPROVEN`，本机未切换到这两个版本。v2.0.86 发布树已清理，v2.0.87 仍由共享 SimNow 使用。
 
 ## 2026-12-04 16:08–16:12｜正式工作站发布与本机读回
 
@@ -50,59 +193,62 @@
 - 本机健康快照确认 `v2.0.27` 代次 120 的现役服务部署身份匹配。Web、API、Market Feed、Live 和 Reference Worker 运行。正式 PostgreSQL 只读查得 `alembic_version` 为 `20261203_0062`，DB 与 Redis 健康。
 - 整体业务为 `degraded`。Market Feed 心跳正常，Live 报告 `lagging`。16:11 快照中 57 个品种的覆盖记录带有首缺端点，缺口成因待核验。Reference Worker 进程运行，owner 证明为 `calculation_paused`，API 业务状态为 `disabled`。盘后最近成功交易日为 12 月 3 日，周审计显示 `not_run`。
 
-## 2026-11-29｜正式工作台逐页验收
+## 2026-11-28｜统计与研究中心 V0.3 独立发布
 
-- 正式 Web 和 API 已切换到 [v1.16.166](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v1.16.166)，提交 `a42fce225543544a0b1c6b85f9c9eff679062e92`，代次 105。[工作台交互 v0.1.4](https://github.com/firehell/guiyi-quant-workstation/releases/tag/workstation-ui/v0.1.4) 使用 Quant Chart 0.1.8。切换前后读回六项行情、提醒和盘后服务的绑定与进程证据一致。
-- 正式 Chrome 逐项触发 57 个导航与二级操作，未见异常 HTTP 响应或页面脚本异常。RB 七个周期真实 K 线加载，四副图共用时间轴和十字光标。RB2701 日线 500 根历史输入已核验，抽取一根核对主图 6 项和副图 22 项读数。保存观察 `b76aa8fc-5e43-4a26-9cbb-72cc9944380e`，读回原图、四副图、EMA10/21、画线，并复核 90 根可见 K 线。
-- 正式回测 `d83cd6d092af4577abeb4bc5534e12a8` 成功，14 个权益点、78 笔已平仓，期末 100,683.3475 元。独立验收任务 `404b326872e343c0ae8c364cb05f62b1` 已取消。新建观望计划 `c7481ea7-d2f6-4c91-beca-1a985e3d10c4`、新建并编辑案例 `15386c17-d432-4de1-98fa-e1d743e5c08b` 后刷新读回。SimNow 的 `simnow-first` 已登记，暂无完整柜台读回及权益采样。
+- [Statistics and Research Center v0.3.0](https://github.com/firehell/guiyi-quant-workstation/releases/tag/statistics-research-center/v0.3.0) 经 [PR #694](https://github.com/firehell/guiyi-quant-workstation/pull/694) 合入 `develop`，绑定 `513b4485ffdcac454a21d2704a097122fb219521`。
+- 实测 FU2603 本地离线 AI 草稿、原始结算及反例复算。浏览器验证可从双折 Plus 实验回查草稿与来源。4 个训练 Run 和 2 个测试 Run 全部成功，重复提交返回原实验，切换回测库被拒绝。82 项定向 API 回归、11 项隔离 worker 测试、Web 构建、API wheel 和 OpenSpec 校验通过。
+- 组件已发布。工作站应用部署、研究数据库迁移和正式本地模型配置待应用发布。见[统计与研究中心合同](openspec/specs/statistics-research-center/spec.md)与[部署和复算](services/research-worker/README.md)。
 
-## 2026-11-28 23:36｜正式工作台回测提交与模拟账户选择
+## 2026-11-28｜统计与研究中心 V0.2 独立发布
 
-- 正式 Web、API 为 [v1.16.162](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v1.16.162)，提交 `25c0a11c55ba0cf343d6ac180cce046087fe28f7`、代次 102。与 [工作台 v0.1.2](https://github.com/firehell/guiyi-quant-workstation/releases/tag/workstation-ui/v0.1.2) 和 [模拟中心 v0.1.1](https://github.com/firehell/guiyi-quant-workstation/releases/tag/simulation-center/v0.1.1) 配套。行情、提醒、参考计算及盘后六项仍使用 v1.16.159、代次 101。
-- 正式回测记录库已初始化。从 5173 表单提交的唯一 Run `0883d4ff996a4323a40b6578ecc30a01` 已达 SUCCEEDED/PUBLISHED。牛哇趋势 FU2603 使用 5m 信号、1m 执行，2025-12-22 开始预热，2026-01-06 至 01-23 评价。RQAlpha Plus 4.5.0、手续费倍率 1、滑点 0 跳，初始 100,000 元，期末 100,520.3375 元。14 个评价日、157 笔原生成交、78 笔已平仓交易、1 笔未平仓。正式浏览器刷新后核对了资金曲线、交易明细和报告。
-- 原正式 API 未配置模拟中心只读来源，原登记仅存于独立验收库。正式实例新增专用模拟中心数据库，其只读角色可查询已保存的账户证据。1 个已有 SimNow 身份已登记，经过账户状态过期阈值后仍可选择。这次没有柜台登录或委托；正式库没有完整读回、权益或成交。五个视图、明确选择、深链接及刷新均已从正式端口验证。
+- [Statistics and Research Center v0.2.0](https://github.com/firehell/guiyi-quant-workstation/releases/tag/statistics-research-center/v0.2.0) 经 [PR #693](https://github.com/firehell/guiyi-quant-workstation/pull/693) 合入 `develop`，绑定 `7fb5fa0829b580757043c40d0d8f05602a4f257e`。
+- FU2603、RB2605、RU2605 的真实 5m 样本形成 1,356 个同步 Rank IC 截面和 23 个日汇总。FU2603 事件检验保留 14 个有配对的交易日，日历有间断，HAC 区间显示缺项。隔离双折 Plus 实验执行 4 个训练 Run 和 2 个测试 Run，全部成功。
 
-## 2026-11-28 23:09｜正式看盘、行情与提醒恢复
+## 2026-11-28｜统计与研究中心 V0.1 独立发布
 
-- 正式 Web、API、Market Feed、Live、Reference Worker、Alert、盘后及晚到重试共同绑定 [应用 v1.16.159](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v1.16.159)，提交 `209a32b679014d511c8b182680c495fce4f4e5e0`、代次 101。[工作台交互 v0.1.1](https://github.com/firehell/guiyi-quant-workstation/releases/tag/workstation-ui/v0.1.1) 独立维护。经 v1.16.160 控制器完成切换，旧 API/Web 卸载后的异步停驻已核实。
-- 57 品种闭市，Feed 和 Live 各自的原生心跳持续可用，采样期间无进程退出。已有源流 3,450 条、完成流 4,370 条，Live 游标和新 Alert 游标均在相应流尾。沿用 HTDY 57 路及苏冰 342 路，外发 transport 为 disabled。现有提醒事件 11,092 条。下一次自然开盘采集、站内新事件、18:05 盘后归档及四副图回执待业务发生。
-- 正式 5173 验证 RB 日线 11/27、11/06 各 500 根，主力照妖镜、涨跌动能、主力控盘、趋势转折均可逐根查看。来源为显式 Canonical 历史复算，11/27 周线 200 根、趋势转折仍在当前合约段预热。正式归档模式读取同一张收盘回执。真实观察 `0fb1230c-a5b6-54bb-bc65-5f6e28d1bf8a` 已保存和复访，90 根可见 K 线和冻结原图核对通过。
-- Chrome 1366×768、WebKit 1920×1080 各验 15 个页面状态、57 次二级交互，含研究模式、复盘周切换及返回、策略图表和回测跳转。正式回测记录库尚未初始化，相关页面显示来源状态。SimNow 当前无可选账户。
+- [Statistics and Research Center v0.1.0](https://github.com/firehell/guiyi-quant-workstation/releases/tag/statistics-research-center/v0.1.0) 经 [PR #692](https://github.com/firehell/guiyi-quant-workstation/pull/692) 合入 `develop`，绑定 `e6f2687d2f182d60da06d1fa5e01c2d5fdc1c9fd`。
+- 浏览器验证用真实 FU2603 Run 完成统计、月份结算、逐笔下钻与原始 Run 跳转。76 项定向回归、API wheel、Web 构建和 OpenSpec 变更校验通过。
+- 工作站部署使用迁移 `20261128_0058` 与锁定研究环境。组件 Release 已发布，工作站正式部署与盘中并行负载验收另行执行。
 
-## 2026-11-28 22:08｜个人看盘工作台正式交付
+## 2026-11-28 14:41｜交易日志与复盘中心独立发布
 
-- [工作台交互 v0.1.0](https://github.com/firehell/guiyi-quant-workstation/releases/tag/workstation-ui/v0.1.0) 独立维护八页导航、图层与观察复访。[应用 v1.16.158](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v1.16.158) 通过 [PR #696](https://github.com/firehell/guiyi-quant-workstation/pull/696) 集成，正式 API、Web 均绑定提交 `bf45a936b5e8bf6fb2ce676adb224870f3d602c4`、代次 100。计算使用 [Quant Core 0.4.3](https://github.com/firehell/guiyi-quant-workstation/releases/tag/quant-core/v0.4.3)，图表使用 Quant Chart 0.1.7。
-- 正式 PostgreSQL 已从 `20261028_0054` 升级至 `20261128_0060`。迁移后读回原有 25 张表、新增 13 张表及 27 项索引。正式浏览器验收覆盖八个入口、RB 四周期各 160 根 K 线和 EMA10。11 月 27 日的 RB2701 观察只保存一次，重新打开原图后逐根核验 87 根可见日线，并从复盘页往返当前合约。
-- 本次安装只接管 Web/API。其余九项仍登记在原版本，切换时原运行目录缺失。行情采集、提醒和账户运行状态须以各自现场证据为准。
+- [Trade Journal & Review Center v0.1.0](https://github.com/firehell/guiyi-quant-workstation/releases/tag/trade-journal-center/v0.1.0)
+  绑定 `62ed608042549cf0a5efe676147c4f316f9487d9`，经 [PR #691](https://github.com/firehell/guiyi-quant-workstation/pull/691)
+  集成到 `develop`。提供交易计划及版本、人工归案、时间线、五维复盘和日周复盘。
+- 54 项定向回归通过，5 项跳过。OpenSpec 严格校验、隔离迁移、四笔归案浏览器用例、API wheel 与 Web 构建通过。
+  工作站正式部署需要应用发布及数据库迁移 `20261128_0057`，SimNow 自然成交关联仍待原生证据。
 
-## 2026-11-28 08:49｜策略中心正式集成与运行状态
+## 2026-11-28 13:59｜模拟交易中心独立发布
 
-- **发布与运行。** 策略中心 v0.1.0 的目录、只读 API 和 Web 已纳入正式工作站，见 [集成 PR #687](https://github.com/firehell/guiyi-quant-workstation/pull/687)。
-  [应用 v1.16.157](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v1.16.157) 的 API、Web 运行代次为 99，
-  精确提交 `618f05ef25d16f87cb9f6aceeb456e31a4d36ff4`。已核对 Quant Core 0.4.1、Quant Chart 0.1.7 和浏览器六策略详情。
-  Market Feed、Live、Reference 与盘后仍按 v1.16.155 代次 97 运行，57 品种范围和 C6 订阅读回一致。
-- **Newow。** 趋势、震荡、主升浪、双融合共用正式 Reference 代次 97，心跳持续，状态为 `waiting_archive`。60m 历史证据可读。
-  RB、CU 部分旧主升浪日线缺少受证的结束交易日，保留 `MARKET_REFERENCE_RESULT_INVALID`。见 [证据诊断 PR #688](https://github.com/firehell/guiyi-quant-workstation/pull/688)。
-- **HTDY/TQKQ。** v1.16.139 旧监控心跳可读，原生读回 `unverified`，范围为 `FLATTEN_PENDING`，可执行品种为 0。
-  11/26 15:00 的日志信号柱可读，正式输入消费水位待核验。
-- **苏冰。** 16 品种共享 Paper 的正式投影为 `STALE_OR_STOPPED`。最近心跳是北京时间 11/27 20:22，
-  已提交水位停在 11/26 15:00，Journal 序号 776。页面保留原 Run、账本和阻断码。
+- [Simulation Center v0.1.0](https://github.com/firehell/guiyi-quant-workstation/releases/tag/simulation-center/v0.1.0) 绑定 `9e0e89c00f512981eb7fea26eba51c0685e75341`，经 [PR #690](https://github.com/firehell/guiyi-quant-workstation/pull/690) 集成到 `develop`。发布内容包括只读工作台、VeighNa CTP 账户观察和火天大有离线执行与对账。
+- 宿主、API 与 PostgreSQL 共 44 项定向测试、319 项相关回归和 2 项浏览器用例通过，API wheel 与 Web 生产构建通过。正式工作站尚待部署。11 月 30 日 09:10 计划执行两轮 SimNow 原生只读验收，并逐轮核对持仓与未决委托。
+- 火天大有须先建立 SimNow 新账户基线并完成原生执行验收，部署后只消费启用后确认的新信号。苏冰暂不切换。见 [执行启用设计](openspec/changes/add-simulation-center/design.md)。
 
-## 2026-11-28 08:10｜57 品种正式切换
+## 2026-11-28 13:49｜本机快期仿真执行退役
 
-- **发布。** [应用 v1.16.155](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v1.16.155) 与
-  [Market Foundation 0.1.5](https://github.com/firehell/guiyi-quant-workstation/releases/tag/market-foundation/v0.1.5)
-  发布于精确提交 `e630fd2d05ad86730b1be90d9bbf0bfcea3073c9`，见
-  [PR #685](https://github.com/firehell/guiyi-quant-workstation/pull/685)。Quant Core 0.4.1 和 Quant Chart 0.1.7 沿用现有锁定制品。
-- **正式运行。** 11/30 交易日在周末休市窗口切至代次 97，API、Web、Feed、Live、Reference 和盘后任务完成绑定。
-  正式 API 目录和 Redis 订阅读回一致，均为 57 品种。RS 行情和指标端点返回 `409 PRODUCT_RETIRED`，RB 行情和指标读回正常。
-  切换前的 58 品种订阅快照已保留，3,450 条源流、4,370 条完成流及其索引摘要一致，Live 游标保持在原尾端。
-- **数据。** 11/30 交易日 57/57 主力映射、五家交易所日历和 57/57 交易时段已读回。
-  11/27 最近完成交易日从 Canonical 读回 57 品种 × 七周期，均与 Catalog 主力及交易日一致。
-  休市时供应商通道为零，下一时段为北京时间 11/30 09:00。11/30 完整 Canonical 与 Live 对账由收盘后的 57 品种任务产出，
-  Reference 等待相应归档凭证。沿用已有自然验收。
-- **切换入口。** v1.16.154 / Market Foundation 0.1.4 保留下一交易日的已归档范围切换入口。
-  本次使用 [同交易日休市切换入口](deploy/README.md#v2-直接首启) 保留此前观察原件。
+- `com.guiyi.quant-tqkq-simulation` 已禁用、卸载，账户进程及辅助进程已退出。原启动、预检和控制文件已归档，账户与调度 SQLite 账本经停机前后 SHA-256 核对保持一致。
+- 本次停用通过宿主进程控制完成；无柜台查询、报撤单或清仓。最后保留的位置投影含 9 手昨仓，账户仍为未核验。旧账户状态和历史独立保留。
+
+## 2026-11-28｜回测中心独立发布
+
+- [Backtest Center v0.1.0](https://github.com/firehell/guiyi-quant-workstation/releases/tag/backtest-center/v0.1.0)
+  绑定 `87dad0899a58e5af951366af77a4d8173c952881`。同提交的工作站 API wheel 和 Web 构建
+  已在本机隔离实例通过浏览器验证，包含 Plus 基础 Run、增量续跑和同 Run 逐笔回放。
+- FU2603 两次续跑分别执行 1,035 和 2,415 根新增分钟线，157 笔原生成交和逐日结算与
+  全量结果一致。旧月到期保留原合约估值，FU2604 的首个 HOLD 无开仓。已核验范围为
+  物理合约 TRIAL，缺失当时可知的 rank1 时拒绝主力选约。正式工作站部署另按应用流程记录。
+
+## 2026-11-28 00:23｜策略中心独立发布
+
+- [Strategy Center v0.1.0](https://github.com/firehell/guiyi-quant-workstation/releases/tag/strategy-center/v0.1.0) 与
+  [PR #683](https://github.com/firehell/guiyi-quant-workstation/pull/683) 对应精确提交
+  `368920150a30142da81ad9841e85f61f9ebac0d5`。交付六策略只读工作台，工作站采用该组件需按应用发布流程部署。
+
+## 2026-11-27｜RS 退出新版范围（develop）
+
+- RS 按现有退役合同退出新版数据、计算和产品目录。候选研究及运行范围各为 57 品种。历史 Canonical、Catalog、原始观察和运行凭证保留。
+- 已完成的量化计算、独立制品和图表合同已并入现役 OpenSpec。V2 Market 和 Compute 任务表按剩余验证项维护。
+- 现役仍以 v1.16.152 的 58 品种范围运行。发布 57 品种候选时须复核原范围的盘后归档、订阅和游标，以及适用的切换计划。
 
 ## 2026-11-27 23:23｜V2 正式运行
 
@@ -133,7 +279,7 @@
   旧 Redis 的 Live、Alert 和 Reference 仍注册 11/26。Live 和 Alert 已达尾部，Reference 游标仍在 `0-0`，
   对应保留的完成流有 27,085 条。Feed 需要旧消费者先达尾，11/27 因此未建立 Live 订阅。
   11/30 Catalog rank1 截至核验时为 0。诊断修订区分快照缺失与实际不匹配，保留现有发布、清理、消费者和凭证门槛。
-  [同日证据](openspec/changes/guiyi-v2-market-foundation/evidence/tick/CU2701-canonical-20261127.json)
+  [同日证据](https://github.com/firehell/guiyi-quant-workstation/blob/46cdeb06c8d16a1780af96791558b6cfa1ad66af/openspec/changes/guiyi-v2-market-foundation/evidence/tick/CU2701-canonical-20261127.json)
 - **计算覆盖。** 历史 60 × 7 矩阵的 418/420 是严格取数结果。RS 日线保留 `PRICE_UNAVAILABLE`，
   周线保留 `MAPPED_CONTRACT_DATASET_MISSING`。PD、PT 最后核验各 51 根周线，EMA60 尚在预热，两品种已退出 V2
   正式 58 品种范围。Core 0.4.1 和 Chart 0.1.7 继续使用原制品和原公式，正式消费者接管及全范围实时 READY 仍待核验。

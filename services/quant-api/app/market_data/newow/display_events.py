@@ -102,13 +102,16 @@ def breakdown_events(bars, signals, strategy, formula, build_id):
     return result
 
 
-def shared_events(bars, *, include_j=True, include_zlgj=False):
+def shared_events(bars, *, include_j=True, include_zlgj=False, reduce_ends=None):
     raw = tuple(b.bar for b in bars)
     result = []
     if include_j and len(raw) >= 10:
         main = calculate_main_rise_series(raw)
         attack = calculate_oscillation_attack(raw)
         for bar, rise, zlgj in zip(bars, main, attack, strict=True):
+            # This explanation input precedes chart-only ZLGJ de-duplication.
+            if reduce_ends is not None and bar.bar.observation_eligible and rise.reduce_signal is not None:
+                reduce_ends.add(bar.bar.bar_end)
             if include_zlgj and bar.bar.observation_eligible and zlgj["j_warning"]:
                 result.append(
                     event(bar, "ZLGJ_J", "oscillation_attack", ZLGJ_FORMULA_VERSION)
@@ -149,7 +152,7 @@ def shared_events(bars, *, include_j=True, include_zlgj=False):
     return result
 
 
-def project_display_events(replay):
+def project_display_events(replay, *, reduce_ends=None):
     result = []
     for _, frames in groupby(
         replay.frames,
@@ -161,7 +164,7 @@ def project_display_events(replay):
     ):
         bars = tuple(f.bar for f in frames)
         result.extend(
-            shared_events(bars, include_j=replay.identity.strategy.value != "main_rise")
+            shared_events(bars, include_j=replay.identity.strategy.value != "main_rise", reduce_ends=reduce_ends)
         )
         if replay.identity.strategy.value == "oscillation":
             # The existing kernel advances warmup state but masks its signals.

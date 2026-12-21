@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 from guiyi_quant.newow.product_contracts import ProductFrequency
 from guiyi_quant.newow.product_identity import InputQualityPolicy
+from guiyi_quant.newow.reference_pricing import GAP_FILL_PRICE_POLICY
 
 from app.market_data.operational_universe import load_active_products
 
@@ -49,6 +50,8 @@ OPEN_FREQUENCIES = tuple(ProductFrequency(value) for value in _CURRENT_CAPABILIT
 FROZEN_INTRADAY_FREQUENCIES = ()
 MAIN_RISE_FREQUENCIES = tuple(ProductFrequency(value) for value in _CURRENT_CAPABILITY["strategy_frequencies"]["main_rise"])
 LATEST_COMPLETED_FREQUENCIES = OPEN_FREQUENCIES
+# On-demand chart reads do not select or migrate saved research snapshots.
+WORKSTATION_REFERENCE_PRICE_POLICY = GAP_FILL_PRICE_POLICY
 # Historical page assets and their refresh use one exact pricing policy.
 # Change in the release that activates the verified, complete replacement scope.
 FORMAL_HISTORICAL_REFERENCE_PRICE_POLICY: str | None = None
