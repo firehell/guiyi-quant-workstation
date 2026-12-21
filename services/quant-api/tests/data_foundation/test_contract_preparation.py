@@ -553,3 +553,23 @@ def test_retained_daily_quality_binds_everything_except_review_clock(monkeypatch
         state["requests"][key]["units"]["1d"] = unit | change
         with pytest.raises(ValueError):
             retention.retained_reservations(state)
+
+
+def test_eb_daily_retains_exact_unresolved_attempt_only(monkeypatch):
+    from app.market_data import contract_preparation_retention as retention
+
+    identity = {"contract": "EB2702", "trading_day": "2026-12-22"}
+    key = retention._digest({"contract": "EB2702"})
+    unit = {"status": "READBACK_REQUIRED", "reason": "PRICE_UNAVAILABLE",
+            "attempts": 1, "reserved_bars": 203, "history": [{"reserved_requests": 11}]}
+    digest = retention.reservation_digest(identity, "1d", unit)
+    assert retention.EB2702_DAILY in retention.RETAINED_RESERVATIONS
+    monkeypatch.setattr(retention, "RETAINED_RESERVATIONS", frozenset({digest}))
+    state = {"binding_id": retention.RETAINED_BINDING_ID,
+             "requests": {key: {"identity": identity, "units": {"1d": unit}}}}
+    assert retention.retained_reservations(state) == {(key, "1d")}
+    for change in ({"attempts": 2}, {"status": "READY"}, {"history": []},
+                   {"reserved_bars": 0}, {"reason": "other"}):
+        state["requests"][key]["units"]["1d"] = unit | change
+        with pytest.raises(ValueError):
+            retention.retained_reservations(state)
