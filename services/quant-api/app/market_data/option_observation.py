@@ -136,16 +136,9 @@ def observe(q, symbol, day, spans, asof, previous=None):
     bid, ask, bv, av, low, high = [
         D(str(z[k])) for k in ["b1", "a1", "b1_v", "a1_v", "limit_down", "limit_up"]
     ]
-    if (
-        not all(x.is_finite() and x > 0 for x in (bid, ask, bv, av, low, high))
-        or not (low <= bid <= ask <= high)
-        or bv != int(bv)
-        or av != int(av)
-        or bid % D(".5")
-        or ask % D(".5")
-    ):
-        return dict(info, status="INVALID_BOOK")
-    status = "STALE" if age > 60 else "LIMIT" if bid == low or ask == high else "OK"
+    status = book_status(bid, ask, bv, av, low, high, age)
+    if status == "INVALID_BOOK":
+        return dict(info, status=status)
     return dict(
         info,
         status=status,
@@ -163,3 +156,16 @@ def fetch_live(api, quota, symbol, day, spans, asof, previous=None):
     q = api.get_live_ticks(symbol, fields=list(FIELDS))
     check(q is not None and not q.empty, "NO_TICKS")
     return observe(q.reset_index(), symbol, day, spans, asof, previous)
+
+
+def book_status(bid, ask, bv, av, low, high, age):
+    if (
+        not all(x.is_finite() and x > 0 for x in (bid, ask, bv, av, low, high))
+        or not (low <= bid <= ask <= high)
+        or bv != int(bv)
+        or av != int(av)
+        or bid % D(".5")
+        or ask % D(".5")
+    ):
+        return "INVALID_BOOK"
+    return "STALE" if age > 60 else "LIMIT" if bid == low or ask == high else "OK"
