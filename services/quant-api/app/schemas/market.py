@@ -216,6 +216,7 @@ class PhysicalContractDirectoryResponse(BaseModel):
 
 
 class ProductResearchResponse(BaseModel):
+    quality_reasons: list[str] = Field(default_factory=list)
     symbol: str
     product_name: str
     sector: str

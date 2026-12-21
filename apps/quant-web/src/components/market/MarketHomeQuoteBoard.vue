@@ -4,7 +4,7 @@ import { marketHomePercent, marketHomePrice, marketHomeRatio } from '@/utils/mar
 import { formatBeijingInstant, formatMarketNumber } from '@/utils/marketDisplay'
 import { productSectorLabel } from '@/utils/productDirectory'
 import { readProductFavorites, saveProductFavorites } from '@/utils/marketProductFavorites'
-import { sortBoardRows, trendLabel, type BoardRow, type BoardSort } from '@/utils/marketHomeBoard'
+import { boardQualityText, sortBoardRows, trendLabel, type BoardRow, type BoardSort } from '@/utils/marketHomeBoard'
 import MarketHomeSpark from './MarketHomeSpark.vue'
 import { useMarketWatchPreference, watchText } from '@/utils/marketWatchPreferences'
 
@@ -42,19 +42,8 @@ const ranking = computed(() => sortBoardRows(rank.value === 'change' ? current.v
 const maxRank = computed(() => Math.max(0, ...ranking.value.map(row => Math.abs(row[rank.value] ?? 0))))
 const tone = (value: number | null) => value === null || value === 0 ? '' : value > 0 ? 'positive' : 'negative'
 const trendGlyph = { up: '↑', down: '↓', neutral: '→', unavailable: '—' }
-const qualityLabels: Record<string, string> = {
-  daily_price_interrupted: '历史日线有米筐源数据断点，断点后重新计算',
-  weekly_price_interrupted: '历史周线有米筐源数据断点，断点后重新计算',
-  daily_rewarming: '日线预热中',
-  weekly_rewarming: '周线预热中',
-  weekly_history_unavailable: '周线历史覆盖待核验',
-  weekly_price_unavailable: '周线价格待核验',
-}
-function qualityText(row: BoardRow) {
-  return row.qualityReasons?.map(reason => qualityLabels[reason]).filter(Boolean).join(' · ') ?? ''
-}
 function trendTitle(row: BoardRow) {
-  return [trendLabel[row.daily] + ' / ' + trendLabel[row.weekly], qualityText(row)].filter(Boolean).join(' · ')
+  return [trendLabel[row.daily] + ' / ' + trendLabel[row.weekly], boardQualityText(row)].filter(Boolean).join(' · ')
 }
 
 function selectRow(row: BoardRow) { selectedSymbol.value = row.symbol; expanded.value = expanded.value === row.symbol ? '' : row.symbol }
@@ -93,7 +82,7 @@ function sortMark(key: BoardSort) { return sort.value === key ? descending.value
         <td class="number" :class="tone(row.change)">{{ marketHomePercent(row.change) }}</td>
         <td class="number">{{ formatMarketNumber(row.volume,0) }}</td><td class="number">{{ formatMarketNumber(row.interest,0) }}</td>
         <td class="number" :class="tone(row.oiChange)">{{ marketHomePercent(row.oiChange) }}</td><td class="number">{{ marketHomeRatio(row.ratio) }}</td>
-        <td :title="trendTitle(row)"><span :data-trend="row.daily">{{ trendGlyph[row.daily] }}</span> / <span :data-trend="row.weekly">{{ trendGlyph[row.weekly] }}</span></td>
+        <td :title="trendTitle(row)"><span :data-trend="row.daily">{{ trendGlyph[row.daily] }}</span> / <span :data-trend="row.weekly">{{ trendGlyph[row.weekly] }}</span> <small v-if="boardQualityText(row)" class="board-note">断点</small></td>
         <td><button class="board-link" @click.stop="emit('openView','newow',row.symbol)">看图 ›</button></td></tr>
         <tr v-if="expanded === row.symbol"><td colspan="11" class="board-expanded"><strong>{{ row.name }}</strong> · {{ row.contract || '合约待核验' }} · 日线 {{ trendLabel[row.daily] }} / 周线 {{ trendLabel[row.weekly] }} · {{ row.dailyAsOf ?? '收盘日期待核验' }} <button @click="emit('openView','free',row.symbol)">自由看盘</button> <button @click="emit('openView','newow',row.symbol)">牛哇参考</button></td></tr>
       </template><tr v-if="!filtered.length"><td colspan="11" class="board-empty">{{ loading ? '正在读取行情…' : rows.length ? '没有匹配品种' : '暂无可读取的品种目录及行情' }}</td></tr></tbody>
@@ -103,7 +92,7 @@ function sortMark(key: BoardSort) { return sort.value === key ? descending.value
   <aside class="board-side"><section class="board-panel"><header class="board-panel-head"><h2>品种速览</h2><button v-if="picked" class="board-link" @click="emit('openView','free',picked.symbol)">看图 ›</button></header>
     <div v-if="picked" class="board-body"><strong>{{ picked.name }}</strong> <span class="mono">{{ picked.contract || picked.symbol.toUpperCase() }}</span><div class="board-bigquote" :class="tone(picked.change)">{{ marketHomePrice(picked.price) }} <small>{{ marketHomePercent(picked.change) }}</small></div>
       <MarketHomeSpark :row="picked"/><div class="board-pair"><span>日线 <b :data-trend="picked.daily">{{ trendLabel[picked.daily] }}</b></span><span>周线 <b :data-trend="picked.weekly">{{ trendLabel[picked.weekly] }}</b></span></div>
-      <p v-if="qualityText(picked)" class="board-note">{{ qualityText(picked) }}</p>
+      <p v-if="boardQualityText(picked)" class="board-note">{{ boardQualityText(picked) }}</p>
       <p class="board-note">{{ picked.source === 'completed_1m' ? '已完成分钟' : picked.source === 'completed_1d' ? '已完成日线' : '报价待核验' }} · {{ picked.quoteTime ? formatBeijingInstant(picked.quoteTime) : picked.quoteDay || '—' }}</p>
       <button class="board-full" @click="emit('openView','newow',picked.symbol)">查看牛哇参考图表 ›</button></div><div v-else class="board-empty">选择品种查看报价</div></section>
     <section class="board-panel"><header class="board-panel-head"><h2>市场排行</h2></header><div class="board-body"><div class="board-segment"><button v-for="[key,label] in ranks" :key="key" :aria-pressed="rank === key" @click="rank = key">{{ label }}</button></div>

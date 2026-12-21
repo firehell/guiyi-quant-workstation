@@ -53,11 +53,12 @@ export function normalizeMarketProductDirectory(value: unknown): MarketProductDi
 export const getMarketProductDirectory = createConditionalHomeRead('/market/product-directory', normalizeMarketProductDirectory)
 
 
-export function getProductResearch(params: { symbol: string; seriesKind: SeriesKind; contract?: string; includeHourly?: boolean }, signal?: AbortSignal) {
+export function getProductResearch(params: { symbol: string; seriesKind: SeriesKind; contract?: string; includeHourly?: boolean; boardQuality?: boolean }, signal?: AbortSignal) {
   return request.get<never, ProductResearchResponse>('/market/research/product', {
     signal,
     params: {
       include_hourly: params.includeHourly || undefined,
+      board_quality: params.boardQuality || undefined,
       symbol: params.symbol,
       series_kind: params.seriesKind,
       contract: params.seriesKind === 'contract' ? params.contract : undefined,

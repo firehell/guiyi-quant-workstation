@@ -160,6 +160,18 @@ export function verifiedBoardOwners(owners: DominantContractItem[]) {
 }
 
 /** A physical series is eligible only for the verified rank-one owner and mapping day. */
+const qualityLabels: Record<string, string> = {
+  daily_price_interrupted: '日线从最后一次缺价后重算',
+  weekly_price_interrupted: '周线从最后一次缺价后重算',
+  daily_rewarming: '日线预热中',
+  weekly_rewarming: '周线预热中',
+  weekly_history_unavailable: '周线历史覆盖待核验',
+  weekly_price_unavailable: '周线价格待核验',
+}
+export function boardQualityText(row: BoardRow) {
+  return row.qualityReasons?.map(reason => qualityLabels[reason]).filter(Boolean).join(' · ') ?? ''
+}
+
 export function researchFailureLabel(owner: DominantContractItem, error: unknown): string {
   const contract = owner.actual_contract.toUpperCase()
   const response = (error as { response?: { status?: number; data?: { detail?: { code?: string } } } })?.response

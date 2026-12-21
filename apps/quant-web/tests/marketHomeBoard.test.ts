@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { boardRows, defaultScan, researchBoardItem, researchFailureLabel, scanBoardRows, sortBoardRows } from '../src/utils/marketHomeBoard.ts'
+import { boardQualityText, boardRows, defaultScan, researchBoardItem, researchFailureLabel, scanBoardRows, sortBoardRows } from '../src/utils/marketHomeBoard.ts'
 import { messageQueryIdentity } from '../src/api/marketMessages.ts'
 import type { DominantContractItem, MarketHomeLiveItem, ProductResearchResponse } from '../src/types/market.ts'
 
@@ -60,4 +60,11 @@ test('research failures distinguish historical price quality from mapping and tr
   assert.equal(researchFailureLabel(owner, failure(500, 'PRICE_UNAVAILABLE')), 'AG2702 指标读取失败')
   assert.equal(researchFailureLabel(owner, failure(409, 'INTERNAL')), 'AG2702 指标读取失败')
   assert.equal(researchFailureLabel(owner, null), 'AG2702 指标读取失败')
+})
+
+test('the board keeps verified metrics and reports source interruptions on the matching contract', () => {
+  const row = read({ ...research, quality_reasons: ['daily_price_interrupted', 'weekly_price_interrupted'] })[0]!
+  assert.equal(row.ratio, 1.6)
+  assert.equal(boardQualityText(row), '日线从最后一次缺价后重算 · 周线从最后一次缺价后重算')
+  assert.equal(boardQualityText(read()[0]!), '')
 })

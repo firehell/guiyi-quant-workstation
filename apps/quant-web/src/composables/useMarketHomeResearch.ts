@@ -118,7 +118,7 @@ export function useMarketHomeResearch() {
             if (owner.dominant_mapping_date !== targetDay) throw new Error('STALE_MAPPING')
             const fetchRow = (hour: boolean) => resources.load(keyOf(owner, hour), async inner => {
               const result = await getProductResearch({ symbol: owner.product.toLowerCase(), seriesKind: 'contract',
-                contract: owner.actual_contract, includeHourly: hour }, inner)
+                contract: owner.actual_contract, includeHourly: hour, boardQuality: true }, inner)
               return { row: researchBoardItem(owner, result), acceptedAt: Date.now() }
             }, entry => entry.row.data_as_of, signal)
             const entry = await fetchRow(includeHourly)
