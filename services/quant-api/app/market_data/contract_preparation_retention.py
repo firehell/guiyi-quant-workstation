@@ -14,7 +14,8 @@ RETAINED_BINDING_ID = "9e15bfbca93cbf8abd3474c7128ed27c53a711efab67f2f7722123748
 # observation clock. The release plan separately locks the unmodified file SHA.
 EG2702_DAILY = "f3e4e7072ae9b94a23c7737cba90b440f662a323ddb1952df7a09e8263c608dd"
 EG2702_REVIEWED_AT = datetime(2026, 12, 19, 1, 13, 16, 458233, tzinfo=UTC)
-EB2702_DAILY = "aa2534130d15d03a5a0469c437bbce9844d8a8740dec3949f4974df738205e70"
+EB2702_DAILY = "592de8d149aeacaa109642eac239da3b8ebdb58ee69e8527e0b5f3a47c9cdeba"
+EB2702_REVIEWED_AT = datetime(2026, 12, 21, 13, 9, 9, 723014, tzinfo=UTC)
 RETAINED_RESERVATIONS = frozenset({
     EB2702_DAILY,
     EG2702_DAILY,
@@ -56,16 +57,20 @@ def retained_reservations(state):
             if unit["status"] != "READBACK_REQUIRED" or not unit["attempts"]:
                 continue
             digest = reservation_digest(identity, frequency, unit)
-            if identity.get("contract") == "EG2702" and frequency == "1d":
-                immutable = {k: v for k, v in unit.items() if k != "checked_at"}
-                if reservation_digest(identity, frequency, immutable) == EG2702_DAILY:
-                    if not isinstance(unit.get("checked_at"), str):
-                        raise ValueError("CONTRACT_PREPARATION_RETENTION_UNPROVEN")
-                    checked = datetime.fromisoformat(unit["checked_at"])
-                    if (checked.tzinfo != UTC or checked.isoformat() != unit["checked_at"]
-                            or not EG2702_REVIEWED_AT <= checked <= datetime.now(UTC)):
-                        raise ValueError("CONTRACT_PREPARATION_RETENTION_UNPROVEN")
-                    digest = EG2702_DAILY
+            daily = {
+                "EG2702": (EG2702_DAILY, EG2702_REVIEWED_AT),
+                "EB2702": (EB2702_DAILY, EB2702_REVIEWED_AT),
+            }.get(identity.get("contract"))
+            if (daily and frequency == "1d" and reservation_digest(
+                    identity, frequency, {k: v for k, v in unit.items() if k != "checked_at"}) == daily[0]):
+                expected, reviewed_at = daily
+                if not isinstance(unit.get("checked_at"), str):
+                    raise ValueError("CONTRACT_PREPARATION_RETENTION_UNPROVEN")
+                checked = datetime.fromisoformat(unit["checked_at"])
+                if (checked.tzinfo != UTC or checked.isoformat() != unit["checked_at"]
+                        or not reviewed_at <= checked <= datetime.now(UTC)):
+                    raise ValueError("CONTRACT_PREPARATION_RETENTION_UNPROVEN")
+                digest = expected
             if digest in RETAINED_RESERVATIONS:
                 expected_key = _digest({field: value for field, value in identity.items()
                                         if field != "trading_day"})
