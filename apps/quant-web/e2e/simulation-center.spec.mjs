@@ -12,7 +12,7 @@ test('simulation center reports absent cabinet configuration', async ({ page }) 
   await expect(page.getByText('尚未配置 SimNow 账户读回。')).toBeVisible()
   await expect(page.getByRole('navigation', { name: '模拟交易中心导航' }).getByRole('link')).toHaveCount(9)
   await expect(page.getByRole('region', { name: '账户来源与快照' })).toContainText('SimNow 柜台 · VeighNa CTP')
-  await expect(page.getByRole('navigation', { name: '模拟来源' }).getByRole('link', { name: '本地 Paper' })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: '模拟来源' }).getByRole('link')).toHaveText(['火天大有 Paper', '苏冰 Paper', '期权买方', 'SimNow'])
 })
 
 test('account selection only renders that account and native read status', async ({ page }) => {
@@ -129,6 +129,73 @@ test('old Paper links open historical research without loading a simulation acco
   await expect(page).toHaveURL(/\/research\/subing-decision\?mode=history$/)
   await expect(page.getByRole('button', { name: '历史回放' })).toHaveAttribute('aria-pressed', 'true')
   expect(accountRequests).toEqual([])
+})
+
+test('daily navigation keeps Paper sources separate and reviews the exact overnight fill without writing', async ({ page }) => {
+  const reads = [], writes = []
+  const day = '2026-11-30'
+  const fill = { trading_day: day, contract: 'JM2701', fill_at: now, fill_id: 'jm:fill-1', price: '1100', fee: '1', action: 'OPEN' }
+  const portfolio = { run_id: 'paper-run', auto_order: false, trading_day: '2026-12-01', account: {},
+    products: [{ product: 'jm', enabled: true, accounts: [{ contract: 'JM2701', fills: [
+      fill, { ...fill, fill_id: 'other-contract', contract: 'JM2705' },
+      { ...fill, fill_id: 'invalid-date', trading_day: '2026-11-31' }, { ...fill, fill_id: null },
+    ] }] }] }
+  let wrongScope = false
+  await page.route('**/api/**', route => {
+    const request = route.request()
+    const { pathname, searchParams } = new URL(request.url())
+    if (!pathname.startsWith('/api/')) return route.continue()
+    if (request.method() !== 'GET') { writes.push(request.method()); return route.abort() }
+    reads.push(pathname)
+    if (pathname.endsWith('/subing-portfolio/status')) return route.fulfill({ json: { ...portfolio, status: 'RUNNING' } })
+    if (pathname.endsWith('/subing-portfolio/history')) return route.fulfill({ json: { ...portfolio, status: 'HISTORICAL_RESULT' } })
+    if (pathname.endsWith('/trade-journal/fills')) {
+      expect(Object.fromEntries(searchParams)).toEqual({ day, source: 'SUBING_PAPER', scope: portfolio.run_id })
+      return route.fulfill({ json: { status: 'AVAILABLE', scope: wrongScope ? 'another-run' : portfolio.run_id,
+        scopes: [portfolio.run_id], items: [fill.fill_id, 'unrelated'].map(native_id => ({
+          native_id, occurred_at: now, contract: fill.contract, quantity: 1, price: fill.price, case_id: null,
+        })) } })
+    }
+    if (pathname.endsWith('/trade-journal')) return route.fulfill({ json: { plans: [], cases: [], summary: null, next_offset: null } })
+    if (pathname.endsWith('/library')) return route.fulfill({ json: { entries: [], tags: [] } })
+    return route.fulfill({ status: 503, json: {} })
+  })
+  await page.goto('/simulations?source=htdy-paper&account=FOUR644')
+  const sources = page.getByRole('navigation', { name: '模拟来源' })
+  const main = page.getByRole('navigation', { name: '工作站主导航' })
+  await expect(sources.locator('[aria-current=page]')).toHaveText(['火天大有 Paper'])
+  await sources.getByRole('link', { name: '苏冰 Paper' }).click()
+  await expect(page).toHaveURL(/\/research\/subing-decision$/)
+  await expect(sources.locator('[aria-current=page]')).toHaveText(['苏冰 Paper'])
+  await expect(main.locator('[aria-current=page]')).toHaveText(['模拟交易'])
+  await page.getByRole('button', { name: '模型成交' }).click()
+  const review = page.getByRole('link', { name: '逐笔复盘' })
+  await expect(review).toHaveCount(1)
+  await page.getByRole('button', { name: '历史回放' }).click()
+  await expect(main.locator('[aria-current=page]')).toHaveText(['研究中心'])
+  await expect(page.getByText(/历史结果身份/)).toBeVisible()
+  await expect(review).toHaveCount(0)
+  await page.getByRole('button', { name: '持续模型' }).click()
+  await review.click()
+  const create = page.getByRole('button', { name: '建案例并归案' })
+  await expect(create).toHaveCount(1)
+  await expect(page.getByText(/指定成交 jm:fill-1/)).toBeVisible()
+  await expect(main.locator('[aria-current=page]')).toHaveText(['交易复盘'])
+  wrongScope = true
+  await page.reload()
+  await expect(page.getByText('成交来源与指定账户不一致，无法核对。')).toBeVisible()
+  await expect(create).toHaveCount(0)
+  const malformed = new URL(page.url())
+  malformed.searchParams.append('fillId', 'unexpected')
+  const count = () => reads.filter(path => path.endsWith('/trade-journal/fills')).length
+  const previous = count()
+  await page.goto(malformed.href)
+  await expect(page.getByText('指定成交缺少有效的来源、账户、交易日或成交编号。')).toBeVisible()
+  await expect(create).toHaveCount(0)
+  expect(count()).toBe(previous)
+  expect(reads).not.toContain('/api/v1/simulations')
+  expect(reads).not.toContain('/api/v1/simulations/option-paper')
+  expect(writes).toEqual([])
 })
 
 test('Paper commit evidence remains readable by exact run and sequence', async ({ page }) => {
@@ -279,7 +346,7 @@ test('HTDY Paper separates account, minute valuation, fills and settlement from 
   await page.getByRole('link', { name: 'SimNow', exact: true }).click()
   await expect(page.getByText('尚未配置 SimNow 账户读回。')).toBeVisible()
   await expect(accounts).toHaveCount(0)
-  await page.getByRole('link', { name: '本地 Paper' }).click()
+  await page.getByRole('link', { name: '火天大有 Paper' }).click()
   await expect(page.getByText('尚无日结记录。')).toBeVisible()
   await expect(page.getByText('尚未配置 SimNow 账户读回。')).toHaveCount(0)
 })

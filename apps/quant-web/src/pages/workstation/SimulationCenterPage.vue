@@ -9,11 +9,12 @@ import {
 import ReturnCurveSvg from '@/components/charts/ReturnCurveSvg.vue'
 import { physicalContract } from '@/utils/workstationAccounts'
 import { workstationChartLink } from '@/utils/workstationRoutes'
+import { journalFillLink } from '@/utils/journalRoutes'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { returnCurveLayout } from '@/utils/returnCurveLayout'
 import OptionPaperWorkspace from './OptionPaperWorkspace.vue'
 import HtdyPaperWorkspace from './HtdyPaperWorkspace.vue'
-import './simulationWorkspace.css'
+import SimulationSources from './SimulationSources.vue'
 
 const tabs = [
   ['overview', '账户概览'], ['accounts', '账户管理'], ['deployments', '策略运行'],
@@ -273,13 +274,7 @@ onScopeDispose(() => evidenceRequest?.abort())
   <main class="simulation-workspace">
     <header class="sim-header">
       <h1>模拟交易中心</h1>
-      <nav class="sim-segments" aria-label="模拟来源">
-        <RouterLink :to="{ query: { view: sharedView } }" :aria-current="!paper ? 'page' : undefined">SimNow</RouterLink>
-        <RouterLink :to="{ query: { source: 'htdy-paper', account: 'FOUR644', view: sharedView } }"
-          :aria-current="paper && !options ? 'page' : undefined">本地 Paper</RouterLink>
-        <RouterLink :to="{ query: { source: 'option-paper' } }"
-          :aria-current="options ? 'page' : undefined">期权买方</RouterLink>
-      </nav>
+      <SimulationSources :active="options ? 'options' : paper ? 'htdy' : 'simnow'" :view="sharedView" />
     </header>
 
     <OptionPaperWorkspace v-if="options" />
@@ -504,8 +499,7 @@ onScopeDispose(() => evidenceRequest?.abort())
             <td><button class="sim-link" type="button" @click="showOrder(row.order_id, row)">{{ row.order_id }}</button></td>
             <td>{{ row.contract }}</td><td>{{ direction(row.direction) }} · {{ actions[row.offset] ?? row.offset }}</td><td>{{ row.price }}</td><td>{{ row.quantity }}</td>
             <td>{{ formatBeijingInstant(row.occurred_at) }}</td><td>{{ row.fee ?? '未提供' }}</td><td>{{ traceLabel(row.attribution) }}
-              <RouterLink v-if="selected" :to="{ name: 'trade-journal', query: { day: row.id.split(':')[0], tab: 'cases',
-                caseMode: 'fills', fillSource: 'SIMNOW', fillScope: selected.alias, fillId: row.id } }">逐笔复盘</RouterLink>
+              <RouterLink v-if="selected" :to="journalFillLink('SIMNOW', selected.alias, row.id.split(':')[0]!, row.id)">逐笔复盘</RouterLink>
               <RouterLink v-if="selected" :to="{ name: 'research', query: { view: 'accounts', simnow: selected.alias,
                 day: row.id.split(':')[0], contract: row.contract } }">成交研究</RouterLink>
             </td>

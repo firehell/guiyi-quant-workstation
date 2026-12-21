@@ -26,7 +26,7 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '模拟交易' },
       },
       { path: 'trade-journal/:caseId?', name: 'trade-journal', component: () => import('@/pages/workstation/TradeJournalPage.vue'), meta: { title: '交易复盘' } },
-      { path: 'research/statistics/:taskId?', name: 'statistics-research', component: () => import('@/pages/workstation/StatisticsResearchPage.vue'), meta: { title: '统计与研究中心' } },
+      { path: 'research/statistics/:taskId?', name: 'statistics-research', component: () => import('@/pages/workstation/ResearchPage.vue'), meta: { title: '研究中心' } },
       { path: 'research', name: 'research', component: () => import('@/pages/workstation/ResearchPage.vue'), meta: { title: '研究中心' } },
       {
         path: 'market',

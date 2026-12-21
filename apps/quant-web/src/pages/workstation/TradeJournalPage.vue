@@ -7,6 +7,7 @@ const periodQueries = new Map<string, JournalPeriodQuery>()
 
 <script setup lang="ts">
 import { traceLabel } from '@/utils/simulationAttribution'
+import { isJournalDay } from '@/utils/journalRoutes'
 import { computed, nextTick, onMounted, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import {
@@ -92,9 +93,7 @@ const selectedDay = computed({
   get() {
     const day = route.query.day
     if (day === '') return ''
-    if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return today
-    const stamp = Date.parse(day)
-    return Number.isFinite(stamp) && new Date(stamp).toISOString().startsWith(day) ? day : today
+    return isJournalDay(day) ? day : today
   },
   set(day: string) { void router.push({ name: 'trade-journal', query: { ...periodQuery(day), caseOffset: undefined } }) },
 })

@@ -1,6 +1,6 @@
 # 归一量化 Active Architecture
 
-本文件只描述当前 active 模块和消费者依赖；产品边界见 `PROJECT_SOURCE.md`，当前部署与 Gate 见 `STATUS.md`。
+本文记录当前模块和消费者依赖。产品边界见[稳定产品面](../PROJECT_SOURCE.md)，实际部署与待验事项见[当前状态](../STATUS.md)。
 
 ## 正式牛哇副图
 
@@ -15,78 +15,60 @@
 | 牛哇副图 | Canonical 已完成行情与四个显示指标，按请求窗口复算 | 旧 Reference 策略续算、事件、交易与账本 |
 | API/Web | app.main 的注册路由；Market 两条页面路由和统一详情控制器 | 重新算公式、配对交易或自选行情事实 |
 | 策略中心 | `app.services.strategy_center` 读取火天大有本地 Paper 心跳、苏冰 V5 回测核验结果与独立研究记录 | 策略计算、账户、调度、配置写入 |
+| 回测中心 | `app.backtest_center` 固定输入与执行口径，保存可定位的历史 Run | 实时持仓、前向成交或账户晋升 |
+| 模拟交易中心 | `app.simulation_center` 按来源读取火天、期权和 SimNow。苏冰工作台读取 `subing_portfolio` | 把不同账户或历史结果合成同一本账 |
 | 交易日志与复盘中心 | `app.trade_journal` 保存计划、案例与复盘，读取各领域已有证据 | 交易账户、行情、策略与回测执行 |
 | 统计与研究中心 | `app.research_center` 读取上游正式证据，隔离 worker 计算并发布带指纹的研究结果 | 行情、成交或原生回测事实，策略晋升 |
-| Runtime | runtime_entry 与受监督的行情、Reference 和维护任务 | 扩大 Scope 或晋升策略 |
+| Runtime | 受监督的行情接收、消费、盘后维护与审计。模型进程另核对 | 扩大范围、恢复旧参考流或晋升策略 |
 | 维护工具 | guiyi CLI、部署入口和有界修复脚本复用领域服务 | 另建行情 resolver 或绕过维护锁 |
 
-源码依赖与产品开放是两个维度：保留的候选、恢复和手动激活入口不能按普通 HTTP import 闭包判定为死代码。
-当前开放组合由 `app.market_data.newow.product_release` 的 capability 合同决定；部署与自然验收只看 `STATUS.md`。
+[正式应用路由](../services/quant-api/app/main.py)决定 HTTP 开放面。[工作站导航](../apps/quant-web/src/utils/workstationNavigation.ts)按使用场景组织页面，不改变后端领域归属。代码库中保留的研究实现、历史 reader 或恢复工具不代表已注册产品能力。
 
 ## Dependency graph
 
 ```mermaid
 flowchart LR
   RQ[RQData] --> HDM[HistoricalDataManager<br/>staging + validation]
+  ACTIVE[active_products.txt] --> SCOPE[研究品种选择]
+  OPS[operational_products.txt] --> MR[分钟采集和盘后维护]
+  RQ --> MR
+  MR --> LIVE[已确认 Live 观察]
+  MR --> HDM
   HDM --> CP[Canonical Parquet]
-  CP --> CAT[八表 Catalog]
-  CAT --> MCM[MainContractMap rank1]
+  HDM --> CAT[Catalog + MainContractMap]
   CP --> MDS[MarketDataService]
   CAT --> MDS
-  MCM --> MDS
-
-  ACTIVE[active_products.txt<br/>research capability] --> MARKET[Market API / Kline]
-  ACTIVE --> DCLI[data CLI<br/>update / refresh / contract warmup]
-  MDS --> MARKET
-  MDS --> IND[generic EMA / MACD / ATR / Range]
-  MDS --> NREAD[Newow completed multi-period reader<br/>actual_dominant owner segments]
-  NREAD --> NMACD[Newow MACD display adapter<br/>same owner bars + generic kernel]
-  IND --> NMACD
-  NREAD --> NADAPT[Trend / Oscillation / Main-rise adapters<br/>Action + Hint]
-  NREAD --> NEXPLAIN[Newow explanation<br/>as-of + evidence state]
-  NADAPT --> NREF[ReferenceTradeProjector<br/>pure Decimal projection]
-  NADAPT --> NSVC[sectioned Newow product service<br/>snapshot + bounded heavy gate]
-  NEXPLAIN --> NSVC
-  NREF --> NSVC
-  NMACD --> NSVC
-  NSVC --> NAPI[read-only Newow strategy-detail API]
-  NCAP[Newow product capabilities<br/>staged public Gate] --> NAPI
-  NCAP --> NWEB[Newow Web workspace<br/>staged combinations + typed sections]
-  NAPI --> NWEB
-  NWEB --> WEB
-  MDS --> HOME[MarketHomeOverviewService]
-  HOME --> PROJ[Market Home derived projection<br/>Canonical root/.derived]
-  PROJ --> MARKET
-  MARKET -. projection miss .-> HOME
-  MARKET --> WEB[Market Web<br/>/market + /market/chart]
-  IND --> WEB
-  MDS --> SREAD[SuBing historical reader<br/>rank1 + physical lifecycle coverage]
-  SREAD --> SK[SubingThs15mKernel<br/>single formula authority]
-  SE --> SK
-  SK --> SREF[SuBing reference projection<br/>Decimal reversal at signal close]
-  SREF --> SAPI[read-only SuBing reference API]
-  SAPI --> WEB
-
-  MDS --> RBUILD[ReferenceTrading historical build/rebuild]
-  RBUILD --> RSTORE[Reference repository<br/>immutable revisions + checkpoints]
-  RSTORE --> RQUERY[Reference query + persisted adapters]
-  RQUERY --> RAPI[read-only ReferenceTrading API]
-  RAPI --> WEB
-
-  DCLI -. apply invalidates .-> PROJ
-
-  OPS[operational_products.txt<br/>Runtime authorization] --> MR[Market Runtime]
-  OPS --> HEALTH[Runtime health]
-  MR --> LIVE[Redis completed Live overlay]
-  MR --> EOD[after-market daily Canonical update]
-  OPS --> WA[weekly full-history readonly audit]
-  MR --> HEALTH
+  MDS --> MARKET[行情与按需指标]
   LIVE --> MARKET
-  EOD --> CP
-  EOD -. invalidate then refresh after core success .-> PROJ
-  WA -. read Catalog/Canonical .-> CAT
-  WA --> HEALTH
+  MARKET --> WEB[我的看盘]
+  SCOPE --> MARKET
+  MDS --> BT[历史输入与执行事实核验]
+  SCOPE --> BT
+  STRAT[版本化策略内核] --> BT
+  BT --> RUN[回测中心 Run]
+  RUN --> WEB
+  RUN --> STUDY[统计与研究]
+  RUN --> DIR[策略中心只读目录]
+  LIVE --> SB[苏冰共享 Paper]
+  LIVE --> HT[火天 FOUR644]
+  MDS --> SB
+  MDS --> HT
+  SB --> SIM[模拟交易分来源展示]
+  HT --> SIM
+  HT --> DIR
+  OPTION[期权独立前瞻账本] --> SIM
+  CTP[SimNow 已保存原件] --> SIM
+  SB --> J[复盘证据查询]
+  CTP --> J
+  RUN --> J
+  OLD[已保存参考与快期原件] --> J
+  J --> HUMAN[人工选择与记录]
+  HUMAN --> CASE[计划和案例]
+  MR --> HEALTH[运行与数据状态]
+  CAT --> HEALTH
 ```
+
+箭头表示读取或处理关系。模型、回测和柜台的成交各有独立权威。Web 只传递定位信息。复盘关联不向上游回写。
 
 ## Consumer boundaries
 
@@ -99,7 +81,7 @@ flowchart LR
 - `GET /api/v1/market/newow/indicators` 在同一只读事务中读取 Canonical K 线和四副图，提供物理合约、行情指纹和固定截止时间。Web 在行情与副图读数精确对齐后显示，历史回看沿用同一校验。
 
 - `au-calendar-correction` 只组合已捕获来源文件、共享 Session 规范化与 Catalog 事务；默认只读规划，显式 apply 仅更正一个已确认 Calendar 字段并独立读回。不依赖维护执行器、provider、Canonical writer 或 Runtime；固定身份与失败边界见 `DATA_CENTER.md`。
-- `ReferenceTradeProjector` 是无网络、无 DB、无 Redis 的纯 Decimal 投影，只按同策略、周期、物理合约、区段及版本精确配对主动作。它输出 OPEN/CLOSED/ROLLOVER_INTERRUPTED、明确统计窗口和乐观摘要，不创建或代表 Position、Order、Account、Execution、Fill、AlertEvent、PnL 或 Ledger。
+- 有历史依据的 `ReferenceTradeProjector` 只解释原始参考投影，按策略、周期、物理合约、区段及版本配对，保留原始状态和乐观口径。前向捕获与历史回算分开核验。
 - Newow 解释层显式携带各输入周期 `bar_end`、请求 `as_of`、规则身份和证据状态；解释与 Hint 不得反向改变主动作。照妖镜重绘图层、五窗口页面比较器及其样本末理论平仓与 ReferenceTrade authority 隔离。
 - 首页按需读取品种目录、行情、扫描与研究结果。页面访问不触发历史策略计算、后台恢复或投影写入。
 - 受监督 after-market 在既有 `HistoricalDataManager` 中选择 Catalog-bounded `daily` 范围；公开 update 的 full 语义不变。schema-v3 `current_run`、日志和 health 都是观测面，不是 checkpoint、发布权威或数据完整性证明。
@@ -111,46 +93,24 @@ flowchart LR
   只向 Redis Live 原子提交缺失 observation 和恢复水位。MarketReadService 将水位随 completed observation window
   传递；同 Runtime root 的 Live 最终提交与新观察读取通过品种级 OS 锁协调。只读 readiness
   CLI 复用这些读取与 coverage 入口，不组合 evaluator、downloader 或 transport。
-- 0044 只创建 disabled + empty-scope Rule；0045 只把 RQData 1m 首根标签规范化为 `(start, end]` 排他 start。首次 operational × 15m activation 只在精确 0045 使用专用锁定、单 commit、readback seam。
 - EMA21 10K slope 是纯函数 primitive，不连接 Runtime、Alert 或周期级正式因子。
 
 ## 策略中心
 
-策略中心按领域读取牛哇、火天大有和苏冰的已保存结果。Quant Core 保留通用经典形态及独立看盘指标。回测中心提供共用的双向成交核算、换月与日结能力。退役策略原件离线保留，不进入日常查询。火天大有共享资金实验归统计与研究中心，模拟交易中心只读校验本地三组 Paper 账本。目录与能力查询可独立于运行来源读取。每个 API 进程对每个领域最多发起一笔运行或结果读取，领域超时后保留独立状态并等待原读取释放资源。牛哇正式结果沿用盘后凭证校验，历史审计引用保留原计算序号和截止时间。Compute Registry、市场读数和领域状态推进继续由其原有模块负责。
+策略中心按领域读取牛哇、火天大有和苏冰的已保存结果。目录与资格查询可以独立于运行来源读取。每个 API 进程限制同领域并发，超时后保留独立状态。火天固定窗口研究、FOUR644 模拟心跳和苏冰 V5 回测分别核验。组合历史研究由回测与统计页面共享同一份证据。
 
-## 统一参考交易的独立生命周期
+## 从图表追到原始结果
 
-`app.reference_trading` 已有历史 build/resume/rebuild、前向 capture/recovery、revision/checkpoint 仓储、
-查询 API 与 Web 消费路径。`historical_replay` 和 `forward_observation` 身份、输入及起点不同；
-纯 Newow/SuBing 页面投影与持久化 stream 也不能仅因都显示“参考交易”就合并事实。
-牛哇四副图仅在看盘请求时计算。历史回看按固定截止时间和行情版本核验，不读取旧副图文件，不启动后台策略或参考交易计算。
-旧前向策略计算和自动刷新已退役。历史证据、HTDY 图表指标和苏冰账户事实保持独立。
-
-Reference 的事务来源与恢复 receipt 校验由 `transaction_guards` 提供，仍在 repository 原事务和锁内执行；
-checkpoint/watermark 使用纯工具。Newow reader/service 由 `newow.composition` 组装，
-HTTP、snapshot 与 readiness 显式保留各自质量、缓存和预算政策；HTTP 展示转换位于 `api.newow_presentation`。
+- 牛哇 `/api/v1/market/newow` 下的 `indicators`、`historical-chart`、`status-observation` 提供按需读取。`archived-trade-endpoint` 只定位旧资产。通用参考交易路由、前向计算、自动刷新和旧接收箱均已退出工作站。
+- 回测中心按策略、品种和信号周期定位 Run。Web 按结果摘要、物理合约与可见窗口请求已有成交。缺证时保留行情和缺项，不把参考价、回看重绘或样本末理论平仓当作 Fill。
+- 研究中心列表和任务深链接使用同一 `ResearchPage`。研究可引用已有 Run、账户读回和固定输入，不能反写历史结果。历史项目「新苏冰」V1/V2 的研究查询不再注册为工作站路由。
 
 Runtime 的 launchd、文件快照及心跳身份读取位于 `app.runtime_identity`；安全配置读取位于
 `app.private_settings`，专项恢复入口只组合政策并适配既有错误。共享依赖纳入 Runtime 与有界恢复执行指纹。
 
-## 新苏冰固定参数历史研究
-
-V2纯新包 `guiyi_quant.new_subing_v2` 复用不可变输入类型与行情适配器，独立维护阶段、分层账户与身份；
-快照、背离扫描和输入校验共用显式版本 `new_subing_common_v1`，Profile 与执行引擎分别维护；
-逐prefix指标准备不缓存账户状态。新脚本只读重测并验证V1输入/执行事实哈希，既有结果库与页面区分版本和两档本金。
-V2合同见 [NEW_SUBING_STRATEGY_V2.md](NEW_SUBING_STRATEGY_V2.md)；V1公式与结果保持原样。
-
-`MarketDataService -> app.market_data.new_subing_research -> guiyi_quant.new_subing / new_subing_v2`
-提供同物理合约 lifecycle 指标前缀、completed 多周期决策与后续1m双向整数手研究模型。
-成本、限价与多空保证金来自独立冻结的 RQData facts，缺事实不回退。
-离线 CLI 写任务结果；`app.new_subing_research.store` 的精确 SHA index 是结果读取入口，
-只读 `/api/v1/research/new-subing/*` 与 `/research/new-subing` 不导入 provider 或运行研究。
-本链没有生产数据库、Paper账本、Alert Rule、Live订阅或订单传输依赖；旧苏冰算法和 JM Paper
-保持既有身份。V1业务与时序定义见 [基线合同](NEW_SUBING_STRATEGY.md)，V2见上文独立合同。
-
 ## Preserved seams
 
-Canonical/Catalog、`DatasetKey`、Trading Calendar/Session、`MainContractMap`、Live/Historical isolation、Newow ReferenceTrade 与 Runtime authorization 保持分离。Market Home projection 与 Newow ReferenceTrade 都不改变行情 authority；ReferenceTrade 是新只读产品身份，不恢复已退役 Historical Projection、账户或策略 Event。Alembic migrations 是 schema lineage，不是已退役域的 active application dependency。
+Canonical、Catalog、交易日历、Session、主力映射和授权范围各自校验。历史与盘中行情独立。看盘派生缓存、历史参考记录和数据库迁移沿革均不能决定当前行情、策略或账户事实。
 
 ### Market 详情入口迁移
 
@@ -175,13 +135,16 @@ Canonical/Catalog、`DatasetKey`、Trading Calendar/Session、`MainContractMap`�
 
 `RQData bar_<contract> -> market-feed -> Redis source observation Stream -> Live confirmation/aggregation -> Redis completed observation Stream`
 是盘中已完成分钟观察链。正常来源使用 `rqdata-minute-v1`；同一物理合约、交易日和 Session 内的完整 1m
-生成 5m、15m、30m、60m。历史补取使用独立恢复来源，只供展示和预热。D1/W1、归档和牛哇参考策略使用
-Canonical/MDS。既有盘中消费者按原范围和权限使用带确认时刻、接收时间和来源代次的完成流；Reference
-使用持久 cursor 处理其获准输入。稳定 service-bindings 按服务固定发布根/commit/tag/代次。
+生成 5m、15m、30m、60m。历史补取只供展示和预热。D1/W1 与牛哇历史复算读取 Canonical/MDS。
+既有盘中消费者按原范围和权限使用带确认时刻、接收时间和来源代次的完成流。稳定 service-bindings 按服务固定发布根、提交、标签与代次。
 候选只读预热、旧版收尾、OS 独占锁、新代次核对、进度现场读回组成单机交接 seam，避免引入消息平台或第二正式 API。
 部署与首次迁移见 `deploy/README.md`。旧一根模式仅在 registry 不存在时兼容，corrupt registry 不回退。
 
-## 本地 Paper 试点依赖
+## 隔离验证与历史入口
+
+下列工具按自身范围保留。历史 JM 试点、只读客户端和离线验收不构成运行中的账户。查看工作站不会建立柜台连接或重启已退役试点。
+
+### 本地 Paper 试点依赖
 
 JM Paper CLI 复用 MarketDataService 的 verified Canonical 与既有 Newow 原动作，使用版本化
 因果目标适配；`guiyi_quant.paper` 负责纯 Decimal 风控、模型撮合和事件重放，
@@ -189,14 +152,14 @@ JM Paper CLI 复用 MarketDataService 的 verified Canonical 与既有 Newow 原
 本域不接 Alert、Redis、普通 API 启动、Broker 或后台 Runtime；不改变 ReferenceTrade。
 领域合同与恢复边界见 [PAPER_PILOT.md](PAPER_PILOT.md)。
 
-## SimNow 账户只读准备
+### SimNow 账户只读准备
 
 `scripts/broker/simnow_readonly.py` 是独立交互式、一次性原生CTP客户端，使用可选隔离SDK，
 不导入普通API或策略Runtime，不调用交易/结算写接口。读取只保存本地私有JSON，不写生产数据库，
 不把原生持仓压入一手政策或重建模型Fill。两轮完整相等只证明有界稳定，不提供原子快照或Ledger对账；
 环境及合同见 [SIMNOW_READONLY](SIMNOW_READONLY.md)。
 
-## HTDY离线账户执行
+### HTDY离线账户执行
 
 `app.htdy_execution` 复用operational loader与原信号适配器，显式进入
 `guiyi_quant.htdy_account_execution` v2纯状态机；显式账户/合约/报价/Session事实进入风控，
@@ -204,7 +167,7 @@ JM Paper CLI 复用 MarketDataService 的 verified Canonical 与既有 Newow 原
 冻结v1仍是原政策基线，新账户语义只在v2；公式、Alert及ReferenceTrade不依赖该账户模块。
 合同见[HTDY执行规则](HTDY_SIMNOW_V1.md)。
 
-## SimNow受控请求适配
+### SimNow受控请求适配
 
 `guiyi_quant.simnow_execution` 显式注入已登录CTP API及HTDY账户LocalStore，以私有发送journal先领取再调用。
 原生回调stage后drain写账户事实；账户writer锁与独立发送journal分离，SDK依赖不进入API服务环境。
@@ -212,14 +175,15 @@ JM Paper CLI 复用 MarketDataService 的 verified Canonical 与既有 Newow 原
 
 ## 模拟交易中心
 
-`app.simulation_center` 从专用 PostgreSQL 读取柜台证据。独立 `services/newow-vnpy/simulation_observer.py`
-复用 VeighNa EventEngine、MainEngine 和锁定版 CTP TD 接口。每个 SimNow 账户对应一个原生目录和账户写入者。
-市场事实、回测及旧模拟归档沿用各自入口。当前候选为账户观察，执行和迁移条件见
-[模拟交易中心合同](../openspec/specs/simulation-center/spec.md)。
+- `app.simulation_center.htdy_paper` 核验 FOUR644 账户及账本，`/comparison` 读取同一账户的同期 Run。A、B、B_SECTOR 仅保留封存原件。首日部分覆盖、缺失估值和缺失对账单列。见[前向合同](research/htdy-paper.md)。
+- `app.simulation_center.option_workspace` 以只读方式校验第十批实测账本、冻结身份、交易日进度与盘中快照。期权独立账本不借用期货 Fill。见[期权买方](research/option-buyer-tools.md)。
+- SimNow 来源由专用 PostgreSQL 提供已采集的柜台证据。独立观察宿主使用 VeighNa CTP，按账户隔离目录与写入者。共享焦煤试点已退役。见[模拟交易中心合同](../openspec/specs/simulation-center/spec.md)。
 
-## 快期历史证据
+## 复盘来源
 
-快期仿真执行已退役。交易复盘通过 `TQKQ_HISTORY` 查询已保存的原始成交。
+- `SimulationSources` 提供统一入口。切换来源时不传递另一账户的身份。苏冰持续模式归模拟交易，历史模式归研究。共用导航不合并账户或改变服务授权。
+- `journalFillLink` 用来源、账户或 Run、成交交易日和原生编号定位成交。交易日取自成交本身。目标有歧义或响应范围不匹配时不展示待归案成交。历史回放不提供当前成交的归案链接。
+- 交易复盘中心只在人工操作后保存关联。快期仿真执行已退役，`TQKQ_HISTORY` 只查已保留的历史原件。
 
 ## 苏冰 15 品种共享 Paper 模型
 

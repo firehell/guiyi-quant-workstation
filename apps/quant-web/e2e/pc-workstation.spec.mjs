@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 import { detailBar, installDetailFakeWebSocket, mockMarketDetail } from './market-detail.helpers.mjs'
 
+const newowTab = process.env.VITE_GUIYI_MARKET_FOUNDATION === '1' ? '牛哇' : '牛哇参考'
 const at = '2026-09-03T02:30:00.000Z'
 const simnowAlias = 'fixture-simnow'
 function portfolio() {
@@ -135,10 +136,10 @@ test('Free, HTDY and Newow apply their specified colors on one price chart', asy
   expect(initial).toMatchObject({
     up: '#f93c37', down: '#35c45f', priceLine: '#5e738d', volume: ['#a13131', '#2b8247'],
   })
-  for (const name of ['火天大有', '牛哇参考', '自由看盘']) {
+  for (const name of ['火天大有', newowTab, '自由看盘']) {
     await page.getByRole('tab', { name, exact: true }).click()
     await expect(page.getByRole('tab', { name, exact: true })).toHaveAttribute('aria-selected', 'true')
-    const expected = name === '牛哇参考' ? {
+    const expected = name === newowTab ? {
       ...initial, up: '#f74244', down: '#38c679', volume: ['#a73d48', '#2e855b'],
     } : initial
     await expect.poll(readColors).toEqual(expected)
@@ -320,7 +321,7 @@ test('strategy and indicator changes preserve a panned chart, requests and Paper
   await page.getByRole('tab', { name: '火天大有' }).click()
   await expect.poll(async () => (await reading(page)).points).toEqual(before.points)
   await page.getByRole('tab', { name: '自由看盘' }).click()
-  await page.getByRole('tab', { name: '牛哇参考' }).click()
+  await page.getByRole('tab', { name: newowTab }).click()
   await expect(canvas).toBeVisible()
   await page.getByRole('tab', { name: '自由看盘' }).click()
   await expect(page.locator('[data-detail-workspace="free"]')).toBeVisible()
@@ -343,19 +344,23 @@ test('strategy and indicator changes preserve a panned chart, requests and Paper
   expect(after.order[1]).toBeCloseTo(before.order[1], 0)
   expect(calls.every(method => method === 'GET')).toBe(true)
   await screenshot(page, '行情-隔离样本')
-  await page.getByRole('tab', { name: '牛哇参考' }).click()
+  await page.getByRole('tab', { name: newowTab }).click()
+  await expect(page.getByRole('checkbox', { name: '委托/成交' })).toHaveCount(0)
+  await expect.poll(async () => (await reading(page)).points).toEqual([])
+  await page.getByRole('tab', { name: '自由看盘' }).click()
+  await expect.poll(async () => (await reading(page)).points).toEqual(before.points)
   await page.getByRole('checkbox', { name: '委托/成交' }).uncheck()
   await expect.poll(async () => (await reading(page)).points).toEqual([])
   await page.getByRole('checkbox', { name: '委托/成交' }).check()
   await expect.poll(async () => (await reading(page)).points).toEqual(before.points)
   await page.getByRole('button', { name: '合约列表', exact: true }).click()
   const strip = page.getByRole('region', { name: '合约列表' })
-  await strip.getByRole('button', { name: /RB2601\s*螺纹钢/ }).click()
+  await strip.getByRole('row', { name: /螺纹钢 RB2601/ }).getByRole('button', { name: '指定合约' }).click()
   await expect(page).toHaveURL(/contract=RB2601/)
   await expect.poll(async () => (await reading(page)).points).toEqual([])
   await expect(page.getByRole('region', { name: '只读委托与成交' }).locator('li')).toHaveCount(0)
   await page.getByRole('link', { name: '研究中心', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '牛哇盘后参考' })).toBeVisible()
+  await expect(page.getByRole('link', { name: '牛哇历史实验 P3/P4' })).toHaveAttribute('href', /backtests.*view=archive/)
   await page.getByRole('link', { name: '苏冰独立量化回放' }).click()
   await expect(page.getByRole('button', { name: '历史回放' })).toHaveAttribute('aria-pressed', 'true')
 })

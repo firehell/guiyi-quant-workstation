@@ -363,8 +363,8 @@ function refresh() {
             <td><RouterLink :to="simEvidence(account.alias)">账户证据</RouterLink></td>
           </tr>
           <tr v-if="!simAccounts.length">
-            <th scope="row">SimNow</th><td colspan="3">{{ simulation.state.value === 'error' ? '账户读取失败' : simulation.state.value === 'loading' ? '正在读取' : simNow?.status === 'NOT_CONFIGURED' ? '读回未配置' : '暂无登记账户' }}</td>
-            <td><RouterLink :to="simLink()">模拟交易</RouterLink></td>
+            <th scope="row">SimNow</th><td colspan="3">{{ simulation.state.value === 'error' ? '账户读取失败' : simulation.state.value === 'loading' ? '正在读取' : simNow?.status === 'NOT_CONFIGURED' ? '读回未配置' : simNow?.accounts.length ? '当前无常规活动账户' : '暂无登记账户' }}</td>
+            <td><RouterLink :to="simLink()">SimNow 账户</RouterLink></td>
           </tr>
         </tbody></table></div>
     </section>

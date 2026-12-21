@@ -2025,10 +2025,10 @@ V2追加 `tests/unit/new_subing_v2` 与 `services/quant-api/tests/research/test_
 
 ```sh
 PYTHONPATH=services/quant-api:packages/quant-core services/quant-api/.venv/bin/python -m pytest -q services/quant-api/tests/test_market_home_api.py services/quant-api/tests/test_develop_preview.py services/quant-api/tests/test_reference_worker_retired.py services/quant-api/tests/test_workstation_historical_chart.py services/quant-api/tests/test_runtime_health.py
-pnpm --dir apps/quant-web exec playwright test -c playwright.config.mjs e2e/workstation-chart-panes.spec.mjs
+VITE_GUIYI_MARKET_FOUNDATION=1 pnpm --dir apps/quant-web exec playwright test -c playwright.config.mjs e2e/workstation-chart-panes.spec.mjs e2e/pc-workstation.spec.mjs
 ```
 
-确认首页不请求旧投影，系统服务列表中没有旧归档项，四个副图按当前或回看窗口的行情版本复算。
+副图测试使用正式构建的行情开关，代理仍指向隔离测试地址。普通 Vite 测试模式可单独验证未开放周期的价格预览。确认首页不请求旧投影，系统服务列表中没有旧归档项，四个副图按当前或回看窗口的行情版本复算。
 
 ## 已结束夜盘修复与 HTDY 输入准入
 

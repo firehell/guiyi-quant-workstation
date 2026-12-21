@@ -28,10 +28,11 @@ async function loadPage() {
     }),
     './labels': new URL('../src/components/subing/labels.ts', import.meta.url).href,
     '@/utils/retiredProducts': new URL('../src/utils/retiredProducts.ts', import.meta.url).href,
+    '@/utils/journalRoutes': new URL('../src/utils/journalRoutes.ts', import.meta.url).href,
   })
   return (await import(compile('pages/research/SubingDecisionPage.vue', {
     '@/components/subing/SubingPortfolioWorkbench.vue': portfolio,
-    '@/components/market/MarketNavigation.vue': stub,
+    '../workstation/SimulationSources.vue': stub,
     'vue-router': moduleUrl(`import { reactive } from '${vue}';
       let route;
       export function useRoute(){ route = reactive({query:{}}); return route }

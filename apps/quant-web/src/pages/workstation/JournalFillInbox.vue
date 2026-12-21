@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isJournalDay } from '@/utils/journalRoutes'
 import { traceLabel } from '@/utils/simulationAttribution'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -12,6 +13,11 @@ const source = computed<CalendarSource>(() => route.query.fillSource === 'SIMNOW
 const scope = computed(() => typeof route.query.fillScope === 'string' ? route.query.fillScope : '')
 const response = shallowRef<FillInbox>()
 const focus = computed(() => typeof route.query.fillId === 'string' ? route.query.fillId : '')
+const invalidTarget = computed(() => {
+  const query = route.query
+  return query.fillId !== undefined && (!focus.value.trim() || !scope.value.trim() ||
+    !isJournalDay(query.day) || query.day !== props.day || query.fillSource !== source.value)
+})
 const shown = computed(() => (response.value?.items ?? []).filter(row => !focus.value || row.native_id === focus.value))
 const loading = ref(false)
 const message = ref('')
@@ -20,16 +26,25 @@ const statuses: Record<string, string> = {
   VERIFIED_EMPTY: '当前已采集的账户记录中无成交。', NO_EVIDENCE: '该交易日缺少可核验证据。',
   UNAVAILABLE: '成交来源暂时无法读取。', NOT_CONFIGURED: '该来源尚未配置。', SCOPE_REQUIRED: '请选择账户。',
 }
-watch([() => props.day, source, scope, retry], async (_, __, cleanup) => {
+watch([() => props.day, source, scope, invalidTarget, retry], async (_, __, cleanup) => {
   const abort = new AbortController()
   cleanup(() => abort.abort())
   response.value = undefined
   message.value = ''
-  loading.value = !!props.day
+  loading.value = false
+  if (invalidTarget.value) {
+    message.value = '指定成交缺少有效的来源、账户、交易日或成交编号。'
+    return
+  }
   if (!props.day) return
+  loading.value = true
   try {
     const value = await readFillInbox(props.day, source.value, scope.value, abort.signal)
     if (abort.signal.aborted) return
+    if (scope.value && value.scope !== scope.value) {
+      message.value = '成交来源与指定账户不一致，无法核对。'
+      return
+    }
     response.value = value
     message.value = statuses[value.status] ?? ''
   } catch {
@@ -58,7 +73,7 @@ function archive(fill: FillInbox['items'][number]) {
     </div>
     <p v-if="loading" role="status">正在读取原生成交…</p>
     <p v-else-if="message">{{ message }} <button @click="retry++">刷新</button></p>
-    <p v-if="focus">指定成交 {{ focus }} ·
+    <p v-if="focus && !invalidTarget">指定成交 {{ focus }} ·
       <RouterLink :to="{ query: { ...route.query, fillId: undefined } }">查看当日全部成交</RouterLink>
       <span v-if="!loading && !message && !shown.length">未找到该账户和交易日下的指定成交。</span>
     </p>

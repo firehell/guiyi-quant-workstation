@@ -4,6 +4,7 @@ import SubingTradeComparison from './SubingTradeComparison.vue'
 import SubingReplayChart from './SubingReplayChart.vue'
 import { label } from './labels'
 import { isRetiredProduct } from '@/utils/retiredProducts'
+import { isJournalDay, journalFillLink } from '@/utils/journalRoutes'
 
 const props = defineProps<{ mode: 'status' | 'history' }>()
 const names: Record<string, string> = {
@@ -51,7 +52,15 @@ const pending = computed(() => snapshot.value?.products?.flatMap((row: Row) => r
 const holds = computed(() => snapshot.value?.products?.flatMap((row: Row) => row.accounts)
   .filter((row: Row) => row.summary?.open_quantity > 0).length)
 const decision = computed(() => account.value?.latest_decision ?? account.value?.decisions_with_actions?.at(-1))
-const records = computed(() => {
+function fillReview(fill: Row, contract: string) {
+  const run = snapshot.value?.run_id
+  if (props.mode !== 'status' || handoffPending.value || error.value || snapshot.value?.auto_order !== false
+    || typeof run !== 'string' || !run.trim() || !contract || fill.contract !== contract
+    || typeof fill.fill_id !== 'string' || !fill.fill_id.trim() || !isJournalDay(fill.trading_day)) return
+  return journalFillLink('SUBING_PAPER', run, fill.trading_day, fill.fill_id)
+}
+type PortfolioRecord = { at: string; action: string; detail: string; review?: ReturnType<typeof journalFillLink> }
+const records = computed<PortfolioRecord[]>(() => {
   if (tab.value === 'ledger') {
     return Object.entries(combined.value?.daily ?? {}).reverse()
       .map(([day, row]) => ({ at: day, action: '组合账目', detail: `权益 ${money((row as Row).equity)}` }))
@@ -59,6 +68,7 @@ const records = computed(() => {
   return accounts.value.flatMap(row => {
     if (tab.value === 'fills') return (row.fills ?? []).map((f: Row) => ({
       at: f.fill_at, action: label(f.action), detail: `${row.contract} · ${money(f.price)} · 费用 ${money(f.fee)}`,
+      review: fillReview(f, row.contract),
     }))
     if (tab.value === 'positions') return [
       ...(row.open_layers ?? []).map((l: Row) => ({
@@ -205,7 +215,12 @@ watch(() => props.mode, (mode, _, onCleanup) => {
           </nav>
           <table v-if="records.length">
             <thead><tr><th>时间</th><th>动作</th><th>说明</th></tr></thead>
-            <tbody><tr v-for="(record, index) in records.slice(0, 100)" :key="index"><td>{{ stamp(record.at) }}</td><td>{{ record.action }}</td><td>{{ record.detail }}</td></tr></tbody>
+            <tbody>
+              <tr v-for="(record, index) in records.slice(0, 100)" :key="index">
+                <td>{{ stamp(record.at) }}</td><td>{{ record.action }}</td>
+                <td>{{ record.detail }} <RouterLink v-if="record.review" :to="record.review">逐笔复盘</RouterLink></td>
+              </tr>
+            </tbody>
           </table>
           <p v-else>暂无记录。</p>
         </section>

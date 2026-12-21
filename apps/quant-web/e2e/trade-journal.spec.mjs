@@ -19,9 +19,15 @@ test('plan revision, four-fill case, week review and no-trade day survive reload
     await route.fulfill({ json: { request: Object.fromEntries(query), bars } })
   })
   page.on('pageerror', error => consoleErrors.push(error.message))
+  const journalRead = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/v1/trade-journal' && response.request().method() === 'GET')
   await page.goto('/trade-journal?day=2026-11-30')
   await expect(page.getByRole('heading', { name: '交易复盘', exact: true })).toBeVisible()
-  await expect(page.getByText('v0.2.4', { exact: true })).toBeVisible()
+  const response = await journalRead
+  expect(response.ok()).toBe(true)
+  const { component_version } = await response.json()
+  expect(component_version).toMatch(/^\d+\.\d+\.\d+$/)
+  await expect(page.getByText('v' + component_version, { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '交易计划', exact: true }).click()
   await page.getByRole('button', { name: '新建计划', exact: true }).click()
   await page.getByLabel('计划标题').fill(title + '计划')

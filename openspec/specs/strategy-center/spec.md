@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Provide a read-only strategy directory and workspace for Newow, HTDY/SimNow and SuBing V5, using their domain-owned identities, configuration, runtime and evidence.
+Provide a read-only strategy directory and workspace for Newow, HTDY and SuBing V5, using their domain-owned identities, configuration, runtime and evidence.
 
 ## Requirements
 
@@ -121,17 +121,17 @@ Newow SHALL remain the authority for Trend, Oscillation, Main Rise, and Dual Fus
 
 ### Requirement: HTDY remains the owner of its original formula and independent account policy
 
-HTDY SHALL retain the original 60m formula and retrospective observation classification. The directory displays matching SimNow deployment and observation facts, preserving missing, stale and verified states. Historical TQKQ execution evidence is retained in the Trade Journal.
+HTDY SHALL retain the original 60m formula and retrospective observation classification. The directory reads the independent FOUR644 Paper identity, heartbeat and owner, preserving missing, stale and verified states. Historical TQKQ execution evidence is retained in the Trade Journal.
 
 #### Scenario: HTDY is listed while its account Runtime is unavailable
 
-- **WHEN** the Strategy Center loads the HTDY catalog entry but cannot verify the SimNow account binding and readback
+- **WHEN** the Strategy Center loads the HTDY catalog entry but cannot verify the FOUR644 Paper binding and readback
 - **THEN** it may display the retained formula and policy identities
 - **AND** it reports account Runtime as unavailable or blocked without implying executable status
 
-#### Scenario: Shared SimNow is between verified trading sessions
+#### Scenario: FOUR644 is waiting for its next trading session
 
-- **WHEN** the shared HTDY account has a current reconciled checkpoint and Simulation Center verifies the session break
+- **WHEN** the verified FOUR644 owner has a fresh matching heartbeat reporting RUNNING_WAITING_DAY_SESSION or SETTLED
 - **THEN** HTDY reports WAITING_SESSION with the last readback time, without claiming active execution or a fault
 
 #### Scenario: HTDY repainting history is requested
@@ -260,7 +260,7 @@ The Strategy Workspace SHALL group the four Newow identities, the HTDY 60m domai
 #### Scenario: An HTDY detail is opened
 
 - **WHEN** the user opens HTDY
-- **THEN** the page presents the original formula classification, 60m signal/1m eligibility distinction, independent policy references, and SimNow account evidence when readable
+- **THEN** the page presents the original formula classification, 60m signal/1m eligibility distinction, independent policy references, and FOUR644 Paper evidence when readable
 - **AND** it labels missing or blocked account facts explicitly
 
 #### Scenario: A user inspects HTDY trade diagrams and performance
@@ -269,7 +269,7 @@ The Strategy Workspace SHALL group the four Newow identities, the HTDY 60m domai
 - **THEN** rule illustrations are labeled and separate from recorded fills
 - **AND** the 60m endpoint study uses a digest-checked archive with distinct Run IDs for each slippage setting and no returns for incomplete products
 - **AND** the Paper diagram uses the selected journal's latest same-day round trip, verifies both minute sources and the physical contract, and breaks the price line at gaps
-- **AND** the three local Paper groups retain their account, trading day and valuation labels, with shared SimNow evidence presented separately
+- **AND** FOUR644 retains its account, trading day and valuation labels. Archived Paper accounts and SimNow records cannot supply missing FOUR644 values
 
 #### Scenario: The SuBing detail is opened
 

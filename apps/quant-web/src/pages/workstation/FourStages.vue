@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import type { ForwardProgress } from '@/api/simulationCenter'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
+import { htdyPaperLink } from '@/utils/workstationNavigation'
 
 const props = defineProps<{ progress: ForwardProgress; compact?: boolean }>()
 const emit = defineEmits<{ inspect: [day: string] }>()
@@ -34,7 +35,7 @@ function pct(v?: string | null, delta = false) {
   <section class="sim-panel stages" aria-label="前向验证">
     <div class="sim-panel-head">
       <h2>前向验证 · {{ progress.days }} 个完整交易日</h2>
-      <RouterLink v-if="compact" :to="{ query: { source: 'htdy-paper', account: 'FOUR644', view: 'comparison' } }">查看阶段分析 ↗</RouterLink>
+      <RouterLink v-if="compact" :to="htdyPaperLink('comparison')">查看阶段分析 ↗</RouterLink>
       <strong v-if="next">距第 {{ next.days }} 天还差 {{ next.days - progress.days }} 天</strong>
       <strong v-else>四个节点已到达 · 持续观察</strong>
     </div>

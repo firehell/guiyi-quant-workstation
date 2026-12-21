@@ -454,7 +454,11 @@ test('operations keeps verified coverage and task links when other sources fail'
   let paperReads = 0
   await mockSources(page, route => route.fulfill({ json: {
     status: 'degraded', generated_at: bar(32),
-    runtime_identity: { services: { api: { process_state: 'running' }, archive: { process_state: 'idle' }, weekly_audit: { process_state: 'idle' } } },
+    runtime_identity: { services: {
+      api: { process_state: 'running' }, web: { process_state: 'running' }, weekly_audit: { process_state: 'idle' },
+      after_market: { process_state: 'idle' }, late_provider_recovery: { process_state: 'idle' },
+      live_market: { process_state: 'running' }, 'market-feed': { process_state: 'running' },
+    } },
     components: { db: { status: 'ok' }, redis: { status: 'ok' },
       after_market: { status: 'ok', last_successful_trading_day: '2026-11-26' },
       live_market: { status: 'degraded', operational_count: 3, coverage: {
@@ -479,7 +483,8 @@ test('operations keeps verified coverage and task links when other sources fail'
   })
   await page.setViewportSize({ width: 1164, height: 960 })
   await page.goto('/workstation')
-  await expect(page.getByLabel('运行读回摘要')).toContainText('1 / 2 在线')
+  await expect(page.getByLabel('运行读回摘要')).toContainText('2 / 4 运行中')
+  await expect(page.getByLabel('运行读回摘要')).toContainText('2 项等待调度')
   await expect(page.getByLabel('运行读回摘要')).toContainText('0 / 2 品种')
   await expect(page.locator('.op-strip .missing')).toHaveCount(3)
   await expect(page.getByText('应到 — · 实际 — · 首缺 —')).toBeVisible()
@@ -743,7 +748,9 @@ test('desktop sidebar keeps its eight links and remembers collapse', async ({ pa
   const collapse = page.getByRole('button', { name: '收起主导航' })
   await expect(rail).toHaveCSS('width', '188px')
   await expect(nav.getByRole('link')).toHaveCount(8)
-  await expect(nav.locator('.ws-nav-group')).toHaveText(['工作台', '量化运行', '研究分析', '基础设施'])
+  await expect(nav.locator('.ws-nav-group')).toHaveText(['日常使用', '策略研究', '运行维护'])
+  await expect(nav.getByRole('link')).toHaveText(['我的看盘', '模拟交易', '交易复盘', '策略中心', '回测中心', '研究中心', '运行总览', '数据与系统'])
+  await expect(nav.getByRole('link', { name: '模拟交易' })).toHaveAttribute('href', '/simulations?source=htdy-paper&account=FOUR644')
   await collapse.press('Enter')
   const expand = page.getByRole('button', { name: '展开主导航' })
   await expect(expand).toBeFocused()
@@ -763,6 +770,8 @@ test('desktop sidebar keeps its eight links and remembers collapse', async ({ pa
   await expect(rail).toBeHidden()
   const picker = page.getByRole('combobox', { name: '切换页面' })
   await expect(picker).toBeVisible()
+  await picker.selectOption('simulations')
+  await expect(page).toHaveURL(/\/simulations\?source=htdy-paper&account=FOUR644$/)
   await picker.selectOption('backtests')
   await expect(page).toHaveURL(/\/backtests$/)
   await picker.selectOption('market-chart')

@@ -21,6 +21,7 @@ import { useMarketChartStudies } from '@/composables/useMarketChartStudies'
 
 const props = withDefaults(defineProps<{
   chartProfile?: ChartProfileId
+  newowPricePreview?: boolean
   workstationPanes?: WorkstationPane[]
   workstationStyles?: WorkstationStyles
   logPrice?: boolean
@@ -171,6 +172,7 @@ defineExpose({ inspectLayers: () => chart.value?.inspectLayers() ?? [] })
     <KlineChart
       :key="identityKey"
       :chart-profile="chartProfile"
+      :newow-price-preview="newowPricePreview"
       :workstation-panes="workstationPanes" :workstation-styles="workstationStyles" :log-price="logPrice"
       :show-derived-markers="showDerivedMarkers"
       ref="chart"

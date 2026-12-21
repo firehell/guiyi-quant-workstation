@@ -3,7 +3,7 @@ import { computed, onErrorCaptured, onMounted, onUnmounted, ref, watch } from 'v
 import { useRoute, useRouter } from 'vue-router'
 import RouteErrorFallback from '@/components/common/RouteErrorFallback.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
-import { workstationPages, workstationSection, workstationUiVersion } from '@/utils/workstationNavigation'
+import { htdyPaperLink, workstationPages, workstationSection, workstationUiVersion } from '@/utils/workstationNavigation'
 import { lastWorkstationChart } from '@/utils/workstationRoutes'
 import { formalOperationsUrl } from '@/utils/formalOperations'
 import '@/styles/workstation.css'
@@ -12,7 +12,7 @@ const route = useRoute()
 const router = useRouter()
 const mode = import.meta.env.MODE
 const formalVersions = formalOperationsUrl(mode, 'system', '#versions')
-const section = computed(() => workstationSection(route.name))
+const section = computed(() => workstationSection(route.name, route.query.mode))
 const current = computed(() => workstationPages.find(page => page.name === section.value))
 const sidebarPreferenceKey = 'guiyi.workstation.sidebar.collapsed'
 const sidebarCollapsed = ref(false)
@@ -37,6 +37,7 @@ watch(() => route.fullPath, () => {
   document.title = `${String(route.meta.title ?? '工作台')} · 归一量化`
 }, { immediate: true })
 function destination(name: string) {
+  if (name === 'simulations') return htdyPaperLink()
   return name === 'market-chart' ? lastWorkstationChart() : { name }
 }
 function toggleSidebar() {

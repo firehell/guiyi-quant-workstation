@@ -6,6 +6,7 @@ import FourComparison from './FourComparison.vue'
 import ReturnCurveSvg from '@/components/charts/ReturnCurveSvg.vue'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { returnCurveLayout } from '@/utils/returnCurveLayout'
+import { htdyPaperLink } from '@/utils/workstationNavigation'
 
 const props = defineProps<{ view: string }>()
 const route = useRoute()
@@ -71,7 +72,7 @@ const curve = computed(() => returnCurveLayout(performance.value.map(row => ({
     <div class="sim-line">
       <strong>火天大有</strong>
       <nav class="sim-segments" aria-label="本地 Paper 账户">
-        <RouterLink :to="{ query: { source: 'htdy-paper', account: 'FOUR644' } }"
+        <RouterLink :to="htdyPaperLink()"
           :aria-current="group ? 'page' : undefined">四品种 6/4/4</RouterLink>
       </nav>
       <small>菜油、花生、尿素动态上限 6、4、4 手，苯乙烯按合约最低量。全部 60 分钟，独立前向验证。</small>
