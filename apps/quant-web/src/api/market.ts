@@ -27,7 +27,7 @@ export function normalizeHomeDirectory(value: unknown): DominantContractListResp
 }
 export function readSpotQuotes(source: SpotSource, signal: AbortSignal) {
   return request.get<never, { quotes: Record<string, SpotQuote> }>('/market/spot-quotes', {
-    params: { source }, signal, timeout: 15000,
+    params: { source }, signal, timeout: 30000,
   })
 }
 

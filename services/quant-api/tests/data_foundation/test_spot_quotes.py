@@ -108,3 +108,10 @@ def test_reference_source_is_explicit_and_limited(monkeypatch):
         url = '/api/v1/market/spot-quotes'
         assert client.get(url, params={'source': 'rqdata'}).json()['quotes']['im']['price'] == '6258.9996'
         assert client.get(url, params={'source': 'custom'}).status_code == 422
+
+
+def test_nested_spread_cells_do_not_replace_spot_prices():
+    html = quote_table(("铜", "95555.00"), ("多晶硅", "41000")).replace(
+        '<td>1</td>', '<td><table><tr><td>123</td><td>45%</td></tr></table></td>')
+    result = spot_quotes._parse_quotes(html, date(2026, 11, 22))
+    assert {k: v["price"] for k, v in result.items()} == {"cu": "95555.00", "ps": "41000"}

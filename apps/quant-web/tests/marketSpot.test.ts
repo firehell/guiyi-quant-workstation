@@ -38,3 +38,20 @@ test('reject legacy gold response and wrong instrument on the ricequant channel'
   assert.equal(spotReference(au, { rqdata: { au: tagged } }, day).basis, -0.67)
   assert.equal(spotReference(au, { rqdata: { au: { ...tagged, code: 'AG9999.SGEX' } } }, day).basis, null)
 })
+
+test('supplements preserve dates and units and never treat ungraded fruit or Oman as delivery prices', () => {
+  const sc = { ...quote, source: 'supplement', code: 'sc', instrument: '阿曼原油', price: '79.51', unit: '美元/桶', date: '2026-12-11' }
+  const oil = spotReference({ ...eg, symbol: 'sc', contract: 'SC2702' }, { supplement: { sc } }, day)
+  assert.equal(oil.spotUnit, '美元/桶')
+  assert.equal(oil.spotDay, '2026-12-11')
+  assert.equal(oil.basis, null)
+  const ap = { ...sc, date: day, code: 'ap', instrument: '苹果', price: '7', unit: '元/公斤' }
+  const apple = spotReference({ ...eg, symbol: 'ap', contract: 'AP2703' }, { supplement: { ap } }, day)
+  assert.equal(apple.spot, 7000)
+  assert.equal(apple.basis, null)
+  const ec = { ...sc, date: day, code: 'ec', instrument: 'SCFIS 欧洲航线', price: '2900.68', unit: '点' }
+  const contract = { ...eg, symbol: 'ec', price: 3806.50, contract: 'EC2701' }
+  assert.equal(spotReference(contract, { supplement: { ec } }, day).basis, -905.82)
+  assert.equal(spotReference(contract, { supplement: { ec } }, '2026-12-22').basis, null)
+  assert.equal(spotReference(contract, { supplement: { ec: sc } }, day).spot, null)
+})

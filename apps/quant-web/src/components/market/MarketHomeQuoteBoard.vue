@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { readSpotQuotes } from '@/api/market'
 import { spotReference, type SpotTable } from '@/utils/marketSpot'
 import { marketHomePercent, marketHomePrice, marketHomeRatio } from '@/utils/marketHomePresentation'
@@ -29,19 +29,51 @@ const ranks = [['change','涨跌幅'],['volume','成交量'],['interest','持仓
 const sectors = computed(() => [...new Set(props.rows.map(row => row.sector).filter(Boolean))])
 const quoteDay = computed(() => props.rows.reduce((day, row) => row.quoteDay && row.quoteDay > day ? row.quoteDay : day, ''))
 const tables = ref<SpotTable>({})
-watch([() => props.reloadSequence, quoteDay], (_, __, onCleanup) => {
+// Only while the board is open. Returning from sleep/another tab checks the current publication window.
+function publicationPhase() {
+  const beijing = new Date(Date.now() + 8 * 3600_000)
+  const minute = beijing.getUTCHours() * 60 + beijing.getUTCMinutes()
+  return beijing.toISOString().slice(0, 10) + '-' + [915, 995, 1030, 1080].filter(t => minute >= t).length
+}
+const phase = ref(publicationPhase())
+let timer: ReturnType<typeof setInterval>
+function checkPublication() {
+  if (document.visibilityState === 'visible') phase.value = publicationPhase()
+}
+onMounted(() => {
+  timer = setInterval(checkPublication, 60_000)
+  document.addEventListener('visibilitychange', checkPublication)
+})
+onUnmounted(() => {
+  clearInterval(timer)
+  document.removeEventListener('visibilitychange', checkPublication)
+})
+watch([() => props.reloadSequence, quoteDay, phase], (_, __, onCleanup) => {
   if (!quoteDay.value) return
   const controller = new AbortController()
-  onCleanup(() => controller.abort())
-  for (const source of ['rqdata', 'sunsirs'] as const) {
-    void readSpotQuotes(source, controller.signal).then(result => {
-      if (!controller.signal.aborted) tables.value[source] = result.quotes
-    }).catch(() => {
-      if (!controller.signal.aborted) tables.value[source] = {}
-    })
+  let retry: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => {
+    clearTimeout(retry)
+    controller.abort()
+  })
+  for (const source of ['rqdata', 'sunsirs', 'supplement'] as const) {
+    async function load(first: boolean) {
+      try {
+        const result = await readSpotQuotes(source, controller.signal)
+        if (controller.signal.aborted) return
+        tables.value[source] = result.quotes
+        if (Object.keys(result.quotes).length >= 6) return
+      } catch {
+        if (controller.signal.aborted) return
+        tables.value[source] ??= {}
+      }
+      if (first && source === 'supplement') retry = setTimeout(() => void load(false), 125_000)
+    }
+    void load(true)
   }
 }, { immediate: true })
 const references = computed(() => props.rows.map(row => ({ ...row, ...spotReference(row, tables.value, quoteDay.value) })))
+const available = computed(() => references.value.filter(row => row.spot !== null).length)
 const spotCount = computed(() => references.value.filter(row => row.spot !== null && row.spotDay === quoteDay.value).length)
 const filtered = computed(() => sortBoardRows(references.value.filter(row => {
   const search = query.value.trim().toLowerCase()
@@ -88,7 +120,7 @@ function sortMark(key: BoardSort) { return sort.value === key ? descending.value
       <button :aria-pressed="!onlyFavorites" @click="onlyFavorites = false">全部</button><button :aria-pressed="onlyFavorites" @click="onlyFavorites = true">★ 自选 {{ favorites.length }}</button>
     </div></header>
     <div class="board-sectors"><button :aria-pressed="!sector" @click="emit('sector','')">全部</button><button v-for="item in sectors" :key="item" :aria-pressed="sector === item" @click="emit('sector',item)">{{ productSectorLabel(item) }}</button></div>
-    <div class="board-toolbar"><input v-model="query" type="search" placeholder="搜索品种 / 合约" aria-label="筛选期货行情"><small>同日现货 {{ spotCount }}/{{ rows.length }} · {{ filtered.length }} 个品种</small><RouterLink class="board-button" to="/market?panel=scan">市场扫描 ›</RouterLink></div>
+    <div class="board-toolbar"><input v-model="query" type="search" placeholder="搜索品种 / 合约" aria-label="筛选期货行情"><small>现货参考 {{ available }}/{{ rows.length }} · 同日 {{ spotCount }} · 筛选 {{ filtered.length }}</small><RouterLink class="board-button" to="/market?panel=scan">市场扫描 ›</RouterLink></div>
     <div v-if="running || needsDailyMetrics" class="board-notice" role="status">{{ researchStatus || '部分日线指标暂不可用。' }}</div>
     <div class="board-table-wrap"><table class="board-prices"><thead><tr><th aria-label="自选"/><th><button @click="setSort('symbol')">品种{{ sortMark('symbol') }}</button></th><th>物理合约</th>
       <th v-for="[key, label] in sorts" :key="key" class="number"><button :class="{ active: sort === key }" @click="setSort(key)">{{ label }}{{ sortMark(key) }}</button></th><th>日线 / 周线</th><th/></tr></thead>
@@ -96,7 +128,7 @@ function sortMark(key: BoardSort) { return sort.value === key ? descending.value
         <td><button class="board-star" :aria-pressed="favorites.includes(row.symbol)" :aria-label="(favorites.includes(row.symbol) ? '移出自选 ' : '加入自选 ') + row.name" @click.stop="toggleStar(row.symbol)">{{ favorites.includes(row.symbol) ? '★' : '☆' }}</button></td>
         <td><button class="board-name" :aria-expanded="expanded === row.symbol" @click.stop="selectRow(row)">{{ row.name }}<small>{{ row.symbol.toUpperCase() }}</small></button></td>
         <td class="mono">{{ row.contract ?? '—' }}</td><td class="number" :class="tone(row.change)" :title="row.quoteTime ?? row.quoteDay ?? ''">{{ marketHomePrice(row.price) }}</td>
-        <td class="number" :title="row.note">{{ marketHomePrice(row.spot) }}<small v-if="row.spotDay && row.spotDay !== quoteDay" class="spot-date">{{ row.spotDay }}</small></td>
+        <td class="number" :title="row.note">{{ marketHomePrice(row.spot) }}<small v-if="row.spotUnit">{{ row.spotUnit }}</small><small v-if="row.spotDay && row.spotDay !== quoteDay" class="spot-date">{{ row.spotDay }}</small></td>
         <td class="number" :class="tone(row.basis)" :title="row.note">{{ row.basis !== null && row.basis > 0 ? '+' : '' }}{{ marketHomePrice(row.basis) }}</td>
         <td class="number" :class="tone(row.basisRate)" :title="row.note">{{ marketHomePercent(row.basisRate) }}</td>
         <td class="number" :class="tone(row.change)">{{ marketHomePercent(row.change) }}</td>
@@ -107,7 +139,7 @@ function sortMark(key: BoardSort) { return sort.value === key ? descending.value
         <tr v-if="expanded === row.symbol"><td colspan="14" class="board-expanded"><strong>{{ row.name }}</strong> · {{ row.contract || '合约待核验' }} · 日线 {{ trendLabel[row.daily] }} / 周线 {{ trendLabel[row.weekly] }} · {{ row.dailyAsOf ?? '收盘日期待核验' }} · {{ row.note }} <button @click="emit('openView','free',row.symbol)">自由看盘</button> <button @click="emit('openView','newow',row.symbol)">牛哇参考</button></td></tr>
       </template><tr v-if="!filtered.length"><td colspan="14" class="board-empty">{{ loading ? '正在读取行情…' : rows.length ? '没有匹配品种' : '暂无可读取的品种目录及行情' }}</td></tr></tbody>
     </table></div>
-    <footer>现货为日度参考价，股指取指数收盘。基差＝现货价－期货最新价，基差率＝基差÷现货价。日期或规格不一致时不计算。<br>最新价按已完成报价显示，成交量、持仓量、量比和增仓率取同物理合约日线收盘。</footer>
+    <footer>现货为参考报价，股指取指数收盘，欧线取结算运价指数，原油取阿曼现货周报。基差＝现货价－期货最新价，基差率＝基差÷现货价。日期或规格不一致时不计算。<br>最新价按已完成报价显示，成交量、持仓量、量比和增仓率取同物理合约日线收盘。</footer>
   </section>
   <aside class="board-side"><section class="board-panel"><header class="board-panel-head"><h2>品种速览</h2><button v-if="picked" class="board-link" @click="emit('openView','free',picked.symbol)">看图 ›</button></header>
     <div v-if="picked" class="board-body"><strong>{{ picked.name }}</strong> <span class="mono">{{ picked.contract || picked.symbol.toUpperCase() }}</span><div class="board-bigquote" :class="tone(picked.change)">{{ marketHomePrice(picked.price) }} <small>{{ marketHomePercent(picked.change) }}</small></div>

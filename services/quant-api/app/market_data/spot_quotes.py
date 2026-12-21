@@ -9,13 +9,15 @@ import logging
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
-from urllib.request import urlopen
+import subprocess
+import os
 from zoneinfo import ZoneInfo
+
+from app.core.env import PROJECT_ROOT
 
 from app.runtime_handover import runtime_directory
 
 _BEIJING = ZoneInfo("Asia/Shanghai")
-_SOURCE = "https://www.100ppi.com/sf/"
 _CACHE = runtime_directory() / "market-sunsirs-spot-quotes.json"
 _SYMBOLS = {
     "铜": "cu", "螺纹钢": "rb", "锌": "zn", "铝": "al", "黄金": "au",
@@ -40,12 +42,15 @@ class _SpotTable(HTMLParser):
     def __init__(self):
         super().__init__()
         self.rows: list[list[str]] = []
+        self.parents: list[tuple[list[str], list[str] | None]] = []
         self.row: list[str] | None = None
         self.cell: list[str] | None = None
 
     def handle_starttag(self, tag, attrs):
         if tag == "tr":
-            self.row = []
+            if self.row is not None:
+                self.parents.append((self.row, self.cell))
+            self.row, self.cell = [], None
         elif tag in {"td", "th"} and self.row is not None:
             self.cell = []
 
@@ -59,7 +64,7 @@ class _SpotTable(HTMLParser):
             self.cell = None
         elif tag == "tr" and self.row is not None:
             self.rows.append(self.row)
-            self.row = None
+            self.row, self.cell = self.parents.pop() if self.parents else (None, None)
 
 
 def _parse_quotes(html: str, today: date) -> dict:
@@ -123,15 +128,18 @@ def _benchmarks(entries, published: date) -> dict:
 
 
 def _query(today: date) -> dict:
-    with urlopen(_SOURCE, timeout=8) as response:
-        raw = response.read(1_000_001)
-    if len(raw) > 1_000_000:
-        raise ValueError("SunSirs spot table too large")
-    try:
-        html = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        html = raw.decode("gb18030")
-    return _parse_quotes(html, today)
+    # A plain HTTP response may only contain the page bootstrap.
+    script = PROJECT_ROOT / "apps/quant-web/scripts/readSunSirs.mjs"
+    result = subprocess.run(
+        ["/opt/homebrew/bin/node", str(script)], cwd=script.parent,
+        env={k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR", "LANG") if k in os.environ},
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=26, check=True,
+    )
+    quotes = _parse_quotes(result.stdout.decode("utf-8"), today)
+    # The nested spread tables must not displace product/spot columns.
+    if not {"cu", "ta", "m", "si"} <= quotes.keys():
+        raise ValueError("Incomplete SunSirs exchange sections")
+    return quotes
 
 
 def _save(path: Path, snapshot: dict) -> None:
