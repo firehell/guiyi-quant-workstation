@@ -80,7 +80,15 @@ services/quant-api/.venv/bin/python scripts/research/htdy_forward.py shared-stat
 
 模拟交易 → 本地 Paper → 四品种 6/4/4 → 同期对比。展示已日结模拟账本和从同一起点运行至各目标日的 Plus 结果。差额一律为模拟减回测。信号按实月、收线端点和方向核对，包含无信号端点，表格数量只计买卖信号。收盘持仓按实月、有符号手数和结算成本核对。成交按实月、分钟、开平、手数、价格、手续费、滑点逐笔核对。页面的一致仅指这些字段及日结金额。实际接收延迟、未成交委托和拒绝原因仍查每日研究明细。
 
-每日任务须将送入 Plus 的四个最终信号包原样按小写品种码组成对象，压缩为 JSON gzip，逐项摘要等于原生 Run 的 `snapshot.inputs`。保留无信号端点和预热历史，激活前的端点只预热。先保存完整原件，再从开发树执行下列命令（路径换为当日原件）。
+每日 20 点从开发树按交易日顺序处理已日结的缺口。将下列日期换成当次截止日。
+
+```bash
+services/quant-api/.venv/bin/python scripts/run_research.py scripts/research/htdy_four_daily.py 2026-12-21 --fetch --run
+```
+
+该命令从建账日起连续复算，使用本机冻结研究原件和对应的 Plus 引擎。`--fetch` 允许补取所需实月、费率及交易所凭据到独立研究目录，不更新正式数据包。省略 `--run` 仅准备、核验输入。出现 `ALREADY_PUBLISHED` 时按原 Run 核验，无须再次发布。若缺分钟证据，只补同一 Run 的原件。
+
+每日任务须将送入 Plus 的四个最终信号包原样按小写品种码组成对象，压缩为 JSON gzip，逐项摘要等于原生 Run 的 `snapshot.inputs`。保留无信号端点和预热历史，激活前的端点只预热。先保存完整原件，再从开发树执行下列命令（路径换成上述命令输出的 Run 绝对路径及同目录的输入绝对路径）。
 
 ```bash
 services/quant-api/.venv/bin/python scripts/run_research.py scripts/research/htdy_four_compare.py RUN.json.gz --publish INPUTS.json.gz
