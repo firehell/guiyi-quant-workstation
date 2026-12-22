@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>苏冰动态决策 · 历史复核</title>
+<style>
+:root{--ink:#162f34;--dim:#52676c;--brand:#18494a;--gold:#ebc378;--line:#dbe3df;--up:#aa4035;--down:#087362}
+*{box-sizing:border-box}
+body{margin:0;background:#f5f6f2;color:var(--ink);font:15px/1.65 system-ui,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+.wrap{width:min(1230px,94%);margin:auto}
+header{background:var(--ink);color:white;padding:30px 0 21px}
+.kicker{letter-spacing:.1em;color:var(--gold);font-size:13px;font-weight:600}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,3vw,36px);font-weight:620;letter-spacing:.04em;margin:4px 0}
+header p{color:#c9dcd9}header .wrap{display:flex;align-items:center;justify-content:space-between;gap:20px}
+.counter{white-space:nowrap;text-align:right;color:#c9dcd9;font-size:13px}.counter b{font:600 30px/1.25 system-ui;color:white;display:block}
+nav{display:flex;gap:24px;white-space:nowrap;overflow:auto;border-bottom:1px solid #cbd7d3;margin-bottom:19px}
+button,select{font:inherit;cursor:pointer;color:inherit}
+button{background:none;padding:13px 2px 10px;border:0;border-bottom:3px solid transparent;color:var(--dim)}
+button[aria-current=true]{font-weight:650;color:var(--brand);border-color:var(--brand)}
+button:hover,a:hover{color:#964522}button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #cd8c3b;outline-offset:-1px}
+#controls{display:flex;gap:10px 20px;align-items:center;flex-wrap:wrap}
+label{font-size:14px;color:var(--dim)}select{max-width:100%;padding:6px 11px;border:1px solid #c5d3cd;background:white;border-radius:7px;color:var(--ink);margin-left:7px}
+h2{font-size:20px;font-weight:650;margin:24px 0 7px}h3{font-size:16px}p,small{color:var(--dim)}small{font-size:13px}
+a{color:#0e656d;text-underline-offset:3px}code{font:13px/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(184px,1fr));gap:12px;margin:18px 0}
+article,.scroll,details{background:white;border-radius:10px;border:1px solid var(--line)}
+article{padding:15px 18px;min-width:0}article strong{display:block;font:620 clamp(19px,2vw,25px)/1.45 system-ui;margin:3px 0;overflow-wrap:anywhere}
+.tiles article:first-child{border-top:3px solid var(--brand);padding-top:13px}
+.hint,.warning{margin:14px 0;padding:12px 16px;background:#e6eeeb;border-left:3px solid #66998b}
+.warning{background:#fff4dc;border-color:#d6a041;color:#724b18}
+.scroll{overflow:auto;max-height:73vh;margin:10px 0 16px}
+table{font-size:14px;width:100%;border-collapse:separate;border-spacing:0;white-space:nowrap}
+th,td{text-align:right;border-bottom:1px solid #edf0ee;padding:9px 12px}
+th{font-size:13px;position:sticky;top:0;z-index:2;background:#e7ede9;color:#445a5a;font-weight:600}
+td:first-child,th:first-child{position:sticky;left:0;text-align:left;z-index:1;background:white}
+th:first-child{z-index:3;background:#e7ede9}tbody tr:hover td{background:#fff9ee}
+tr:last-child td{border-bottom:0}td b{font-weight:600}.muted{color:#647579}.up{color:var(--up)}.down{color:var(--down)}
+.plots{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:10px 0}
+.bar{display:grid;grid-template-columns:minmax(68px,1fr) 2fr minmax(96px,1fr);align-items:center;gap:10px;font-size:14px;margin:8px 0}
+.bar b{text-align:right}.track{background:linear-gradient(90deg,#f6f7f5 49.65%,#a8bfba 49.65%,#a8bfba 50.35%,#f6f7f5 50.35%);height:16px;border-radius:3px}
+.track i{display:block;height:100%;background:currentColor;border-radius:2px}
+details{margin-top:12px;padding:10px 15px}summary{cursor:pointer;color:var(--brand);font-weight:600}
+.cta{display:inline-block;background:var(--brand);color:#fff;text-decoration:none;padding:7px 13px;border-radius:6px;margin:8px 0}.cta:hover{color:var(--gold)}
+.text{text-align:left;white-space:normal;min-width:170px;max-width:260px}.wide{max-width:520px;min-width:270px}
+.flag{display:inline-block;padding:1px 6px;border-radius:4px;background:#ffedc8;color:#784b1e;font-size:12px}
+.chain{border-radius:0;border:0;border-top:1px solid var(--line);padding:8px 1px;margin:0}
+.chain summary{font-weight:500;font-size:14px}.chain summary b{float:right;margin-left:10px}
+.chain .scroll{max-height:none}.chain[open] summary{font-weight:650}
+footer{border-top:1px solid var(--line);margin:30px 0;padding-top:13px;color:var(--dim);font-size:13px}
+@media(max-width:760px){.counter{display:none}header{padding:19px 0}body{font-size:14px}.tiles{grid-template-columns:repeat(2,1fr);gap:8px}article{padding:11px}.tiles article:first-child{padding-top:9px}.plots{grid-template-columns:1fr}.bar{gap:5px;font-size:13px}nav{gap:16px}td,th{padding:8px}select{margin-left:4px;padding:5px}h2{font-size:18px}}
+@media(max-width:760px){nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 4px}nav button{font-size:clamp(12px,3.35vw,14px);padding:8px 0}td:first-child,th:first-child{box-shadow:3px 0 6px -4px #52676c}}
+@media print{nav,#controls{display:none}.scroll{overflow:visible;max-height:none}table{font-size:10px}td,th{position:static!important;padding:3px}article{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><div class="wrap"><div><div class="kicker">归一量化　 /　 回测中心　 /　 离线研究</div>
+<h1>苏冰动态决策 · 历史复核</h1>
+<p>逐步核对入场、管理、选品和共用资金的影响。下列记录均为历史研究，持续 Paper 原账保持不变。</p></div>
+<div class="counter"><b id="runs">—</b>本轮原生回测</div></div></header>
+<main class="wrap">
+<nav id="tabs" aria-label="复核视角"></nav><div id="controls"></div>
+<noscript>离线复核需要启用浏览器内置的 JavaScript。</noscript>
+<section id="view"></section>
+<footer>每个账户从 100 万元空仓开始。金额以人民币元显示，净额含费用、单边滑点和期末日结估值。胜率按已平整轮计算，从空仓到再度空仓计一轮。日结最大回撤与盘中回撤口径不同。两个滑点档和重复窗口共享历史样本。</footer>
+</main>
+<script id="study" type="application/json">@@STUDY@@</script>
+<script>
+'use strict'
+const el=id=>document.getElementById(id)
+const data=JSON.parse(el('study').textContent)
+const accounts=data.accounts??[],proofs=data.proofs??[]
+const windows={development:'开发期 · 2023 至 2026 年一季度',holdout:'已见历史 · 2022 年',universe:'前窗 · 2023-01-03 至 2024-03-29',forward:'后窗 · 2024-07-01 至 2026-06-30'}
+const names={jm:'焦煤',j:'焦炭',sa:'纯碱',m:'豆粕',p:'棕榈油',ma:'甲醇',c:'玉米',ap:'苹果',cj:'红枣',i:'铁矿石',fg:'玻璃',cf:'棉花',lh:'生猪',oi:'菜籽油',pk:'花生',pp:'聚丙烯',sr:'白糖',ta:'PTA',ur:'尿素',v:'聚氯乙烯'}
+const methods={structure:'结构过滤',wait:'等待确认',protect:'动态保护',timing:'择时与空间',stage:'分段建仓',daily:'日线接管'}
+const periods={'15m':'15 分钟','30m':'30 分钟','60m':'60 分钟'}
+const state={page:'焦煤对照',window:'development',ticks:'1',stage:'daily',method:'daily',period:'all',era:'corrected',show:'all',proof:'all',category:'all',change:'all'}
+const esc=x=>String(x??'—').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
+const valid=n=>n!=null&&n!==''&&Number.isFinite(Number(n))
+const num=(n,digits=0)=>valid(n)?Number(n).toLocaleString('zh-CN',{minimumFractionDigits:digits,maximumFractionDigits:digits}):'—'
+const pct=n=>valid(n)?num(n,2)+'%':'—'
+const tone=n=>n>0?'up':n<0?'down':''
+const money=n=>valid(n)?'<b class="'+tone(n)+'">'+(n>0?'+':'')+num(n,2)+'</b>':'—'
+const delta=(r,prev)=>valid(r?.net)&&valid(prev?.net)?Number(r.net)-Number(prev.net):null
+const ratio=(n,d)=>valid(n)&&d>0?num(n)+' / '+num(d)+' · '+pct(100*n/d):'—'
+const rate=r=>r?.closed===0?'无平仓':ratio(r?.wins,r?.closed)
+const note=(text,warning=false)=>'<div class="'+(warning?'warning':'hint')+'">'+text+'</div>'
+const title=(name,text='')=>'<h2>'+name+'</h2>'+(text?'<p>'+text+'</p>':'')
+const tiles=items=>'<div class="tiles">'+items.map(([k,v,n])=>'<article><small>'+k+'</small><strong>'+v+'</strong><small>'+(n??'')+'</small></article>').join('')+'</div>'
+const table=(head,rows,missing='暂无对应记录')=>!rows.length?note(missing):'<div class="scroll"><table><thead><tr>'+head.split('|').map(k=>'<th scope="col">'+k+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(cell=>'<td>'+cell+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
+const pathLink=(path,text)=>typeof path==='string'&&/^[a-zA-Z0-9_-][a-zA-Z0-9_./-]*$/.test(path)&&!path.includes('..')?'<a href="'+esc(path)+'" target="_blank" rel="noopener">'+esc(text)+'</a>':'缺凭据'
+function run(r,prior=false){
+  const id=(prior?r?.prior:r)?.run_id
+  if(!/^[a-f0-9]{64}$/.test(id)||!Object.hasOwn(windows,r.window)||!Object.hasOwn(names,r.product))return '缺记录'
+  return '<a href="'+(prior?'../subing-course-20261222/':'')+r.window+'/'+r.product+'/'+id+'.json" target="_blank" rel="noopener" title="'+id+'"><code>'+id.slice(0,9)+'</code></a>'
+}
+const lookup=(w,p,v,t=state.ticks)=>accounts.find(r=>r.window===w&&r.product===p&&r.variant===v&&String(r.ticks)===String(t))
+function select(key,name,values){
+  return '<label>'+esc(name)+'<select data-key="'+key+'">'+Object.entries(values).map(([v,label])=>'<option value="'+esc(v)+'" '+(state[key]===v?'selected':'')+'>'+esc(label)+'</option>').join('')+'</select></label>'
+}
+const cost=()=>select('ticks','单边滑点',{1:'1 跳',2:'2 跳'})
+function plot(label,items){
+  const scale=Math.max(1,...items.map(([,n])=>valid(n)?Math.abs(n):0))
+  return '<article><h3>'+label+'</h3>'+items.map(([k,n])=>{
+    const width=valid(n)?50*Math.abs(n)/scale:0
+    return '<div class="bar"><span>'+esc(k)+'</span><span class="track"><i class="'+tone(n)+'" style="width:'+width+'%;margin-left:'+(n<0?50-width:50)+'%"></i></span>'+money(n)+'</div>'
+  }).join('')+'</article>'
+}
+const reasons={PASS:'通过',FAR:'交叉远离零轴',UNPROVEN:'参照不足',UPPER_EMA:'上级均线',LOCAL_EMA:'本周期均线',OPENING_BOX:'开盘区间',CHOP:'反复穿越',LATE_TREND:'趋势末期',NOT_CONFIRMED:'未确认突破',SPACE:'前方空间不足',RANGE:'区间内',FAILED_BREAK:'突破失败',UNKNOWN_STRUCTURE:'结构缺证',NOT_IN_FOCUS:'未入选',CROSS_NOT_FOUND:'缺少同源交叉',QUEUED:'已排队',SAME_CLOCK_CHANGE_OR_OCCUPIED:'同刻变仓或占仓'}
+Object.assign(reasons,{B19_STRICT_MANAGING_CLOSE_THROUGH_EMA21:'收盘穿过主管均线',FIRST_PREVIOUS_EXTREME:'首次收破前根极值',
+  A20_REVERSE_CROSS:'反向交叉',P14_CURRENT_15M_OR_30M_LOSS_AT_1450:'尾盘浮亏',P11_60M_HELD_SIX_OR_MORE_CURRENT_REMAINING_LOSS:'60 分钟计时浮亏',
+  T6_SIX_FULL_60M_AFTER_HANDOVER_CURRENT_REMAINING_LOSS:'交接后六根 60 分钟浮亏',RANK1_CHANGED_CLOSE_OLD:'换月清旧仓',
+  TRAILING_CLOSE:'触及移动保护',OPENING_PLATFORM_RETURN:'回到开仓平台',DIVERGENCE_CROSS:'背离后反叉',DAILY_NO_PROFIT:'日线计时未盈利',
+  CROSS:'当根交叉',BREAK:'等待后突破',ROLL_CLOSE_OLD:'平旧月',ADD:'追加',OPEN:'开仓',REDUCE:'减仓',CLEAR:'清仓',HANDOVER:'交接'})
+const reason=x=>Array.isArray(x)?x.map(reason).join('、'):String(x??'').split('、').map(k=>esc(Object.hasOwn(reasons,k)?reasons[k]:k||'—')).join('、')
+function split(r){
+  return table('首次入场分组|盈利 / 已平 · 胜率|每百日已平|归属净额|期末手数',[
+    ...Object.entries(periods).map(([f,name])=>[name,r.by_frequency?.[f]]),
+    ['多头',r.by_side?.LONG],['空头',r.by_side?.SHORT]
+  ].map(([name,x])=>[name,rate(x),x&&r.days>0?num(100*x.closed/r.days,2):'—',money(x?.net),num(x?.open_qty)]))
+}
+function details(r){
+  if(!r)return note('当前方法缺少对应回测，无法拆分。',true)
+  const counts=Object.entries(r.filters??{}).sort((a,b)=>b[1]-a[1])
+  const moves=Object.entries(r.moves??{}).map(([k,n])=>esc(k)+' 发起 '+num(n)+' 次').join('，')
+  return title(methods[r.variant]+' · 交易拆分','入场周期与多空方向分别统计同一批整轮。每百日已平按交易日折算，横线表示未提供该分组。')+
+    split(r)+note('共有 '+num(r.applications)+' 个信号获选，原生回执含 '+num(r.fills)+' 笔成交，追加开仓 '+num(r.additions)+' 次。按开仓腿计 '+rate({wins:r.native_wins,closed:r.native_closed})+'。主管周期交接记录为 '+(moves||'零次')+'。')+
+    '<details><summary>查看判断原因、申请状态与分段净额</summary><p>判断次数包括交叉及后续复查，同一机会可能重复出现。阶段按交易日等分并连续持仓。</p>'+
+    (valid(r.reduced_and_transferred)?'<p>已平整轮里同时出现交接和减仓的有 '+num(r.reduced_and_transferred)+' 轮，日线主管收盘记录共 '+num(r.daily_closes)+' 次。</p>':'')+
+    (r.actions?table('交叉当根|开仓|观察|放弃',[['按信号统计',num(r.actions.OPEN??0),num(r.actions.OBSERVE??0),num(r.actions.SKIP??0)]]):'')+
+    table('判断结果|次数',counts.map(([k,n])=>[reason(k),num(n)]))+
+    table('申请状态|次数',Object.entries(r.statuses??{}).map(([k,n])=>[reason(k),num(n)]))+
+    table('前段|中段|后段',[Array.from({length:3},(_,i)=>money(r.thirds?.[i]))])+'</details>'
+}
+function jm(){
+  const atr=data.baseline?.find(r=>r.window===state.window&&String(r.ticks)===state.ticks)
+  const w=state.window,rows=Object.keys(methods).map(v=>lookup(w,'jm',v)),daily=rows.at(-1),prior=daily?.prior
+  const missing=rows.filter(r=>!r?.prior).length
+  const band=Object.entries(methods).map(([k,name],i)=>[name,rows[i]])
+  return tiles([['完整流程净额',money(daily?.net),'含期末日结估值'],['较上轮课程基线',money(delta(daily,prior)),state.ticks+' 跳 · 同窗同档'],
+    ['整轮胜率',daily?.closed?pct(100*daily.wins/daily.closed):'—',num(daily?.wins)+' 胜 / '+num(daily?.closed)+' 已平'],['最大日结回撤',pct(daily?.drawdown_pct),'上轮 '+pct(prior?.drawdown_pct)]])+
+    (missing?note('有 '+missing+' 个阶段缺少当前记录或上轮基线，差异留空。',true):'')+
+    title('每次增加一项规则','从上轮课程流程开始逐项叠加。完整流程含日线接管，盘前选品另在跨品种页验证。两段焦煤历史均已见。')+
+    '<div class="plots">'+plot('各阶段净额',band.map(([name,r])=>[name,r?.net]))+
+    plot('相对上一步的净额变化',band.map(([name,r],i)=>[name,delta(r,i?rows[i-1]:r?.prior)]))+'</div>'+
+    table('累加阶段|已平轮次胜率|净额|较上轮|日结回撤|费用|期末手数|原生记录',[
+      ['V5 + ATR 历史基准',rate(atr),money(atr?.net),'—',pct(atr?.max_drawdown_pct),'—','—',
+        /^[a-f0-9]{64}$/.test(atr?.run_id)?'<a href="../'+(state.window==='development'?'strategy-gates-20261218/long/':'jm-v5-oos-20261222/runs/')+atr.run_id+'.json" target="_blank" rel="noopener"><code>'+atr.run_id.slice(0,9)+'</code></a>':'—'],
+      ['上轮课程基线',rate(prior),money(prior?.net),'—',pct(prior?.drawdown_pct),'—','—',run(daily,true)],
+      ...band.map(([name,r])=>[name,rate(r),money(r?.net),money(delta(r,r?.prior)),pct(r?.drawdown_pct),num(r?.fees,2),num(r?.open_qty),run(r)])])+
+    select('stage','拆分阶段',methods)+details(lookup(w,'jm',state.stage))+chains(lookup(w,'jm',state.stage))
+}
+function chains(r){
+  if(!Array.isArray(r?.chains))return note('当前阶段没有可关联的逐轮回执资料。',true)
+  if(!r.chains.length)return note('本阶段没有开仓轮次。')
+  const filters={all:'全部',add:'有追加',transfer:'有交接',daily:'转到日线',open:'期末未平'}
+  return '<details><summary>逐轮回执 · '+num(r.chains.length)+' 轮</summary>'+
+    '<p>北京时间。展开一轮查看开仓、追加、主管交接与退出。交接行列出接管周期，交接本身不产生新成交。</p>'+
+    '<label>筛选轮次 <select id="chain-filter">'+Object.entries(filters).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></label>　<small id="chain-count"></small>'+
+    '<div id="chains">'+r.chains.map((row,i)=>{
+      const n=row.steps.filter(x=>x.action==='ADD').length,moves=row.steps.filter(x=>x.action==='HANDOVER')
+      const tags=['all',n&&'add',moves.length&&'transfer',moves.some(x=>x.freq==='1d')&&'daily',!row.closed&&'open'].filter(Boolean)
+      return '<details class="chain" data-tags="'+tags.join(' ')+'"><summary>'+money(row.net)+'第 '+(i+1)+' 轮　'+esc(row.contract)+' · '+esc(row.frequency)+' '+(row.side==='LONG'?'多':'空')+
+        '　'+stamp(row.entry_at)+'　追加 '+n+' 次 · 交接 '+moves.length+' 次　'+(row.closed?'已平':'期末 '+num(row.open_qty)+' 手')+'</summary>'+
+        table('撮合或交接时间|原生回执|动作|周期|成交手数|剩余手数|价格|原因',row.steps.map(x=>[stamp(x.at,true),stamp(x.receipt,true),x.action==='EXIT'?(Number(x.left)>0?'减仓':'平仓'):reason(x.action),esc(x.freq),
+          x.action==='HANDOVER'?'—':num(x.qty),num(x.left),x.action==='HANDOVER'?'—':esc(x.price),reason(x.reason)]))+'</details>'
+    }).join('')+'</div></details>'
+}
+const markets=['universe','forward'],products=Object.keys(names)
+const pool={daily:'完整流程',focus:'完整流程 ＋ 盘前选品'}
+const productName=p=>Object.hasOwn(names,p)?names[p]+' · '+p.toUpperCase():esc(p)
+const sample=(w,v)=>products.map(p=>lookup(w,p,v)).filter(Boolean)
+const part=(r,f)=>f==='all'?r:r?.by_frequency?.[f]
+function combine(group){
+  const sum=k=>group.reduce((n,x)=>n+Number(x[k]),0)
+  return {closed:sum('closed'),wins:sum('wins')}
+}
+function median(xs){
+  const sorted=xs.map(Number).sort((a,b)=>a-b),n=xs.length
+  return n?(sorted[Math.floor((n-1)/2)]+sorted[Math.floor(n/2)])/2:null
+}
+function breadth(){
+  const v=state.method,f=state.period
+  const summary=markets.flatMap(w=>Object.keys(pool).map(method=>{
+    const group=sample(w,method),paired=group.filter(r=>valid(r.prior?.net))
+    const eligible=method==='focus'?group.filter(r=>lookup(w,r.product,'daily')):[]
+    const exact=data.cross?.find(x=>x.window===w&&x.variant===method&&String(x.ticks)===state.ticks)
+    const changes=paired.map(r=>delta(r,r.prior))
+    return [(w==='universe'?'前窗':'后窗')+' · '+pool[method],num(group.length)+' / 20',num(exact?.positive??group.filter(r=>Number(r.net)>0).length),
+      rate(exact??combine(group)),money(exact?.net_median??median(group.map(r=>r.net))),money(exact?.paired_median??median(changes)),
+      num(exact?.improved??changes.filter(n=>n>0).length)+' / '+paired.length,
+      eligible.length?num(exact?.better_than_daily??eligible.filter(r=>delta(r,lookup(w,r.product,'daily'))>0).length)+' / '+eligible.length:'—']
+  }))
+  const missing=markets.some(w=>Object.keys(pool).some(k=>sample(w,k).length!==20||sample(w,k).some(r=>!r.prior)))
+  const stable=products.filter(p=>markets.every(w=>[1,2].every(t=>Number(part(lookup(w,p,v,t),f)?.net)>0)))
+  const complete=products.every(p=>markets.every(w=>[1,2].every(t=>lookup(w,p,v,t))))
+  const frequencies=markets.flatMap(w=>Object.entries(periods).map(([key,name])=>{
+    const group=sample(w,v),parts=group.map(r=>part(r,key)).filter(Boolean),stats=combine(parts)
+    const days=group.reduce((n,r)=>n+Number(r.days),0)
+    return [(w==='universe'?'前窗':'后窗')+' · '+name,parts.length+' / '+group.length,stats.closed,
+      rate(stats),days>0?num(100*stats.closed/days,2):'—',parts.filter(x=>Number(x.net)>0).length,money(median(parts.map(x=>x.net)))]
+  }))
+  const detail=products.map(p=>[productName(p),...markets.flatMap(w=>{
+    const r=lookup(w,p,v),x=part(r,f)
+    const base=f==='all'?[money(delta(r,r?.prior)),run(r,true)]:[]
+    return [money(x?.net),x?rate(x):r?'无该周期':'缺记录',x&&r.days>0?num(100*x.closed/r.days,2):'—',...base,run(r)]
+  })])
+  const columns=markets.map(w=>(w==='universe'?'前窗':'后窗')+'净额|胜 / 已平 · 胜率|每百日已平'+(f==='all'?'|较上轮|上轮':'')+'|本轮')
+  return title('20 个独立账户 · 全周期对照','前窗 300 个交易日，后窗 484 个交易日。完整流程对比上轮课程流程，盘前选品对比上轮盘前关注规则。净额差中位数先逐品种配对。')+
+    (missing?note('存在缺失账户或未匹配基线，分母按可比记录列出。',true):'')+
+    table('窗口与方法|账户|净盈利品种|盈利 / 已平 · 胜率|净额中位数|较上轮差额中位数|较上轮提高|较本轮未选品提高',summary)+
+    note('盘前用此前五日的涨跌幅与走势效率排名，前十名还需同板块其他品种严格多数同向。单品种账户各自使用本金，不能将各户净额相加当作组合收益。')+
+    title(pool[v]+' · 按首次入场周期归属','同一账户的多个周期竞争入场，整轮收益归属首次开仓周期。每百日已平以所列账户的全部交易日为分母，胜率按已平轮次加权。净额中位数只看有该周期记录的账户。')+
+    table('窗口与周期|有交易账户|已平轮次|盈利 / 已平 · 胜率|每百日已平|盈利品种|净额中位数',frequencies)+
+    title('同品种跨期核对','上轮仅有全账户摘要，分周期不计算上轮差额。零成交账户保留在全账户统计中。')+
+    select('period','首次入场周期',{all:'全部周期',...periods})+
+    (complete?note('两个窗口、两档成本下，'+(periods[f]??'完整账户')+'净额均为正的品种共 '+stable.length+' 个。'+stable.map(p=>names[p]).join('、')+'　此为事后描述，未按结果重新选品。'):note('两窗两档资料不全，暂不判断持续盈利品种。',true))+
+    table('品种|'+columns.join('|'),detail)
+}
+function portfolio(){
+  const variants={portfolio:'一次足额',portfolio_staged:'分段建仓'}
+  const rows=Object.entries(variants).flatMap(([v,name])=>[1,2].map(t=>({
+    label:name+' · '+t+' 跳',item:data[v]?.find(r=>Number(r.ticks)===t),staged:v==='portfolio_staged'
+  })))
+  const heading=title('后窗 · 20 品种共用一个资金账户',windows.forward+'。同刻先处理退出，再按盘前排名竞争资金。分段建仓为本轮追加复核，与一次足额开仓比较同窗、同成本下的资金占用。')+
+    note('最多同时持有五个品种，保证金上限 70%，日初权益损失达到 5% 停开并保护。研究池与持续 Paper 的 15 个品种仅重叠 10 个。')
+  if(!rows.some(x=>x.item))return heading+note('当前没有共享账户原生凭据，暂不能判断组合收益、资金占用和风险。',true)
+  const parts=rows.map(x=>x.item?.by_product)
+  return heading+(rows.some(x=>!x.item)?note('共享账户凭据不全，缺失的同档对照留空。',true):'')+
+    table('开仓与单边滑点|盈利 / 已平 · 胜率|净额|较同档足额|追加次数|日结回撤|最多同时持有|峰值保证金占比|原件|核验',rows.map(({label,item:r,staged},i)=>[
+      label,rate(r),money(r?.net),staged?money(delta(r,rows[i-2].item)):'—',staged?num(r?.additions):'—',
+      pct(r?.drawdown_pct),num(r?.peak_positions),pct(r?.peak_margin_pct),pathLink(r?.path,'原生记录'),pathLink(r?.proof,'凭据')]))+
+    note('分段账户同时改变单笔预算和首仓大小。按成交价、保护价、费率和滑点核验计划损失，不能保证跳空或涨跌停时的实际亏损上限。')+
+    title('资金约束和风险处置','按原生回执和每日结算复查。峰值保证金占比取自引擎的盘中记录，未独立还原全部盘中权益。')+
+    table('账户与成本|日结数|开仓成交腿|费用|期末手数|日损等保护次数|受五品种上限拦截|分段预算检查|最高计划风险',rows.map(({label,item:r,staged})=>[
+      label,num(r?.checks?.days),num(r?.native_openings),num(r?.fees,2),num(r?.open_qty),num(r?.checks?.stops),
+      r?num(r.rejections?.PORTFOLIO_POSITION_LIMIT??0):'—',staged?num(r?.checks?.budget_checks):'—',pct(r?.checks?.max_planned_risk_pct)]))+
+    table('账户与成本|交易日|触发时间 · 北京|日初权益|触发时权益|触发时变动|涉及实月',rows.flatMap(({label,item:r})=>(r?.stops??[]).map(s=>[
+      label,esc(s.day),stamp(s.at),num(s.start,2),num(s.equity,2),pct(100*(Number(s.equity)/Number(s.start)-1)),esc(Object.keys(s.positions).join('、'))])),'未记录日损或保证金触发。')+
+    (parts.some(Boolean)?title('共享资金下的品种归属','只统计共享账户内实际获配的交易。仓位变化会影响同一时期其他品种的资金可用量与交易机会。')+
+      table('品种|'+rows.map(x=>x.label+'净额|胜率').join('|'),products.map(p=>[productName(p),...parts.flatMap(group=>[money(group?.[p]?.net),rate(group?.[p])])])):'')
+}
+const actions={OPEN:'开仓',OBSERVE:'观察',SKIP:'放弃'}
+const action=x=>esc(({...actions,OPEN_LONG:'开多',OPEN_SHORT:'开空',DO_NOT_OPEN:'放弃',FAR:'远',NEAR:'近',UNPROVEN:'缺证'})[x]??x)
+const normalize=x=>({OPEN_LONG:'OPEN',OPEN_SHORT:'OPEN',DO_NOT_OPEN:'SKIP'})[x]??x
+const stamp=(x,seconds=false)=>x?new Date(x).toLocaleString('sv-SE',{hour12:false,timeZone:'Asia/Shanghai'}).slice(0,seconds?19:16):'—'
+function questions(b,name,path,description){
+  if(!b?.questions||!/^[0-9a-f]{64}$/.test(b?.commitment))return note(name+'缺少封存凭据或题面，暂不评分。',true)
+  return '<article><h3>'+name+' · '+num(b.questions)+' 题 · 生成时待答 '+num(b.unanswered)+' 题</h3><p>'+description+'</p>'+
+    '<a class="cta" href="'+path+'" target="_blank" rel="noopener">打开'+name+' ↗</a>'+
+    '<br><small>判断封存 SHA-256　<code>'+esc(b.commitment)+'</code></small>'+
+    (b.missing_slots?.length?note('留空题位 '+b.missing_slots.map(esc).join('、'),true):'')+'</article>'
+}
+function blind(){
+  return title('新题 · 先封存判断，再独立作答','该窗口已参与历史研究，题面不含模型判断。请标记熟图。新题尚未评分，独立性和行为一致性仍待核验。保留 2027 年一季度。')+
+    '<div class="plots">'+questions(data.blind,'入场题','blind/public/index.html','在 2026 年 5 月和 6 月按事前指定的品种、周期和方向取当月首次交叉。使用真实量能，按当时已知事实判断。')+
+    questions(data.holding,'持仓题','holding/public/index.html','使用后窗的焦煤和纯碱记录。请按题面给出的持仓和已完成收盘逐题判断，分别记录动作与理由。')+'</div>'
+}
+function human(){
+  const h=data.human,s=h?.summary?.all,era=state.era,score=s?.[era]
+  if(!score||!h?.rows?.length)return note('缺少同源已答图或可比回测记录，暂不统计行为一致性。',true)+blind()
+  const a=score.action,labels=Object.keys(actions),sel=score.selected
+  const filters={all:'全部旧图',different:'三分类不一致',missed:'人工开仓但未获选',extra:'人工未开但获选',other:'同刻选了其他周期',corrected:'有订正的图',unknown:'缺证或无法匹配'}
+  const matches=r=>({
+    all:true,different:r[era]&&r.action&&normalize(r[era])!==r.action,
+    missed:sel.missed_cases.includes(r.case),extra:sel.extra_cases.includes(r.case),other:r.other_frequency,
+    corrected:r.original!==r.corrected,unknown:r.near==null||r.near==='UNPROVEN'
+  })[state.show]
+  const rows=h.rows.filter(matches).map(r=>{
+    const chosen=r.selected==null?'缺记录':r.selected?'本图获选':r.other_frequency?'另选 '+esc(r.other_frequency)+' '+(r.other_side==='LONG'?'多':'空'):'未获选'
+    const runRecord=lookup(r.product==='jm'?'development':'universe',r.product,'daily',1)
+    return [esc(r.case),esc(r.contract)+' · '+esc(r.frequency),stamp(r.at),r.side==='LONG'?'多':'空',
+      action(r.human_near)+' / '+action(r.near),action(r.original),action(r.corrected),action(r.action),reason(r.reason),chosen,reason(r.status),run(runRecord)]
+  })
+  return title('已答旧图 · 只做回归','焦煤开发期与纯碱前窗，固定完整流程、单边一跳。核对实月、交易日、收线时刻、周期、方向和行情来源。延后突破单独处理。')+
+    tiles([['近远一致',ratio(s.near_correct,s.near_correct+s.near_wrong),num(s.charts)+' 图 · 缺记录 '+num(s.missing)+' · 缺证 '+num(s.unproven)],
+      ['三分类一致',ratio(a.agree,a.answers-a.missing),num(a.answers)+' 个行动回答 · 缺匹配 '+num(a.missing)],
+      ['同图获选漏 / 多',num(sel.missed)+' / '+num(sel.extra),'人答开仓 '+num(sel.human_opens)+' · 双方开 '+num(sel.both_open)],
+      ['被其他周期替代',num(sel.displaced_cases?.length)+' 张','人工开仓且本图通过，另选其他周期']])+
+    note('近远与行动分别计算。仅有近远回答的图不计入三分类。订正题为 '+(h.revisions?.map(esc).join('、')||'无')+'。获选后仍可能因占仓、风控或执行条件未成交。　<a href="#new-questions">转到新题 ↓</a>')+
+    title('开仓、观察与放弃','每行是人工回答，每列是模型在交叉当根的判断。')+
+    table('人答 ＼ 模型|开仓|观察|放弃',labels.map(k=>[actions[k],...labels.map(j=>j===k?'<b>'+num(a.matrix[k][j])+'</b>':num(a.matrix[k][j]))]))+
+    table('核对口径|双方开仓|漏开|多开|双方未开|缺记录',[[ '本图规则通过',score.passed],['同一时刻获选',sel]].map(([k,r])=>[k,num(r.both_open),num(r.missed),num(r.extra),num(r.both_skip),num(r.missing)]))+
+    title('逐图匹配 · 北京时间','筛选只影响下表。两次人答并列，其他周期或同向延后触发均不算本图获选。')+
+    select('show','显示',filters)+
+    table('题号|实月与周期|信号时刻|方向|近远 人 / 机|初答|订正后|当根模型|首个判断原因|同刻选择|申请状态|记录',rows,'这组筛选没有匹配图。')+
+    (h.entries?'<details><summary>旧题同刻信号的实际回测开仓</summary><p>通过原始开仓申请关联。另一周期获选的成交不计为题图命中。</p>'+
+      table('题号|实月|题图周期|获选周期|原生开仓|方向|对应关系|整轮净额',h.entries.map(x=>[esc(x.case),esc(x.contract),esc(x.chart_frequency),esc(x.frequency),stamp(x.entry_at),x.side==='LONG'?'多':'空',x.same?'同图':'另一周期',money(x.net)]))+'</details>':'')+
+    '<div id="new-questions">'+blind()+'</div>'
+}
+const categories=['已实现明确子动作','人工补证或代理','缺规则未做','非交易主体']
+function cards(){
+  const all=data.cards??[]
+  if(!all.length)return note('尚无课程卡片对照记录。',true)
+  const list=all.filter(c=>(state.category==='all'||c.status===state.category)&&
+    (state.change==='all'||c.changed===(state.change==='changed')))
+  const changed=all.filter(c=>c.changed)
+  return title('课程动作与缺口','每张卡只核对列明的动作。课程存在重复讲解、人工裁量与非交易内容，卡片数量无法衡量对讲师判断的还原程度。')+
+    tiles(categories.map(k=>[k,num(all.filter(c=>c.status===k).length)+' 张','其中 '+num(changed.filter(c=>c.status===k).length)+' 张有变化']))+
+    note('共 '+num(all.length)+' 张，较上轮有变化 '+num(changed.length)+' 张。按当前条件显示 '+num(list.length)+' 张。')+
+    table('课程卡|主题|上轮|本轮|对应动作与缺口',list.map(c=>[
+      '<code>'+esc(c.id)+'</code>'+(c.changed?' <span class="flag">变化</span>':''),
+      '<div class="text">'+esc(c.title)+'</div>',esc(c.previous),esc(c.status),'<div class="text wide">'+esc(c.detail)+'</div>'
+    ]),'当前条件没有对应的课程卡。')
+}
+const size=x=>Array.isArray(x)?x.length:Number(x)
+function proof(){
+  const keep=r=>state.proof==='all'||r.window===state.proof
+  const group=proofs.filter(keep),runs=accounts.filter(keep)
+  const total=k=>group.length&&group.every(p=>valid(size(p[k])))?group.reduce((n,p)=>n+size(p[k]),0):null
+  const parts=runs.flatMap(r=>(r.partials??[]).map(x=>[esc(x.contract),stamp(x.time),esc(x.role),num(x.requested),num(x.filled),esc(x.status),run(r)]))
+  const coverage=accounts.length===184&&proofs.length===42&&total('runs')===runs.length
+  return tiles([['主对照单品种',num(runs.length),'当前窗口范围'],['输入组',num(group.length),'按窗口及品种区分'],
+    ['截断前缀',num(total('prefixes')),'逐组核对决策'],['部分成交回执',runs.every(r=>r.partials)?num(parts.length):'—','同笔可能多次回报']])+
+    (coverage?'':note('预期全表 184 条单品种记录、42 个输入组。当前凭据覆盖尚不完整，请核对下表。',true))+
+    title('输入与前缀凭据','单品种记录不含共享账户。不同方法和滑点重复使用同一段输入，前缀次数按凭据登记，不代表独立样本量。')+
+    table('研究窗口|品种|风险分钟|记录数|截断前缀|分组凭据',group.map(p=>[esc(windows[p.window]),productName(p.product),num(size(p.minutes)),num(size(p.runs)),num(size(p.prefixes)),pathLink(p.path,'查看摘要')]),'当前范围缺少分组凭据。')+
+    '<details><summary>查看单品种原生记录与上轮基线</summary>'+
+    table('品种|窗口|方法|单边跳数|本轮净额|上轮净额|本轮原件|上轮原件',runs.map(r=>[productName(r.product),esc(windows[r.window]),esc(r.variant==='focus'?pool.focus:methods[r.variant]),num(r.ticks),money(r.net),money(r.prior?.net),run(r),run(r,true)]))+'</details>'+
+    '<details><summary>查看部分成交回执</summary>'+table('实月|回执时间 · 北京|动作|委托|成交|终态|原生记录',parts,'当前范围没有列出的部分成交回执。')+'</details>'
+}
+function diagnosis(){
+  const d=data.diagnosis
+  if(!d?.accounts?.length)return note('缺少补证对照的完整原始回执。',true)
+  const steps={daily:'原动态流程',background:'平台内仅作背景',largest:'再按大周期优先',confirmed:'再调整持仓动作',space:'空间仅作记录',a16:'再按焦煤 A16 复查'}
+  const source=step=>['space','a16'].includes(step)?data.entry:d
+  const rows=Object.entries(steps).map(([step,name])=>{
+    const answers=(step==='daily'?data.human.summary.all:source(step).human[step])[state.era]
+    const {action:a,selected:s}=answers
+    return [name,ratio(a.agree,a.answers-a.missing),ratio(answers.passed.both_open,answers.passed.human_opens),ratio(s.both_open,s.human_opens),
+      num(s.missed),num(s.extra),ratio(s.agree,s.answers-s.missing)]
+  })
+  const periods=[['development','jm','焦煤开发期'],['holdout','jm','焦煤 2022 年'],['universe','sa','纯碱前窗']]
+  return title('根据旧图分歧追加的两轮对照','第一轮检查一般平台、同刻排序和减仓。第二轮取消预计空间不足的直接否决，再按焦煤 15 分钟金叉的 A16 证据复查上级均线。纯碱的 A16 行沿用相同的空间对照。')+
+    note('已看过这些图和部分历史结果。补证用于定位分歧，不计入独立验证，也不改写先前的模型判断。',true)+
+    table('累计调整|三分类一致|人工要开且当根通过|同周期获选|漏开|多开|开与不开一致',rows)+
+    note('入场对照只用焦煤开发期和纯碱前窗的旧图，匹配当根与同周期。更改持仓动作不会改变图上入场条件，实际成交可能受占仓影响。')+
+    '<details><summary>展开最后两项对照中与旧图同刻信号关联的实际开仓 · 单边一跳</summary>'+
+    table('步骤|题号|实月|题图周期|获选周期|原生开仓|方向|对应关系|整轮净额',Object.entries(data.entry.entries).flatMap(([key,rows])=>
+      rows.map(x=>[esc(steps[key]),esc(x.case),esc(x.contract),esc(x.chart_frequency),esc(x.frequency),stamp(x.entry_at),x.side==='LONG'?'多':'空',x.same?'同图':'另一周期',money(x.net)])))+'</details>'+
+    periods.map(([window,product,name])=>{
+      let last
+      const detail=Object.entries(steps).map(([step,label])=>{
+        const main=step==='daily'
+        const key=step==='a16'&&product==='sa'?'space':step
+        const r=main?lookup(window,product,'daily'):source(key).accounts.find(x=>x.window===window&&x.product===product&&x.control===key&&String(x.ticks)===state.ticks)
+        const x=[label,rate(r),money(r?.net),money(delta(r,last)),pct(r?.drawdown_pct),num(r?.additions),
+          main?run(r):pathLink((source(key)===d?'diagnosis/':'entry/')+window+'/'+product+'/'+r?.run_id+'.json','原件'),main?'—':pathLink(r?.proof,'分组')]
+        last=r
+        return x
+      })
+      return title(name+' · 单边 '+state.ticks+' 跳','每个账户独立从空仓开始，净额变化包含后续持仓和风险路径。')+
+        table('累计调整|盈利 / 已平 · 胜率|净额|较上一步|日结回撤|追加|原生记录|核验',detail)
+    }).join('')
+}
+const pages={
+  '焦煤对照':[()=>select('window','研究窗口',{development:windows.development,holdout:windows.holdout})+cost(),jm],
+  '20 品种与周期':[()=>select('method','拆分方法',pool)+cost(),breadth],
+  '共享账户':[()=>'',portfolio],
+  '人工判断与新题':[()=>select('era','旧图统计',{corrected:'按订正后回答',original:'按初答'}),human],
+  '答后对照':[()=>select('era','旧图统计',{corrected:'按订正后回答',original:'按初答'})+cost(),diagnosis],
+  '课程动作与缺口':[()=>select('category','本轮覆盖',{all:'全部类别',...Object.fromEntries(categories.map(k=>[k,k]))})+
+    select('change','较上轮',{all:'全部卡片',changed:'仅看有变化',same:'仅看未变化'}),cards],
+  '复核凭据':[()=>select('proof','查看范围',{all:'全部窗口',...windows}),proof]
+}
+function render(){
+  const [toolbar,view]=pages[state.page]
+  for(const b of el('tabs').children)b.setAttribute('aria-current',String(b.dataset.page===state.page))
+  el('controls').innerHTML=toolbar()
+  el('view').innerHTML=view()
+}
+el('runs').textContent=num(accounts.length + data.diagnosis.accounts.length + data.entry.accounts.length + data.portfolio.length + data.portfolio_staged.length)
+el('tabs').innerHTML=Object.keys(pages).map(k=>'<button type="button" data-page="'+k+'">'+k+'</button>').join('')
+el('tabs').addEventListener('click',e=>{
+  if(Object.hasOwn(pages,e.target.dataset.page)){state.page=e.target.dataset.page;render()}
+})
+document.addEventListener('change',e=>{
+  if(e.target.id==='chain-filter'){
+    let count=0
+    for(const item of el('chains').children){
+      item.hidden=!item.dataset.tags.split(' ').includes(e.target.value)
+      if(!item.hidden)count++
+    }
+    el('chain-count').textContent='符合条件 '+count+' 轮'
+    return
+  }
+  const k=e.target.dataset.key
+  if(!k)return
+  state[k]=e.target.value
+  render()
+  document.querySelector('[data-key="'+k+'"]')?.focus({preventScroll:true})
+})
+render()
+</script>
+</body>
+</html>
