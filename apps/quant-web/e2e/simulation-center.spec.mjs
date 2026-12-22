@@ -750,3 +750,60 @@ test('an open FOUR644 detail downgrades an expired heartbeat and recovers on a f
   await page.clock.fastForward(11000)
   await expect(page.getByText('当前空仓。')).toBeVisible()
 })
+
+for (const view of ['performance', 'comparison']) {
+  for (const scenario of ['previous run', 'unavailable after run change', 'previous capital']) {
+    test(`FOUR644 ${view} clears prior evidence during a poll with ${scenario}`, async ({ page }) => {
+      await page.clock.install({ time: new Date(now) })
+      const account = fourAccount()
+      const original = {
+        account: account.account, run_id: account.run_id, capital: account.capital,
+        days: [{ day: '2026-11-26', paper: account.metrics, native: null, status: 'PENDING', qualified: true, issues: [] }],
+        progress: { days: 1, paired: 0, different: 0, excluded: 0, reports: [] },
+      }
+      let comparisons = 0, release
+      const pending = new Promise(resolve => { release = resolve })
+      await page.route('**/api/runtime/health', route => route.fulfill({ json: { status: 'ok', generated_at: now, components: {} } }))
+      await page.route('**/api/v1/simulations/htdy-paper/FOUR644', route => route.fulfill({ json: account }))
+      await page.route('**/api/v1/simulations/htdy-paper/FOUR644/comparison', async route => {
+        comparisons++
+        if (comparisons === 2) {
+          await pending
+          if (scenario === 'unavailable after run change') return route.fulfill({ status: 503, json: {} })
+        }
+        return route.fulfill({ json: original })
+      })
+      await page.goto('/simulations?source=htdy-paper&account=FOUR644&view=' + view)
+      const stages = page.getByRole('region', { name: '前向验证' })
+      const detail = page.getByRole('heading', { name: '2026-11-26 核对明细' })
+      const milestone = stages.getByRole('button', { name: /20 天 · 成交核验/ })
+      const actions = page.getByText('未决动作', { exact: true }).locator('..').locator('dd')
+      await expect(stages).toContainText('已对账 0/1 天')
+      if (view === 'comparison') {
+        await expect(detail).toBeVisible()
+        await milestone.click()
+      }
+      account.pending = 1
+      await page.clock.fastForward(11_000)
+      await expect(actions).toHaveText('1')
+      expect(comparisons).toBe(1)
+      if (view === 'comparison') await expect(milestone).toHaveAttribute('aria-pressed', 'true')
+
+      account.pending = 2
+      if (scenario === 'previous capital') account.capital = '250000'
+      else account.run_id = 'forward-644-B'
+      try {
+        await page.clock.fastForward(11_000)
+        await expect(actions).toHaveText('2')
+        await expect(stages).toHaveCount(0)
+        await expect(detail).toHaveCount(0)
+        await expect(page.getByText('正在核对日结账本…')).toBeVisible()
+      } finally { release() }
+      await expect(page.getByText(/同期结果无法核验/)).toBeVisible()
+      await expect(stages).toHaveCount(0)
+      await expect(detail).toHaveCount(0)
+      await expect(actions).toHaveText('2')
+      expect(comparisons).toBe(2)
+    })
+  }
+}

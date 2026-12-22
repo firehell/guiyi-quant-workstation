@@ -18,6 +18,7 @@ const snapshot = shallowRef<HtdyPaperAccount>()
 const loading = ref(false)
 const failed = ref(false)
 const refresh = ref(0)
+const comparisonKey = computed(() => JSON.stringify([snapshot.value?.run_id, snapshot.value?.capital, refresh.value]))
 const poll = ref(0)
 const now = ref(Date.now())
 let nextRefresh = Date.now() + 10_000
@@ -122,7 +123,7 @@ const curve = computed(() => returnCurveLayout(performance.value.map(row => ({
   <p v-else-if="loading && !snapshot" role="status">正在核验 {{ group }} 账本…</p>
   <template v-else-if="snapshot">
     <p v-if="!current" class="sim-warning" role="status">运行状态需核对，仅展示最近的账本快照。</p>
-    <FourComparison v-if="view === 'comparison' && group === 'FOUR644'" :key="refresh" :account="snapshot" />
+    <FourComparison v-if="view === 'comparison' && group === 'FOUR644'" :key="comparisonKey" :account="snapshot" />
     <template v-else>
     <p v-if="!metrics" class="sim-warning" role="status">账户估值待核验，暂不计算当前权益与收益。</p>
     <dl class="sim-metrics" aria-label="Paper 账户摘要">
@@ -181,7 +182,7 @@ const curve = computed(() => returnCurveLayout(performance.value.map(row => ({
       </div>
       <button v-if="view === 'fills' && snapshot.next_before" type="button" @click="offset = snapshot.next_before">更早成交</button>
     </section>
-    <FourComparison v-if="view === 'performance'" :key="refresh" :account="snapshot" compact />
+    <FourComparison v-if="view === 'performance'" :key="comparisonKey" :account="snapshot" compact />
     <section v-if="view === 'performance'" class="sim-panel sim-chart">
       <h2>日结累计净收益</h2>
       <p>以 {{ money(snapshot.capital) }} 为起点，累计净收益等于账户权益减初始资金。图表仅含最近 60 个已日结交易日，启动日和缺口日的账本收益保留，单独标注样本资格。</p>

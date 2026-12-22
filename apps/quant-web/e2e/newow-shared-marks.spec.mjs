@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { buildNewowFixtureEnvelopeForTest as envelope } from './newow-product.helpers.mjs'
+import { buildNewowFixtureEnvelopeForTest as envelope, installNewowProductFixtures, newowRoute } from './newow-product.helpers.mjs'
 import { detailBar, mockMarketDetail } from './market-detail.helpers.mjs'
 
 function chartBars() {
@@ -70,7 +70,7 @@ async function observeDrawing(page) {
     for (const method of ['beginPath', 'moveTo', 'lineTo', 'fill', 'fillText']) {
       const original = proto[method]
       proto[method] = function (...args) {
-        if (this.canvas.closest('[data-testid="kline-shell"]')) {
+        if (this.canvas.closest('[data-testid="kline-shell"], [data-testid="newow-product-chart-stage"]')) {
           const seen = window.sharedMarkPaint
           if (method === 'beginPath') paths.set(this, [])
           if (method === 'moveTo' || method === 'lineTo') paths.get(this)?.push(args)
@@ -160,10 +160,13 @@ test('saved workstation draws shared markings on the price canvas and honors bot
 
 test('preview without a saved chart does not display shared source marks', async ({ page }) => {
   test.skip(process.env.VITE_GUIYI_MARKET_FOUNDATION === '1', 'Preview configuration only')
-  await mockMarketDetail(page)
+  const fixture = await installNewowProductFixtures(page)
   await observeDrawing(page)
-  await page.goto('/market/chart?symbol=jm&view=newow&newow_source=after-market&strategy=trend&frequency=1d&series_kind=actual_dominant')
-  await expect(page.getByText('当前预览未启用牛哇盘后归档。', { exact: true })).toBeVisible()
+  await page.goto(newowRoute('trend', '1d', '&newow_source=after-market'))
+  await expect(page).toHaveURL(url => !url.searchParams.has('newow_source'))
+  await expect(page.getByTestId('newow-product-chart-stage')).toBeVisible()
+  await expect(page.getByTestId('newow-auto-source')).toHaveCount(0)
+  expect(fixture.requests.some(({ url }) => url.pathname.endsWith('/market/newow/historical-chart'))).toBe(false)
   await expect.poll(() => page.evaluate(() => window.sharedMarkPaint.labels)).toBeGreaterThan(0)
   const { star, dull, triangle } = await page.evaluate(() => window.sharedMarkPaint)
   expect([star, dull, triangle]).toEqual([0, 0, 0])
