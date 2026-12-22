@@ -26,12 +26,16 @@ test('plan revision, four-fill case, week review and no-trade day survive reload
     await route.fulfill({ json: { request: Object.fromEntries(query), bars } })
   })
   page.on('pageerror', error => consoleErrors.push(error.message))
+  const account = process.env.GUIYI_TRADE_JOURNAL_TEST_ACCOUNT ?? 'journal-e2e'
   const journalRead = page.waitForResponse(response =>
     new URL(response.url()).pathname === '/api/v1/trade-journal' && response.request().method() === 'GET')
-  await page.goto('/trade-journal?day=2026-11-30')
+  await page.goto('/trade-journal?' + new URLSearchParams({ day: '2026-11-30', source: 'SIMNOW', scope: account }))
   await expect(page.getByRole('heading', { name: '交易复盘', exact: true })).toBeVisible()
   const response = await journalRead
   expect(response.ok()).toBe(true)
+  const query = new URL(response.url()).searchParams
+  expect(query.get('source')).toBe('SIMNOW')
+  expect(query.get('scope')).toBe(account)
   const { component_version } = await response.json()
   expect(component_version).toMatch(/^\d+\.\d+\.\d+$/)
   await expect(page.getByText('v' + component_version, { exact: true })).toBeVisible()
@@ -60,7 +64,7 @@ test('plan revision, four-fill case, week review and no-trade day survive reload
   await expect(page.getByText('时间线已更新')).toBeVisible()
 
   await page.getByRole('button', { name: '查询证据' }).click()
-  await page.getByRole('button', { name: process.env.GUIYI_TRADE_JOURNAL_TEST_ACCOUNT ?? 'journal-e2e', exact: true }).click()
+  await page.getByRole('button', { name: account, exact: true }).click()
   // Source fixtures belong to the dedicated test account on the isolated PostgreSQL instance.
   for (const id of ['journal-open', 'journal-add', 'journal-reduce', 'journal-close']) {
     await page.getByRole('checkbox', { name: new RegExp(id) }).check()
@@ -143,7 +147,7 @@ test('plan revision, four-fill case, week review and no-trade day survive reload
   await expect(page.getByLabel('错过的机会')).toHaveValue('观察但无成交')
   const assigned = new URLSearchParams({
     tab: 'cases', caseMode: 'fills', day: '2026-11-30', fillSource: 'SIMNOW',
-    fillScope: process.env.GUIYI_TRADE_JOURNAL_TEST_ACCOUNT ?? 'journal-e2e', fillId: '2026-11-30:SHFE:journal-open',
+    fillScope: account, fillId: '2026-11-30:SHFE:journal-open',
   })
   await page.goto('/trade-journal?' + assigned)
   await expect(page.getByRole('button', { name: '建案例并归案' })).toHaveCount(0)
