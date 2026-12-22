@@ -2,7 +2,9 @@ import request from './request'
 
 export type Direction = 'LONG' | 'SHORT'
 export type Period = 'day' | 'week' | 'month'
-export type Source = 'SIMNOW' | 'SUBING_PAPER' | 'TQKQ_HISTORY' | 'NEWOW_REFERENCE' | 'RQALPHA_BACKTEST'
+export type PendingSource = 'SUBING_PAPER' | 'HTDY_LOCAL_PAPER'
+export type CalendarSource = PendingSource | 'SIMNOW'
+export type Source = CalendarSource | 'TQKQ_HISTORY' | 'NEWOW_REFERENCE' | 'RQALPHA_BACKTEST'
 export type FilterSource = Source | 'MANUAL'
 export type AssessmentKey = 'market' | 'entry' | 'management' | 'exit' | 'execution'
 export type Rating = 'MET' | 'PARTLY_MET' | 'MISSED' | 'UNASSESSED' | 'NOT_APPLICABLE'
@@ -65,6 +67,11 @@ export type Evidence = {
   net_pnl?: string | null
   reference_return?: string | null
   gross_realized?: string | null
+  decision_id?: string | null
+  signal?: string | null
+  role?: string | null
+  commission?: string | null
+  execution_cost?: string | null
 }
 export type TimelineRow = {
   id: string
@@ -118,7 +125,6 @@ export const writeJournal = (path: string, body: object, idempotencyKey: string)
     headers: { 'Idempotency-Key': idempotencyKey },
   })
 
-export type CalendarSource = 'SUBING_PAPER' | 'SIMNOW'
 export type CalendarDay = { status: string; fills: number; net: string | null }
 export type JournalCalendar = {
   scope: string | null
@@ -145,12 +151,31 @@ export const readCalendar = (month: string, source: CalendarSource, scope: strin
 export const readLibrary = (signal: AbortSignal) =>
   request.get<unknown, JournalLibrary>(root + '/library', { signal })
 
-export type FillInbox = {
+export type JournalFill = Evidence & { case_id: string | null; trading_day: string }
+export type ArchiveTarget = { source: CalendarSource; scope: string; fill: JournalFill }
+export type FillInbox = Version & {
   status: string; scope: string | null; scopes: string[]
-  items: (Evidence & { case_id: string | null })[]
+  items: JournalFill[]
+  matching_cases?: Pick<CaseListItem, 'id' | 'title' | 'trading_day' | 'closed'>[]
 }
-export const readFillInbox = (day: string, source: CalendarSource, scope: string, signal: AbortSignal) =>
-  request.get<unknown, FillInbox>(root + '/fills', { params: { day, source, scope: scope || undefined }, signal })
+export const readFillInbox = (day: string, source: CalendarSource, scope: string, signal: AbortSignal, native_id?: string) =>
+  request.get<unknown, FillInbox>(root + '/fills', { params: { day, source, scope: scope || undefined, native_id }, signal })
+
+export type PendingFills = Version & {
+  source: PendingSource
+  scope: string | null
+  status: string
+  items: JournalFill[]
+  total: number | null
+  matched_total: number | null
+  next_offset: number | null
+}
+export type UnreviewedCases = Version & { items: CaseListItem[]; total: number; next_offset: number | null }
+type PendingQuery = { source?: PendingSource; day?: string; product?: string; offset: number; limit: number }
+export const readPendingFills = (params: PendingQuery & { source: PendingSource }, signal: AbortSignal) =>
+  request.get<unknown, PendingFills>(root + '/pending', { params, signal })
+export const readUnreviewed = (params: PendingQuery, signal: AbortSignal) =>
+  request.get<unknown, UnreviewedCases>(root + '/unreviewed', { params, signal })
 
 export const readPlanRevisions = (id: string, signal: AbortSignal) =>
   request.get<unknown, { items: Plan[] }>(root + '/plans/' + encodeURIComponent(id) + '/revisions', { signal })

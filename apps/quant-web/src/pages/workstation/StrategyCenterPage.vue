@@ -20,12 +20,12 @@ import {
   type StrategyDefinition, type StrategyDetail, type StrategyDomain, type StrategyProjection, type VersionReference,
 } from '@/api/strategyCenter'
 import { isRecordingTradingDay } from '@/utils/newowRecording'
-import SubingV5Results from '@/components/workstation/strategy/SubingV5Results.vue'
+import { label as subingLabel, portfolioMoney, portfolioStates } from '@/components/subing/labels'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { isRetiredProduct } from '@/utils/retiredProducts'
 
 const domains: Record<StrategyDomain, string> = { newow: '牛哇', htdy: '火天大有', subing: '苏冰' }
-const displayOrder = ['htdy_60m', 'subing_v5']
+const displayOrder = ['htdy_60m', 'subing_portfolio']
 function rank(item: StrategyDefinition) {
   const index = displayOrder.indexOf(item.strategy_id)
   return index < 0 ? displayOrder.length : index
@@ -72,12 +72,11 @@ function nameOf(item: StrategyDefinition) {
   if (item.domain === 'newow') return `牛哇${item.name}`
   return item.name
 }
-const scope = ref('')
 const runtimeLabels = computed(() => Object.fromEntries(items.value.map(({ domain }) => {
   const projection = runtime.value[domain]
-  const source = domain === 'htdy' ? '本地 Paper · ' : ''
+  const source = domain === 'newow' ? '' : '本地 Paper · '
   const time = projection?.source_as_of ? ' · ' + at(projection.source_as_of) : ''
-  return [domain, source + statusOf(projection) + time]
+  return [domain, source + (domain === 'subing' ? subingStatus(projection) : statusOf(projection)) + time]
 })))
 const items = shallowRef<StrategyDefinition[]>([])
 const componentVersion = ref('')
@@ -136,6 +135,11 @@ const product = computed(() => {
   return products.value.includes('jm') ? 'jm' : products.value[0] ?? ''
 })
 const currentRuntime = computed(() => selected.value && runtime.value[selected.value.domain])
+const subingPaper = computed(() => {
+  const value = currentRuntime.value
+  return selected.value?.domain === 'subing' && value && ['AVAILABLE', 'WAITING_SESSION'].includes(value.status)
+    ? value.paper : undefined
+})
 const references = computed(() => [
   ...(detail.value?.references ?? []),
   ...(Array.isArray(bindings.value?.references) ? bindings.value.references as VersionReference[] : []),
@@ -202,19 +206,6 @@ async function refresh() {
   if (!controller.signal.aborted) refreshing.value = false
 }
 
-watch([activeTab, items], async ([tab, list], _, cleanup) => {
-  if (tab !== 'overview' || !list.some(item => item.strategy_id === 'subing_v5')) return
-  scope.value = ''
-  const controller = new AbortController()
-  cleanup(() => controller.abort())
-  const { items: results } = await readWithBusyRetry(
-    () => readStrategyProjection('subing_v5', 'evidence', controller.signal), controller.signal,
-  )
-  if (results && !controller.signal.aborted) {
-    scope.value = `${results.length} 个品种 · ${results.filter(r => r.status === 'COMPLETE').length} 个完成`
-  }
-})
-
 watch([selected, refreshEpoch], async ([item], _, onCleanup) => {
   detail.value = undefined
   detailError.value = false
@@ -236,6 +227,8 @@ watch([() => detail.value?.strategy.strategy_id, product, frequency], ([id], _, 
   signalType.value = ''
   tradeStatus.value = ''
   activeDialog.value = undefined
+  // The SuBing overview and account figures share the same committed runtime snapshot.
+  if (selected.value?.domain === 'subing') return
   if (!id || id !== selected.value?.strategy_id || !detail.value?.capability || (selected.value.domain === 'newow' && !selection.value)) return
   const controller = new AbortController()
   onCleanup(() => controller.abort())
@@ -267,6 +260,10 @@ function failed(): StrategyProjection {
   return { source: '策略中心 API', status: 'UNAVAILABLE', diagnostic: 'READ_FAILED' }
 }
 function statusOf(value?: StrategyProjection) { return value ? statuses[value.status] ?? value.status : '读取中' }
+function subingStatus(value?: StrategyProjection) {
+  if (!value?.domain_status || ['UNVERIFIED', 'UNAVAILABLE'].includes(value.status)) return statusOf(value)
+  return portfolioStates[value.domain_status] ?? statusOf(value)
+}
 function asFacts(value: unknown): Facts {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Facts : {}
 }
@@ -308,6 +305,7 @@ const runtimeFacts = computed(() => [
   ['最近心跳', currentRuntime.value?.heartbeat_at ? at(currentRuntime.value.heartbeat_at) : null],
   ['水位', typeof currentRuntime.value?.watermark === 'string' ? at(currentRuntime.value.watermark) : null],
   ['部署代次', currentRuntime.value?.generation],
+  ['账户政策', currentRuntime.value?.account_policy],
   ['Run', currentRuntime.value?.run_id],
   ['Journal 序号', currentRuntime.value?.sequence],
   ['原生读回', currentRuntime.value?.readback_status],
@@ -344,7 +342,6 @@ function referenceReturn(value: unknown) {
 const evidenceTitle = computed(() => {
   switch (selected.value?.domain) {
     case 'htdy': return '本地 Paper · 四品种 6/4/4'
-    case 'subing': return '历史回测 · 每边 1 跳'
     default: return '主图观察与历史回测'
   }
 })
@@ -427,7 +424,7 @@ function latestAction(value?: StrategyProjection) {
             <button type="button" :disabled="refreshing" @click="refresh">刷新</button>
           </div>
         </header>
-        <StrategyLibrary v-if="filtered.length" :items="filtered" :table="table" :scope="scope" :runtime="runtimeLabels" />
+        <StrategyLibrary v-if="filtered.length" :items="filtered" :table="table" :runtime="runtimeLabels" />
         <p v-else-if="!error" class="placeholder">{{ items.length ? '没有符合筛选条件的策略' : refreshing ? '正在读取策略目录' : '暂无策略目录' }}</p>
       </template>
       <article v-else-if="selected && guide" aria-label="策略详情">
@@ -453,14 +450,59 @@ function latestAction(value?: StrategyProjection) {
         <HtdyPaperPanel v-if="selected.strategy_id === 'htdy_60m' && (view === 'diagram' || view === 'simulation')"
           :key="refreshEpoch" :diagram="view === 'diagram'" />
         <HtdyStudyResults v-if="selected.strategy_id === 'htdy_60m' && view === 'performance'" :key="refreshEpoch" />
-        <section v-if="view === 'simulation' && selected.strategy_id !== 'htdy_60m'">
+        <section v-if="selected.domain === 'subing' && view === 'simulation'" aria-label="苏冰共享 Paper">
+          <h2>苏冰共享 Paper · {{ subingStatus(currentRuntime) }}</h2>
+          <p v-if="currentRuntime" class="source">最近心跳 {{ at(currentRuntime.source_as_of) }} · 最近处理 {{ at(currentRuntime.watermark) }}</p>
+          <template v-if="subingPaper">
+            <p>交易日 {{ text(currentRuntime?.trading_day) }} · 账本序号 {{ text(currentRuntime?.sequence) }} · <code>{{ currentRuntime?.run_id }}</code></p>
+            <div class="result-grid">
+              <div>组合权益（元）<h3>{{ portfolioMoney(subingPaper.equity) }}</h3></div>
+              <div>日内净损益（元）<h3>{{ portfolioMoney(subingPaper.day_net) }}</h3></div>
+              <div>持仓合约<h3>{{ subingPaper.position_count }}</h3></div>
+              <div>未决动作<h3>{{ subingPaper.pending_count }}</h3></div>
+            </div>
+            <p v-if="subingPaper.equity == null">估值待核对，暂不展示权益和日内净损益。</p>
+            <p v-if="subingPaper.last_fill">最近模拟成交 · {{ at(subingPaper.last_fill.fill_at) }} · {{ subingPaper.last_fill.contract }}
+              · {{ subingLabel(subingPaper.last_fill.action) }} {{ subingPaper.last_fill.quantity }} 手 · 成交价 {{ subingPaper.last_fill.price }}</p>
+            <p v-else>本次运行暂无模拟成交。</p>
+          </template>
+          <p v-else-if="currentRuntime" role="status">未取得可核验的当前账户快照。<code>{{ currentRuntime.diagnostic }}</code></p>
+          <div class="strategy-links">
+            <RouterLink :to="{ name: 'subing-decision' }">查看共享账户与逐笔成交 →</RouterLink>
+            <RouterLink :to="locationFor('detail', selected, 'runtime')">核对运行状态</RouterLink>
+          </div>
+        </section>
+        <section v-if="selected.domain === 'subing' && detail?.research_focus && (view === 'summary' || view === 'performance')" aria-label="苏冰研究主线">
+          <h2>仅供研究 · {{ detail.research_focus.name }}</h2>
+          <p>{{ detail.research_focus.scope }}</p>
+          <p>{{ detail.research_focus.entry_filter }}</p>
+          <p>{{ detail.research_focus.qualification }}</p>
+          <details v-if="view === 'performance'" class="technical">
+            <summary>独立回测编号 · 每组依次为单边 1 跳、2 跳</summary>
+            <p>2022 年历史留出</p>
+            <p v-for="id in detail.research_focus.runs.holdout" :key="id"><code>{{ id }}</code></p>
+            <p>2023 年至 2026 年一季度开发窗口</p>
+            <p v-for="id in detail.research_focus.runs.development" :key="id"><code>{{ id }}</code></p>
+          </details>
+        </section>
+        <section v-if="selected.domain === 'subing' && view === 'performance'">
+          <h2>苏冰共享 Paper 历史回放</h2>
+          <p>历史结果按当时的账户、品种范围和交易规则单独展示，不计入持续 Paper 的收益。</p>
+          <RouterLink :to="{ name: 'subing-decision', query: { mode: 'history' } }">打开历史回放 →</RouterLink>
+        </section>
+        <section v-if="selected.domain === 'subing' && (view === 'signals' || view === 'trades')">
+          <h2>苏冰决策与模拟成交</h2>
+          <p>在持续模型中选择品种，分别查看决策历史、模型成交和持仓。</p>
+          <RouterLink :to="{ name: 'subing-decision' }">打开苏冰持续模型 →</RouterLink>
+        </section>
+        <section v-if="view === 'simulation' && selected.domain === 'newow'">
           <h2>该版本的模拟账户</h2>
           <p>暂无可归属到此版本的独立模拟账户。历史研究与其他版本的模拟结果分开记录。</p>
           <RouterLink :to="locationFor('detail', selected, 'performance')">查看历史表现 →</RouterLink>
         </section>
         <section v-if="view === 'summary' || view === 'diagram'">
           <template v-if="view === 'summary'">
-            <h2>{{ selected.strategy_id === 'htdy_60m' ? '本地模拟 · 4 个品种' : selected.domain === 'newow' ? '观察方式' : '历史回测' }}</h2>
+            <h2>{{ selected.strategy_id === 'htdy_60m' ? '本地模拟 · 4 个品种' : selected.domain === 'newow' ? '观察方式' : '本地模拟 · 共享资金' }}</h2>
             <p v-if="selected.strategy_id === 'htdy_60m'">菜籽油、花生、尿素、苯乙烯。原版图形会重绘，图解只使用留存的 Paper 记录。</p>
             <p v-else>{{ guide.scope }} · {{ guide.time }}</p>
           </template>
@@ -468,8 +510,8 @@ function latestAction(value?: StrategyProjection) {
               <span v-if="view === 'summary' && selected.lifecycle === 'RESEARCH'">{{ lifecycle }}</span>
               <RouterLink v-if="selectedChart && frequency" :to="selectedChart">查看 {{ (selected.domain === 'htdy' ? htdyProduct : product).toUpperCase() }} · {{ frequency }} 主图</RouterLink>
               <template v-if="selected.domain === 'subing'">
-                <RouterLink :to="locationFor('detail', selected, 'logic')">查看原版规则</RouterLink>
-                <RouterLink :to="locationFor('detail', selected, 'performance')">查看分品种回测</RouterLink>
+                <RouterLink :to="locationFor('detail', selected, 'logic')">查看共享账户规则</RouterLink>
+                <RouterLink :to="locationFor('detail', selected, 'simulation')">查看共享 Paper →</RouterLink>
               </template>
               <RouterLink v-else-if="selected.strategy_id === 'htdy_60m'" :to="locationFor('detail', selected, 'simulation')">查看四品种账户 →</RouterLink>
               <RouterLink v-else-if="selected.domain !== 'newow' || selectedChart" :to="{ name: 'backtests', query: backtestQuery }">查看回测资格与配置</RouterLink>
@@ -501,10 +543,8 @@ function latestAction(value?: StrategyProjection) {
             <p v-else>{{ frequencies.join(' / ') }}</p>
             <p v-if="view === 'logic' && selected.domain === 'newow' && selected.dependencies.length && !observationOnly"><RouterLink :to="locationFor('trades')">查看融合参考交易</RouterLink></p>
             <p v-if="selected.domain === 'htdy'">原始公式有重绘风险。60m 主图仅供回看，模拟决策保留当时首次确认的信号。</p>
-            <template v-if="selected.strategy_id === 'subing_v5' && view === 'scope'">
-              <p>{{ statusOf(evidence) }}</p>
-              <SubingV5Results v-if="evidence?.items" :items="evidence.items" scope-only />
-            </template>
+            <p v-if="selected.domain === 'subing' && view === 'scope'">共享账户覆盖 {{ products.length }} 个品种，按以下顺序分配新增风险。</p>
+            <p v-if="selected.domain === 'subing' && view === 'scope'">{{ products.map(value => value.toUpperCase()).join(' / ') }}</p>
             <p v-if="selected.domain === 'newow' && products.length">当前周期支持 {{ products.length }} 个品种 · {{ products.map(value => value.toUpperCase()).join(' / ') }}</p>
           </section>
 
@@ -527,8 +567,8 @@ function latestAction(value?: StrategyProjection) {
             </template>
             <template v-else>
               <StrategyResearchRecords :key="selected.strategy_id + versionTab" :strategy="selected.strategy_id" :view="versionTab" />
-              <RouterLink v-if="versionTab === 'validation' && selected.strategy_id === 'subing_v5'"
-                :to="locationFor('detail', selected, 'performance')">查阅历史研究及原始 Run 编号</RouterLink>
+              <RouterLink v-if="versionTab === 'validation' && selected.domain === 'subing'"
+                :to="locationFor('detail', selected, 'simulation')">核对持续 Paper 的运行编号和成交</RouterLink>
             </template>
           </section>
 
@@ -546,7 +586,7 @@ function latestAction(value?: StrategyProjection) {
             </ul>
           </section>
 
-          <section v-if="!observationOnly && detail?.capability && selected.lifecycle !== 'RESEARCH' && view === 'runtime'">
+          <section v-if="selected.domain !== 'subing' && !observationOnly && detail?.capability && selected.lifecycle !== 'RESEARCH' && view === 'runtime'">
             <h3>已登记绑定</h3>
             <p>{{ statusOf(bindings) }} <code v-if="bindings?.diagnostic">{{ bindings.diagnostic }}</code></p>
             <p v-if="bindings" class="source">{{ bindings.source }} · {{ at(bindings.source_as_of ?? bindings.read_at) }}</p>
@@ -564,7 +604,7 @@ function latestAction(value?: StrategyProjection) {
             <p>主图按已完成行情复算，原参考交易已停用。成交与收益请核对对应回测记录。</p>
             <RouterLink v-if="selectedChart" :to="selectedChart">查看 {{ product.toUpperCase() }} · {{ frequency }} 策略状态与动作</RouterLink>
           </section>
-          <section v-else-if="detail && (view === 'signals' || view === 'trades' ||
+          <section v-else-if="detail && selected.domain !== 'subing' && (view === 'signals' || view === 'trades' ||
             (view === 'summary' && selected.domain === 'newow') ||
             (view === 'simulation' && selected.domain === 'htdy') ||
             (view === 'performance' && selected.domain !== 'htdy'))">
@@ -589,7 +629,6 @@ function latestAction(value?: StrategyProjection) {
                 </tbody></table>
               </div>
               <p v-else-if="evidence">{{ evidence.presentation_status === 'not_materialized' ? '该窗口缺少归档图表证据' : '当前筛选下无可展示的信号' }}</p>
-              <p v-if="selected.domain === 'subing'" class="source">历史回测结果和 Run 编号见策略表现。</p>
             </template>
             <template v-else-if="view === 'trades' && selected.domain !== 'newow'">
               <p>此策略的结果来源为{{ evidenceTitle }}。<RouterLink :to="locationFor('detail', selected, 'performance')">查看策略表现</RouterLink></p>
@@ -639,10 +678,15 @@ function latestAction(value?: StrategyProjection) {
                 </div>
               </div>
             </template>
-            <SubingV5Results v-else-if="selected.strategy_id === 'subing_v5' && evidence?.items"
-              :items="evidence.items" />
           </section>
       </article>
+      <div v-else-if="selectedId === 'subing_v5'" class="placeholder">
+        <p>苏冰 V5 已归档。独立回测结果保留原始身份，不并入共享 Paper。</p>
+        <div class="strategy-links">
+          <RouterLink :to="{ name: 'statistics-research', query: { view: 'product-matrix', tab: 'subing' } }">查阅历史研究</RouterLink>
+          <RouterLink :to="{ name: 'subing-decision' }">打开苏冰共享 Paper</RouterLink>
+        </div>
+      </div>
       <p v-else class="placeholder">{{ refreshing ? '正在读取策略目录' : selectedId && items.length ? '策略不存在' : '暂无策略可选' }}</p>
     </main>
     <NModal v-model:show="dialogOpen" preset="card" :title="activeDialog?.kind === 'trade' ? '参考交易 · 入退场配对' : '信号快照'" class="strategy-dialog">

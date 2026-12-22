@@ -5,7 +5,8 @@ export interface PaperSimulation {
     today: number | null; yesterday: number | null; mark: string | null;
     floating: string | null; valuation_at: string | null }[]
   intents: { contract: string; kind: string | null; side: string | null; at: string | null; cancel_requested: boolean | null }[]
-  fills: { contract: string; fill_id: string; decision_id: string | null; fill_at: string; action: string;
+  fills: { contract: string; fill_id: string; decision_id: string | null; trading_day: string | null; fill_at: string; action: string;
+    decision_at?: string | null; reasons?: string[] | null
     side: string; order_side: string; price: string; quantity: number; fee: string | null }[]
   daily_equity: DailyEquity[]
   risk_records: { at: string | null; contract: string | null; reason: string }[]
@@ -28,8 +29,8 @@ export interface SubingPortfolioStatus {
   run_id: string | null
   status: string
   sequence?: number | null
-  worker_at?: string
-  missing_observations?: [at: string, product: string, frequency: string][]
+  worker_at?: string | null
+  missing_observations?: { product: string; contract?: string; frequency: string; first_missing_at: string; count: number }[]
   worker_code?: string | null
   observed_at?: string | null
   trading_day?: string | null
@@ -40,7 +41,9 @@ export interface SubingPortfolioStatus {
     equity?: string | null
     cash?: string
     margin?: string | null
-    policy?: { version?: string; products?: string[]; initial_cash?: string }
+    daily?: Record<string, { day_start?: string; equity?: string; margin?: string; halted?: boolean }>
+    policy?: { version?: string; products?: string[]; initial_cash?: string; daily_loss_budget?: string;
+      trade_loss_budget?: string; margin_fraction?: string }
     pending_exit_contracts?: string[]
     valuation_unproven?: string[]
   }
@@ -53,8 +56,11 @@ export async function readSubingPortfolioStatus(signal: AbortSignal, days?: Simu
   const response = await fetch(endpoint, { signal })
   if (!response.ok) throw Error('PORTFOLIO_STATUS_UNAVAILABLE')
   const value: SubingPortfolioStatus = await response.json()
-  if (!value || value.auto_order !== false || typeof value.status !== 'string'
-    || (value.run_id !== null && !value.run_id) || !value.account
+  if (!value || value.auto_order !== false || typeof value.status !== 'string' || value.status === 'HISTORICAL_RESULT'
+    || (value.run_id !== null && (typeof value.run_id !== 'string' || !value.run_id.trim())) || !value.account
+    || (value.simulation && (!value.run_id || !Array.isArray(value.simulation.positions)
+      || !Array.isArray(value.simulation.intents) || !Array.isArray(value.simulation.fills)
+      || !Array.isArray(value.simulation.risk_records) || !Array.isArray(value.simulation.daily_equity)))
     || !Array.isArray(value.products) || value.products.some(product => !product || typeof product.product !== 'string'
       || typeof product.enabled !== 'boolean' || !Array.isArray(product.accounts)
       || product.accounts.some(account => !account || typeof account.contract !== 'string' || !Array.isArray(account.open_layers)

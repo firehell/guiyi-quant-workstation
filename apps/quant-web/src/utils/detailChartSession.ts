@@ -105,6 +105,8 @@ export function createDetailChartSession(dependencies: {
 
   function rememberCursor(event: MouseEventParams<Time>) {
     if (restoringCursor || hiddenPrices.has('candles')) return
+    // A scale change can reproject the old pixel after the pointer has left for a view tab.
+    if (!event.sourceEvent && !surface?.matches?.(':hover')) return
     if (event.time === undefined || !event.point || event.paneIndex !== 0) return
     const price = prices.get('candles')?.coordinateToPrice(event.point.y)
     cursor = price == null ? null : { time: event.time, price }

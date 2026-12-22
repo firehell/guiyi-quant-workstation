@@ -1,18 +1,28 @@
-export const workstationUiVersion = 'workstation-ui/v0.2.9'
+export const workstationUiVersion = 'workstation-ui/v0.2.10'
 
 export const workstationPages = [
-  { name: 'market-chart', title: '我的看盘', group: '工作台', icon: 'chart' },
-  { name: 'operations', title: '运行总览', group: '工作台', icon: 'pulse' },
-  { name: 'strategies', title: '策略中心', group: '量化运行', icon: 'layers' },
-  { name: 'simulations', title: '模拟交易', group: '量化运行', icon: 'wallet' },
-  { name: 'backtests', title: '回测中心', group: '研究分析', icon: 'history' },
-  { name: 'research', title: '研究中心', group: '研究分析', icon: 'flask' },
-  { name: 'trade-journal', title: '交易复盘', group: '研究分析', icon: 'book' },
-  { name: 'system', title: '数据与系统', group: '基础设施', icon: 'server' },
+  { name: 'market-chart', title: '看盘', icon: 'chart' },
+  { name: 'simulations', title: '交易', icon: 'wallet' },
+  { name: 'trade-journal', title: '复盘', icon: 'book' },
+  { name: 'research', title: '研究', icon: 'flask' },
 ] as const
 
-export function workstationSection(name: unknown) {
+export function htdyPaperLink(view?: string) {
+  return { name: 'simulations', query: { source: 'htdy-paper', account: 'FOUR644', view } }
+}
+
+export function workstationSection(name: unknown, mode?: unknown, source?: unknown) {
   if (name === 'market') return 'market-chart'
-  if (name === 'statistics-research' || name === 'subing-decision' || name === 'new-subing-research') return 'research'
+  if (name === 'statistics-research' || name === 'strategies' || name === 'backtests') return 'research'
+  if (name === 'simulations' && source === 'option-paper') return 'research'
+  if (name === 'subing-decision') return mode === 'history' ? 'research' : 'simulations'
+  if (name === 'simulation-evidence') return 'simulations'
   return name
+}
+
+export function researchSection(name: unknown, view?: unknown) {
+  if (name === 'strategies') return 'library'
+  if (name === 'simulations' || view === 'oos') return 'validation'
+  if (name !== 'backtests' || view === 'archive') return 'archives'
+  return view === 'experiments' || view === 'validation' || view === 'rollover' ? 'validation' : 'backtests'
 }

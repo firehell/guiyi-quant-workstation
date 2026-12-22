@@ -220,6 +220,7 @@ export interface HtdyPaperAccount extends PaperCosts {
   observed_at: string
   last_command_at: string | null
   capital: string
+  day_net?: string | null
   partial_day: boolean
   execution_transition_day: boolean
   valuation: 'INITIAL' | 'MINUTE' | 'SETTLEMENT' | 'LEDGER' | 'MISSING'
@@ -233,6 +234,7 @@ export interface HtdyPaperAccount extends PaperCosts {
   closed: number
   fills: Array<PaperCosts & {
     sequence: number; trading_day: string; contract: string; signed_quantity: number
+    signal?: string | null; role?: string | null
     effect: 'open' | 'close_today' | 'close'; price: string; fee: string; fill_at: string; known_at: string
   }>
   next_before: number | null

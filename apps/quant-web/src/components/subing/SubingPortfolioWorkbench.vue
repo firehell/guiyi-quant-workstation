@@ -1,29 +1,27 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { readSubingPortfolioStatus, type SubingPortfolioStatus } from '@/api/subingPortfolio'
+import SubingAccountRecords from './SubingAccountRecords.vue'
 import SubingTradeComparison from './SubingTradeComparison.vue'
 import SubingReplayChart from './SubingReplayChart.vue'
-import { label } from './labels'
+import { label, portfolioStates as states } from './labels'
 import { isRetiredProduct } from '@/utils/retiredProducts'
+import { isJournalDay } from '@/utils/journalRoutes'
+import { formatBeijingInstant, formatMarketPercent } from '@/utils/marketDisplay'
+import { color, money, subingCurrent, subingReview, type AccountView } from '@/pages/workstation/paperSnapshot'
 
-const props = defineProps<{ mode: 'status' | 'history' }>()
+const props = defineProps<{ mode: 'status' | 'history'; view?: AccountView }>()
+defineEmits<{ mode: [next: 'status' | 'history'] }>()
 const names: Record<string, string> = {
   jm: '焦煤', lc: '碳酸锂', rb: '螺纹钢', sa: '纯碱', fg: '玻璃', ma: '甲醇',
   ec: '集运欧线', v: 'PVC', pr: '瓶片', ta: 'PTA', ur: '尿素', sh: '烧碱',
   sc: '原油', cj: '红枣', oi: '菜油', i: '铁矿石',
 }
-const states: Record<string, string> = {
-  NOT_STARTED: '组合尚未启动', NOT_REGISTERED: '暂无已登记组合回放',
-  STALE_OR_STOPPED: '已停止或状态过期', INTERRUPTED: '观察中断',
-  RUNNING: '运行中', SESSION_COMPLETE: '本交易日已处理完毕', SESSION_CLOSED: '休市等待',
-  WARMING_UP: '正在准备模型', WAITING_MARKET_METADATA: '等待交易日历或主力合约',
-  WAITING_OBSERVATIONS: '等待完整行情原件', WAITING_EXECUTION_FACTS: '等待当日执行事实',
-  BLOCKED: '启动或运行受阻',
-  SCOPE_HANDOFF_PENDING: '等待范围交接',
-  HISTORICAL_RESULT: '历史回放 · 窗口结果', OPEN: '持仓', PENDING: '待执行', COMPLETED: '空仓',
-}
 type Row = Record<string, any>
 type ProductRow = Row & { code: string; name: string; accounts?: Row[] }
-const snapshot = ref<Row | null>(null)
+const snapshot = shallowRef<Row | null>(null)
+const status = computed(() => props.mode === 'status' ? snapshot.value as SubingPortfolioStatus | null : null)
+const projection = computed(() => props.mode === 'status' && (props.view === 'positions' || props.view === 'fills'))
 const selected = ref('jm')
 const loading = ref(false)
 const error = ref(false)
@@ -45,20 +43,34 @@ const current = computed(() => rows.value.find(row => row.code === selected.valu
 const accounts = computed<Row[]>(() => current.value?.accounts ?? [])
 const account = computed(() => accounts.value[0])
 const combined = computed(() => snapshot.value?.account)
-const dayNet = computed(() => snapshot.value?.day_net)
-const pending = computed(() => snapshot.value?.products?.flatMap((row: Row) => row.accounts)
-  .filter((row: Row) => row.pending).length)
-const holds = computed(() => snapshot.value?.products?.flatMap((row: Row) => row.accounts)
-  .filter((row: Row) => row.summary?.open_quantity > 0).length)
+const valued = computed(() => !!snapshot.value?.run_id && !combined.value?.valuation_unproven?.length
+  && money(combined.value?.equity) !== '—')
+const dayNet = computed(() => valued.value && isJournalDay(snapshot.value?.trading_day) ? snapshot.value?.day_net : null)
+const contracts = computed<Row[]>(() => snapshot.value?.products?.flatMap((row: Row) => row.accounts) ?? [])
+const pending = computed(() => projection.value ? status.value?.simulation?.intents.length
+  : contracts.value.filter(row => row.pending).length)
+const holds = computed(() => projection.value ? status.value?.simulation?.positions.length
+  : contracts.value.filter(row => row.summary?.open_quantity > 0).length)
+const active = computed(() => contracts.value.filter(row => row.pending || row.summary?.open_quantity > 0
+  || combined.value?.pending_exit_contracts?.includes(row.contract)))
 const decision = computed(() => account.value?.latest_decision ?? account.value?.decisions_with_actions?.at(-1))
-const records = computed(() => {
+function fillReview(fill: Row, contract: string) {
+  if (status.value && !error.value) return subingReview(status.value, fill, contract)
+}
+const recent = computed(() => contracts.value.flatMap(row => (row.fills ?? []).map((fill: Row) => ({
+  fill, review: fillReview(fill, row.contract),
+}))).sort((a, b) => Date.parse(b.fill.fill_at) - Date.parse(a.fill.fill_at)).slice(0, 5))
+type PortfolioRecord = { at: string; action: string; detail: string; review?: ReturnType<typeof fillReview> }
+const records = computed<PortfolioRecord[]>(() => {
   if (tab.value === 'ledger') {
     return Object.entries(combined.value?.daily ?? {}).reverse()
-      .map(([day, row]) => ({ at: day, action: '组合账目', detail: `权益 ${money((row as Row).equity)}` }))
+      .map(([day, row]) => ({ at: day, action: '组合账目', detail: day === snapshot.value?.trading_day && !valued.value
+        ? '估值待核验' : `权益 ${money((row as Row).equity)}` }))
   }
   return accounts.value.flatMap(row => {
     if (tab.value === 'fills') return (row.fills ?? []).map((f: Row) => ({
       at: f.fill_at, action: label(f.action), detail: `${row.contract} · ${money(f.price)} · 费用 ${money(f.fee)}`,
+      review: fillReview(f, row.contract),
     }))
     if (tab.value === 'positions') return [
       ...(row.open_layers ?? []).map((l: Row) => ({
@@ -73,9 +85,7 @@ const records = computed(() => {
     }))
   }).sort((a, b) => String(b.at).localeCompare(String(a.at)))
 })
-const money = (value: unknown) => value == null ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 })
-const stamp = (value?: string) => value ? value.length === 10 ? value :
-  new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '—'
+const stamp = (value?: string | null) => isJournalDay(value) ? value : formatBeijingInstant(value, true)
 const chart = computed(() => snapshot.value?.charts?.[selected.value] ?? [])
 function rowStatus(row: Row) {
   const position = row.accounts?.find((entry: Row) => entry.summary?.open_quantity > 0)
@@ -89,7 +99,7 @@ const tabs = [['decisions', '决策历史'], ['fills', '模型成交'], ['positi
 
 let refresh: (index?: number) => void
 const playing = ref(false)
-watch(() => props.mode, (mode, _, onCleanup) => {
+watch([() => props.mode, projection], ([mode, projected], _, onCleanup) => {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   snapshot.value = null
@@ -98,15 +108,23 @@ watch(() => props.mode, (mode, _, onCleanup) => {
     clearTimeout(timer)
     loading.value = true
     try {
-      const response = await fetch(`/api/v1/subing-portfolio/${mode}${index == null ? '' : `?index=${index}`}`, { signal: controller.signal })
-      if (!response.ok) throw new Error('portfolio request failed')
-      const result = await response.json()
+      let result: Row
+      if (mode === 'status') {
+        result = await readSubingPortfolioStatus(AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]), projected ? 20 : undefined)
+      } else {
+        const response = await fetch(`/api/v1/subing-portfolio/history${index == null ? '' : `?index=${index}`}`, { signal: controller.signal })
+        if (!response.ok) throw Error()
+        result = await response.json()
+      }
       if (!controller.signal.aborted) {
         snapshot.value = result
         error.value = false
       }
     } catch {
-      if (!controller.signal.aborted) error.value = true
+      if (!controller.signal.aborted) {
+        error.value = true
+        if (mode === 'status') snapshot.value = null
+      }
     } finally {
       if (!controller.signal.aborted) {
         loading.value = false
@@ -129,13 +147,32 @@ watch(() => props.mode, (mode, _, onCleanup) => {
 
 <template>
   <div class="portfolio">
-    <header class="heading">
-      <h1>苏冰决策 <small>{{ rows.length }} 品种{{ historical ? '历史回放' : handoffPending ? '共享模型交接' : '共享模型账户' }}</small></h1>
-    <p v-if="mode === 'status'">事实来源 · 苏冰独立 Paper 模型账本</p>
-      <button type="button" :disabled="loading" @click="refresh(snapshot?.index)">刷新</button>
-    </header>
-    <p class="model-context">{{ mode === 'status' ? '持续观察' : '历史回放' }} · 共享资金与风险模型 · 自动下单关闭</p>
-    <p v-if="snapshot?.run_id" class="model-context">{{ historical ? '历史结果' : handoffPending ? '交接前账户' : '持续运行' }}身份：{{ snapshot.run_id }}</p>
+    <section class="sim-context" aria-label="账户来源与快照">
+      <header class="sim-line">
+        <h1 v-if="mode === 'history'">苏冰决策 <small>{{ rows.length }} 品种历史回放</small></h1>
+        <small v-else>苏冰共享 Paper · {{ rows.length }} 品种{{ handoffPending ? '交接中' : '' }}</small>
+        <span class="sim-spacer" />
+        <nav aria-label="苏冰数据模式">
+          <button v-if="mode === 'history'" type="button" @click="$emit('mode', 'status')">持续模型</button>
+          <button type="button" class="sim-link" :aria-pressed="mode === 'history'" @click="$emit('mode', 'history')">历史回放</button>
+        </nav>
+        <button type="button" :disabled="loading" @click="refresh(snapshot?.index)">刷新</button>
+      </header>
+      <dl v-if="status" class="sim-snapshot">
+        <div><dt>交易日</dt><dd>{{ status.trading_day ?? '—' }}</dd></div>
+        <div><dt>账本时点</dt><dd>{{ stamp(status.observed_at) }}</dd></div>
+        <div><dt>最近心跳</dt><dd>{{ stamp(status.worker_at) }}</dd></div>
+        <div><dt>日亏预算</dt><dd>{{ money(combined?.policy?.daily_loss_budget) }}</dd></div>
+      </dl>
+      <details v-if="status" class="paper-context">
+        <summary>风控与账户依据</summary>
+        <p v-if="status.run_id">{{ handoffPending ? '交接前账户' : '持续账户' }}身份 {{ status.run_id }}</p>
+        <p>单笔风险预算 {{ money(combined?.policy?.trade_loss_budget) }} · 保证金上限 {{ formatMarketPercent(combined?.policy?.margin_fraction, 'ratio') }}</p>
+        <p>风险版本 {{ combined?.policy?.version ?? '—' }} · 自动下单关闭</p>
+        <RouterLink v-if="status.run_id && status.sequence" :to="{ name: 'simulation-evidence', query: { source: 'paper', run: status.run_id, seq: String(status.sequence) } }">核对账本证据</RouterLink>
+      </details>
+      <p v-else-if="historical" class="model-context">历史结果身份 {{ snapshot?.run_id }}</p>
+    </section>
     <p v-if="mode === 'status' && snapshot?.predecessor" class="model-context">
       苏冰已封存运行 {{ snapshot.predecessor.run_id }} · {{ stamp(snapshot.predecessor.observed_at) }}
       · 组合权益 {{ money(snapshot.predecessor.equity) }} · 封存段净损益 {{ money(snapshot.predecessor.net) }}
@@ -145,13 +182,18 @@ watch(() => props.mode, (mode, _, onCleanup) => {
     </p>
     <p v-if="error" class="notice" role="alert">读取失败。{{ snapshot ? '正在显示最后一次读取的快照。' : '暂无可用快照。' }}</p>
     <SubingTradeComparison v-if="mode === 'history'" />
-    <section class="panel overview" aria-label="共享账户摘要">
-      <div>组合权益<strong>{{ money(combined?.equity) }}</strong></div>
-      <div>日内净损益<strong>{{ money(dayNet) }}</strong></div>
-      <div>保证金 / 日亏预算<strong>{{ money(combined?.margin) }} / {{ money(combined?.policy?.daily_loss_budget) }}</strong></div>
-      <div>持仓品种 / 未决动作<strong>{{ combined?.policy ? holds : '—' }} / {{ combined?.policy ? pending : '—' }}</strong></div>
-      <div>{{ states[snapshot?.status] ?? (loading ? '读取中' : '运行状态') }}<strong>{{ stamp(snapshot?.observed_at ?? snapshot?.worker_at) }}</strong></div>
-    </section>
+    <p v-if="status?.run_id && !subingCurrent(status)" class="sim-warning" role="status">
+      {{ handoffPending ? '范围交接未完成，仅展示交接前账户快照。' : '运行状态需核对，仅展示最近的账本快照。' }}
+    </p>
+    <dl class="sim-metrics" aria-label="共享账户摘要">
+      <div><dt>账户权益</dt><dd>{{ money(valued ? combined?.equity : null) }}</dd></div>
+      <div><dt>日内净损益</dt><dd :class="color(dayNet)">{{ money(dayNet) }}</dd></div>
+      <div><dt>保证金占用</dt><dd>{{ money(valued ? combined?.margin : null) }}</dd></div>
+      <div><dt>持仓合约 / 未决动作</dt><dd>{{ combined?.policy ? holds ?? '—' : '—' }} / {{ combined?.policy ? pending ?? '—' : '—' }}</dd></div>
+      <div><dt>{{ mode === 'history' ? '回放状态' : '运行状态' }}</dt>
+        <dd class="status-label">{{ status?.status === 'RUNNING' && !subingCurrent(status) ? '待核验' : states[snapshot?.status] ?? (loading ? '读取中' : '待核验') }}</dd>
+      </div>
+    </dl>
     <p v-if="snapshot?.worker_code" class="notice" role="status">{{ snapshot.worker_code }}</p>
     <ul v-if="snapshot?.missing_observations?.length" aria-label="缺失观察">
       <li v-for="gap in snapshot.missing_observations" :key="gap.product + gap.frequency">
@@ -168,6 +210,36 @@ watch(() => props.mode, (mode, _, onCleanup) => {
       <input type="range" aria-label="回放时刻" min="0" :max="snapshot.length - 1" :value="snapshot.index" :disabled="loading" @change="playing = false; refresh(Number(($event.target as HTMLInputElement).value))">
       <span>{{ stamp(snapshot.observed_at) }}</span>
     </div>
+    <SubingAccountRecords v-if="status && view && view !== 'overview'" :data="status" :view="view" />
+    <div v-if="status?.run_id && !view" class="paper-grid">
+      <section class="sim-panel">
+        <div class="sim-panel-head">
+          <h2>持仓与未决动作</h2>
+          <RouterLink :to="{ query: { view: 'positions' } }">持仓明细与风控</RouterLink>
+        </div>
+        <p v-if="!active.length">{{ status.products.length ? '账本快照无持仓与未决动作。' : '持仓与未决动作待核验。' }}</p>
+        <p v-for="item in active" :key="item.contract">
+          {{ item.contract }}
+          <template v-if="item.summary.open_quantity"> · {{ label(item.open_layers[0]?.side) }} {{ item.summary.open_quantity }} 手</template>
+          <template v-if="item.pending"> · 待处理 {{ label(item.pending.kind) }}</template>
+          <template v-if="combined?.pending_exit_contracts?.includes(item.contract)"> · 待退出</template>
+        </p>
+      </section>
+      <section class="sim-panel" aria-label="苏冰最近成交">
+        <div class="sim-panel-head">
+          <h2>最近成交</h2>
+          <RouterLink :to="{ query: { view: 'fills' } }">成交明细</RouterLink>
+        </div>
+        <p v-if="!recent.length">{{ status.products.length ? '账本暂无模拟成交。' : '成交待核验。' }}</p>
+        <p v-for="{ fill, review } in recent" :key="fill.fill_id" class="sim-line">
+          <span>{{ fill.trading_day }} · {{ fill.contract }} · {{ label(fill.action) }} · {{ fill.price }}</span>
+          <RouterLink v-if="review" :to="review">逐笔复盘</RouterLink>
+          <small v-else>身份待核验</small>
+        </p>
+      </section>
+    </div>
+    <details v-if="!view" class="decision-panel" :open="mode === 'history'">
+      <summary>按品种查看决策、行情与交易记录</summary>
     <div class="workspace">
       <aside class="panel products" aria-label="品种列表">
         <h2>品种 <small>{{ rows.length }} 个</small></h2>
@@ -205,29 +277,35 @@ watch(() => props.mode, (mode, _, onCleanup) => {
           </nav>
           <table v-if="records.length">
             <thead><tr><th>时间</th><th>动作</th><th>说明</th></tr></thead>
-            <tbody><tr v-for="(record, index) in records.slice(0, 100)" :key="index"><td>{{ stamp(record.at) }}</td><td>{{ record.action }}</td><td>{{ record.detail }}</td></tr></tbody>
+            <tbody>
+              <tr v-for="(record, index) in records.slice(0, 100)" :key="index">
+                <td>{{ stamp(record.at) }}</td><td>{{ record.action }}</td>
+                <td>{{ record.detail }} <RouterLink v-if="record.review" :to="record.review">逐笔复盘</RouterLink></td>
+              </tr>
+            </tbody>
           </table>
           <p v-else>暂无记录。</p>
         </section>
       </div>
     </div>
+    </details>
   </div>
 </template>
 
 <style scoped>
-.portfolio { padding-top: 12px; }
-.heading, .decision, .playback, nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
-.heading h1 { margin: 0 auto 0 0; font-size: 24px; }
+.decision, .playback, nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.sim-metrics .status-label { font: 600 16px/1.5 var(--gy-font-sans); }
+.paper-grid .sim-panel { margin-bottom: 0; }
+.decision-panel { border-top: 1px solid var(--gy-border); padding-top: 12px; }
+.decision-panel > summary { font-size: 14px; }
 .panel { padding: 14px; margin: 12px 0; border: 1px solid var(--gy-border); border-radius: 8px; background: var(--gy-bg-panel); }
-.overview { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
-.overview strong { display: block; margin-top: 6px; font-size: 16px; }
 .workspace { display: grid; grid-template-columns: minmax(175px, 218px) minmax(0, 1fr); gap: 12px; align-items: start; }
 .products { display: grid; gap: 4px; }
 button { border: 1px solid var(--gy-border); border-radius: 6px; background: var(--gy-bg-panel); padding: 6px 10px; color: inherit; cursor: pointer; }
 button[aria-pressed=true] { border-color: var(--gy-border-focus); background: var(--gy-detail-accent-soft); color: var(--gy-link); }
 .products button { display: grid; grid-template-columns: 1fr 28px 50px; gap: 4px; text-align: left; align-items: center; }
 .model-context { color: var(--gy-text-secondary); font-size: 12px; overflow-wrap: anywhere; }
-small, details, .chart-empty { color: var(--gy-text-secondary); font-size: 12px; }
+small, .panel details, .chart-empty { color: var(--gy-text-secondary); font-size: 12px; }
 h2 { margin: 0 0 8px; font-size: 16px; }
 .decision h2 { margin: 0; }
 details { margin-top: 8px; }
@@ -239,7 +317,6 @@ table { width: 100%; border-collapse: collapse; margin-top: 8px; text-align: lef
 td, th { padding: 8px; border-bottom: 1px solid var(--gy-border); }
 @media (max-width: 780px) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
-  .overview { grid-template-columns: repeat(2, 1fr); }
   .products { grid-template-columns: repeat(auto-fit, minmax(144px, 1fr)); }
   .products h2 { grid-column: 1 / -1; }
 }

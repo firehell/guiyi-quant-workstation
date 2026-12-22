@@ -92,7 +92,7 @@ async function loadPage(initialSector = '') {
       return { push(value) { globalThis.__marketHomeRoutePushes.push(value) } }
     }
   `)
-  const apiModule = moduleUrl('export function normalizeMarketProductDirectory(value){return value};export async function getMarketProductDirectory() {}\nexport async function getMarketHomeOverview() {}\nexport async function getCurrentAlertEvents() {}\nexport async function getRuntimeHealth() {}')
+  const apiModule = moduleUrl('export function normalizeMarketProductDirectory(value){return value};export async function getMarketProductDirectory() {}\nexport async function getMarketHomeOverview() {}\nexport async function getCurrentAlertEvents() {}\nexport function useShellHealth() {return {refresh:async()=>{}}}')
   const homeModule = moduleUrl(`
     import { ref } from '${vueUrl}'
     function resource(data = null) {
@@ -133,7 +133,7 @@ async function loadPage(initialSector = '') {
     ))
     .replace(/from ['"]@\/api\/homeSnapshotCache['"]/g, `from '${moduleUrl("export const homeCacheNamespace='test';export const homeSnapshotCache=null")}'`)
     .replace(/from ['"]@\/utils\/marketHomeTypes['"]/g, `from '${new URL('../src/utils/marketHomeTypes.ts', import.meta.url).href}'`)
-    .replace(/from ['"]@\/api\/(?:market|runtime)['"]/g, `from '${apiModule}'`)
+    .replace(/from ['"]@\/(?:api\/market|composables\/useShellHealth)['"]/g, `from '${apiModule}'`)
     .replace(/from ['"]@\/api\/newowMessages['"]/g, `from '${new URL('../src/api/newowMessages.ts', import.meta.url).href}'`)
     .replace(/from ['"]@\/composables\/useMarketHomeResearch['"]/g, `from '${moduleUrl("import {ref} from '" + vueUrl + "';export function useMarketHomeResearch(){return {reads:ref(new Map()),scanReads:ref(new Map()),running:ref(false),status:ref(''),owners:ref(new Map()),stale:ref(false),scanStale:ref(false),restore(){},run(){},invalidate(){},cancel(){},clearStatus(){}}}")}'`)
     .replace(/from ['"]@\/composables\/useMarketHome['"]/g, `from '${homeModule}'`)

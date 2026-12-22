@@ -3,6 +3,13 @@ import { expect, test } from '@playwright/test'
 test('plan revision, four-fill case, week review and no-trade day survive reload', async ({ page, baseURL }) => {
   test.skip(process.env.GUIYI_TRADE_JOURNAL_E2E !== '1', 'Requires the isolated trade journal API and test database.')
   expect(baseURL).toBe('http://127.0.0.1:5191')
+  await page.route('**/api/**', route => {
+    const request = route.request()
+    const { origin, pathname } = new URL(request.url())
+    if (origin !== baseURL || !['GET', 'PUT'].includes(request.method()) ||
+      (request.method() === 'PUT' && !pathname.startsWith('/api/v1/trade-journal/'))) return route.abort()
+    return route.continue()
+  })
   const title = '回抽案例 ' + Date.now()
   const consoleErrors = []
   const replayCuts = []
@@ -19,9 +26,20 @@ test('plan revision, four-fill case, week review and no-trade day survive reload
     await route.fulfill({ json: { request: Object.fromEntries(query), bars } })
   })
   page.on('pageerror', error => consoleErrors.push(error.message))
-  await page.goto('/trade-journal?day=2026-11-30')
+  const account = process.env.GUIYI_TRADE_JOURNAL_TEST_ACCOUNT ?? 'journal-e2e'
+  const journalRead = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/v1/trade-journal' && response.request().method() === 'GET')
+  await page.goto('/trade-journal?' + new URLSearchParams({ day: '2026-11-30', source: 'SIMNOW', scope: account }))
   await expect(page.getByRole('heading', { name: '交易复盘', exact: true })).toBeVisible()
-  await expect(page.getByText('v0.2.4', { exact: true })).toBeVisible()
+  const response = await journalRead
+  expect(response.ok()).toBe(true)
+  const query = new URL(response.url()).searchParams
+  expect(query.get('source')).toBe('SIMNOW')
+  expect(query.get('scope')).toBe(account)
+  const { component_version } = await response.json()
+  expect(component_version).toMatch(/^\d+\.\d+\.\d+$/)
+  await expect(page.getByText('v' + component_version, { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '交易案例', exact: true }).click()
   await page.getByRole('button', { name: '交易计划', exact: true }).click()
   await page.getByRole('button', { name: '新建计划', exact: true }).click()
   await page.getByLabel('计划标题').fill(title + '计划')
@@ -46,7 +64,7 @@ test('plan revision, four-fill case, week review and no-trade day survive reload
   await expect(page.getByText('时间线已更新')).toBeVisible()
 
   await page.getByRole('button', { name: '查询证据' }).click()
-  await page.getByRole('button', { name: process.env.GUIYI_TRADE_JOURNAL_TEST_ACCOUNT ?? 'journal-e2e', exact: true }).click()
+  await page.getByRole('button', { name: account, exact: true }).click()
   // Source fixtures belong to the dedicated test account on the isolated PostgreSQL instance.
   for (const id of ['journal-open', 'journal-add', 'journal-reduce', 'journal-close']) {
     await page.getByRole('checkbox', { name: new RegExp(id) }).check()
@@ -79,6 +97,9 @@ test('plan revision, four-fill case, week review and no-trade day survive reload
   await page.getByLabel('下次可执行的改进').fill('等待回抽确认')
   await page.getByRole('button', { name: '保存案例复盘' }).click()
   await expect(page.getByText('案例复盘已保存')).toBeVisible()
+  const incomplete = await page.request.get('/api/v1/trade-journal/unreviewed?source=SIMNOW&day=2026-11-30')
+  expect(incomplete.ok()).toBe(true)
+  expect((await incomplete.json()).items).toContainEqual(expect.objectContaining({ title, reviewed: false, closed: true }))
   await page.getByRole('link', { name: '摘录到经验库' }).click()
   await page.getByLabel('标题', { exact: true }).fill(title + '复盘经验')
   await page.getByLabel('复盘经验').fill('等到回抽确认再进场')
@@ -105,7 +126,7 @@ test('plan revision, four-fill case, week review and no-trade day survive reload
   await page.getByLabel('标签', { exact: true }).fill('提前入场')
   await page.getByRole('button', { name: '筛选', exact: true }).click()
   await expect(page.getByRole('link', { name: title, exact: true })).toBeVisible()
-  await page.getByRole('button', { name: '日周复盘', exact: true }).click()
+  await page.getByRole('button', { name: '复盘总结', exact: true }).click()
   await page.getByRole('checkbox', { name: title, exact: true }).check()
   await page.getByLabel('执行偏差与反复问题').fill('复盘提前入场')
   await page.getByRole('button', { name: '保存周复盘' }).click()
@@ -124,6 +145,15 @@ test('plan revision, four-fill case, week review and no-trade day survive reload
   await expect(page.getByText('周期复盘已保存')).toBeVisible()
   await page.reload()
   await expect(page.getByLabel('错过的机会')).toHaveValue('观察但无成交')
+  const assigned = new URLSearchParams({
+    tab: 'cases', caseMode: 'fills', day: '2026-11-30', fillSource: 'SIMNOW',
+    fillScope: account, fillId: '2026-11-30:SHFE:journal-open',
+  })
+  await page.goto('/trade-journal?' + assigned)
+  await expect(page.getByRole('button', { name: '建案例并归案' })).toHaveCount(0)
+  await page.getByRole('link', { name: '查看归档案例' }).click()
+  await expect(page.getByText(title, { exact: true })).toBeVisible()
+  expect(new URL(page.url()).pathname).toBe(new URL(casePath).pathname)
   expect(consoleErrors).toEqual([])
 })
 

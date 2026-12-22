@@ -143,7 +143,7 @@ defineExpose({ selectSymbol: chooseSymbol })
           :class="{ 'is-active': identity.view === 'newow' }" @click="chooseNewowReference">{{ afterMarket || marketFoundation ? '牛哇' : '牛哇参考' }}</button>
       </div>
       <div class="detail-view-nav__display"><slot name="display-controls" />
-        <button v-if="identity.view !== 'newow' || afterMarket" class="detail-view-nav__tool" type="button" :disabled="minuteView || !singleChart" aria-haspopup="dialog" :aria-expanded="settingsOpen" @click="emit('settings')"><MarketDetailIcon name="settings" :size="16" />设置</button>
+        <button v-if="identity.view === 'newow' && afterMarket" class="detail-view-nav__tool" type="button" :disabled="minuteView || !singleChart" aria-haspopup="dialog" :aria-expanded="settingsOpen" @click="emit('settings')"><MarketDetailIcon name="settings" :size="16" />标注设置</button>
       </div>
     </div>
     <div v-if="identity.view === 'newow'" class="detail-view-nav__strategy-row" :class="{ 'is-disabled': minuteView }">

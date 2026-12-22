@@ -93,22 +93,6 @@
 
 .backtest-center .bt-extension { padding: 10px; margin: 10px 0; border: 1px solid var(--gy-border); border-radius: 7px; }
 
-.backtest-center .bt-main-navigation {
-  border: 0;
-  border-bottom: 1px solid var(--gy-border);
-  border-radius: 0;
-  padding: 0;
-  background: none;
-}
-.backtest-center .bt-main-navigation a {
-  min-height: 40px;
-  border: 0;
-  border-radius: 0;
-  border-bottom: 2px solid transparent;
-}
-.backtest-center .bt-main-navigation a[aria-current="page"] {
-  border-bottom-color: var(--gy-accent);
-}
 .backtest-center .bt-button:disabled {
   background: var(--gy-bg-app);
   border-color: var(--gy-border-strong);

@@ -13,14 +13,18 @@ Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, ma
 Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=8000)]
 Tag = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 Identity = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
+EvidenceIdentity = Annotated[str, StringConstraints(pattern=r"^\S(?:.*\S)?$", max_length=256)]
 Direction = Literal["LONG", "SHORT"]
 Period = Literal["day", "week", "month"]
-Source = Literal["SIMNOW", "SUBING_PAPER", "TQKQ_HISTORY", "NEWOW_REFERENCE", "RQALPHA_BACKTEST"]
+PaperSource = Literal["SUBING_PAPER", "HTDY_LOCAL_PAPER"]
+InboxSource = Literal[PaperSource, "SIMNOW"]
+Source = Literal[InboxSource, "TQKQ_HISTORY", "NEWOW_REFERENCE", "RQALPHA_BACKTEST"]
 Dimension = Literal["market", "entry", "management", "exit", "execution"]
 Rating = Literal["MET", "PARTLY_MET", "MISSED", "UNASSESSED", "NOT_APPLICABLE"]
 DIMENSIONS = ("market", "entry", "management", "exit", "execution")
 OPENING_ACTIONS = frozenset({"OPEN", "ADD"})
-EXECUTION_SOURCES = frozenset({"SIMNOW", "SUBING_PAPER", "TQKQ_HISTORY"})
+PAPER_SOURCES = frozenset({"SUBING_PAPER", "HTDY_LOCAL_PAPER"})
+EXECUTION_SOURCES = PAPER_SOURCES | {"SIMNOW", "TQKQ_HISTORY"}
 
 
 class Input(BaseModel):
@@ -99,8 +103,8 @@ class ManualEvent(Input):
 
 class SourceKey(Input):
     source: Source
-    scope: Identity
-    native_id: Identity
+    scope: EvidenceIdentity
+    native_id: EvidenceIdentity
     trading_day: date
 
 

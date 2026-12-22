@@ -27,7 +27,7 @@ from app.market_data.day_preparation import (
 from app.market_data.market_data_service import MarketDataError
 from app.market_data.session_clock import SHANGHAI, SessionClockError, resolve_session_templates
 from app.models import TradingSession
-from app.services.strategy_center.catalog import RETIRED_STRATEGIES, SUBING_V5
+from app.services.strategy_center.catalog import RETIRED_STRATEGIES, SUBING_PORTFOLIO
 
 from .codec import digest, encode
 from .contracts import REASONS, BacktestSelection, RunConfig
@@ -554,7 +554,7 @@ def prepare_selection(
 
     if selection.strategy_id in RETIRED_STRATEGIES:
         raise SelectionBlocked("STRATEGY_ARCHIVED")
-    if selection.strategy_id == SUBING_V5:
+    if selection.strategy_id == SUBING_PORTFOLIO:
         raise SelectionBlocked(REASONS[selection.strategy_id])
     if (capital_policy == MINIMUM_SIZE_CAPITAL_POLICY
             and not uses_minimum_size(selection.product, selection.strategy_id, selection.signal_frequency)):

@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import type { ForwardProgress } from '@/api/simulationCenter'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
+import { htdyPaperLink } from '@/utils/workstationNavigation'
 
 const props = defineProps<{ progress: ForwardProgress; compact?: boolean }>()
 const emit = defineEmits<{ inspect: [day: string] }>()
@@ -34,14 +35,14 @@ function pct(v?: string | null, delta = false) {
   <section class="sim-panel stages" aria-label="前向验证">
     <div class="sim-panel-head">
       <h2>前向验证 · {{ progress.days }} 个完整交易日</h2>
-      <RouterLink v-if="compact" :to="{ query: { source: 'htdy-paper', account: 'FOUR644', view: 'comparison' } }">查看阶段分析 ↗</RouterLink>
+      <RouterLink v-if="compact" :to="htdyPaperLink('comparison')">查看阶段分析 ↗</RouterLink>
       <strong v-if="next">距第 {{ next.days }} 天还差 {{ next.days - progress.days }} 天</strong>
       <strong v-else>四个节点已到达 · 持续观察</strong>
     </div>
     <p>已对账 {{ progress.paired }}/{{ progress.days }} 天 · 有差异 {{ progress.different }} 天 · 待补 {{ progress.days - progress.paired }} 天 · 另有 {{ progress.excluded }} 天日结未计入</p>
-    <div class="steps">
-      <button v-for="m in milestones" :key="m.days" type="button" :disabled="compact"
-        :aria-pressed="compact ? undefined : active === m.days" @click="selection = m.days">
+    <div v-if="!compact" class="steps">
+      <button v-for="m in milestones" :key="m.days" type="button"
+        :aria-pressed="active === m.days" @click="selection = m.days">
         <strong>{{ m.days }} 天 · {{ m.title }}</strong>
         <progress :value="Math.min(progress.days, m.days)" :max="m.days" :aria-label="m.title" />
         <span>{{ Math.min(progress.days, m.days) }}/{{ m.days }} 天 · {{ progress.days >= m.days ? '已有报告' : next === m ? '进行中' : '待到达' }}</span>
@@ -113,7 +114,6 @@ function pct(v?: string | null, delta = false) {
 .steps { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px; margin: 12px 0 }
 .steps button { display: grid; gap: 8px; height: auto; white-space: normal; text-align: left; padding: 12px; background: var(--gy-bg-canvas); color: inherit; border: 1px solid var(--gy-border); border-radius: var(--gy-radius-md) }
 .steps button[aria-pressed="true"] { border-color: var(--gy-link); background: var(--gy-bg-selected) }
-.steps button:disabled { opacity: 1; cursor: default }
 .steps span, small { font-size: 12px; color: var(--gy-text-secondary) }
 progress { accent-color: var(--gy-link); width: 100%; height: 6px }
 details, .dates, .sim-table { margin: 12px 0 0 }

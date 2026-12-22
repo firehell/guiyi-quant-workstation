@@ -4,10 +4,10 @@ import type { StrategyDefinition } from '@/api/strategyCenter'
 import { guideFor } from './strategyGuide'
 import StrategySketch from './StrategySketch.vue'
 
-const props = defineProps<{ items: StrategyDefinition[]; table: boolean; scope: string; runtime: Record<string, string> }>()
+const props = defineProps<{ items: StrategyDefinition[]; table: boolean; runtime: Record<string, string> }>()
 const sorted = computed(() => props.items.map(item => ({ item, guide: guideFor(item) })))
 const groups = computed(() => [
-  { label: '模拟与研究', mini: false, entries: sorted.value.filter(r => r.item.domain !== 'newow') },
+  { label: '模拟交易', mini: false, entries: sorted.value.filter(r => r.item.domain !== 'newow') },
   { label: '牛哇系列', mini: true, entries: sorted.value.filter(r => r.item.domain === 'newow') },
 ].filter(group => group.entries.length))
 const paths: Record<string, string> = {
@@ -52,13 +52,11 @@ function target(item: StrategyDefinition, section = 'summary') {
             <p v-if="group.mini">{{ guide.idea }}</p>
             <template v-else>
               <dl><dt>周期</dt><dd>{{ guide.time }}</dd>
-                <dt>{{ item.strategy_id === 'htdy_60m' ? '模拟' : '回测' }}</dt>
-                <dd>{{ item.strategy_id === 'subing_v5' && scope ? scope : guide.scope }}</dd>
+                <dt>模拟</dt><dd>{{ guide.scope }}</dd>
               </dl>
               <footer>
                 <span>策略介绍 →</span>
-                <RouterLink v-if="item.strategy_id === 'htdy_60m'" :to="target(item, 'simulation')">模拟表现</RouterLink>
-                <RouterLink v-else :to="target(item, 'performance')">历史表现</RouterLink>
+                <RouterLink :to="target(item, 'simulation')">模拟表现</RouterLink>
               </footer>
             </template>
           </article>

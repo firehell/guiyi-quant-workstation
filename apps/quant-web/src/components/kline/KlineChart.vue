@@ -99,6 +99,7 @@ function latestStudyPoint(
 
 const props = withDefaults(defineProps<{
   chartProfile?: ChartProfileId
+  newowPricePreview?: boolean
   workstationPanes?: WorkstationPane[]
   workstationStyles?: WorkstationStyles
   logPrice?: boolean
@@ -393,11 +394,12 @@ const EMA_INDICATORS: EmaIndicatorId[] = ['ema_10', 'ema_21', 'ema_60']
 const WORKSTATION_MAIN_COLORS = { candleUp: '#f93c37', candleDown: '#35c45f', volumeUp: '#a13131', volumeDown: '#2b8247' }
 const NEWOW_MAIN_COLORS = { candleUp: '#f74244', candleDown: '#38c679', volumeUp: '#a73d48', volumeDown: '#2e855b' }
 
+const useNewowColors = computed(() => !!props.newowMain || props.newowPricePreview)
 function mainChartPalette(theme: ReturnType<typeof resolveChartTheme>) {
-  return props.newowMain ? NEWOW_MAIN_COLORS : useWorkstationMainColors.value ? WORKSTATION_MAIN_COLORS : theme
+  return useNewowColors.value ? NEWOW_MAIN_COLORS : useWorkstationMainColors.value ? WORKSTATION_MAIN_COLORS : theme
 }
 const useWorkstationMainColors = computed(() =>
-  !!props.workstationPanes || props.chartProfile === 'free' || props.chartProfile === 'htdy')
+  props.newowPricePreview || !!props.workstationPanes || props.chartProfile === 'free' || props.chartProfile === 'htdy')
 const MARKER_FACT_LAYERS = ['research_actions', 'reconciliation_execution_markers'] as const
 const REQUIRED_VIEWPORT_STABLE_FRAMES = 3
 const MAX_VIEWPORT_STABILITY_ATTEMPTS = 12
@@ -637,7 +639,7 @@ function renderVolumeBars(): void {
     theme, enabled: props.volumeScoring, allowTiers: !props.loading && !props.error, breaks: props.qualityBreaks,
   })
   const useWorkstationVolumeColors = useWorkstationMainColors.value && (props.subingVolumeTiers || !props.volumeScoring)
-  const palette = props.newowMain ? NEWOW_MAIN_COLORS : WORKSTATION_MAIN_COLORS
+  const palette = useNewowColors.value ? NEWOW_MAIN_COLORS : WORKSTATION_MAIN_COLORS
   const marks = tiers.map(point => ({ time: volumeTime(point.bar), volume: point.bar.volume!, tier: point.tier }))
   try {
     volume.setData(input.map((bar, index) => {

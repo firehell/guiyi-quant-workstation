@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { htdyPaperLink } from '@/utils/workstationNavigation'
 import { shallowRef, watch } from 'vue'
 import { readHtdyPaper } from '@/api/simulationCenter'
 import { formatBeijingInstant, formatDecimalText } from '@/utils/marketDisplay'
@@ -55,7 +56,7 @@ watch(() => props.diagram, (diagram, _, cleanup) => {
       </div>
     </template>
     <footer>在模拟交易中心查看
-      <RouterLink v-for="(name, view) in links" :key="view" :to="{ name: 'simulations', query: { source: 'htdy-paper', account: 'FOUR644', view } }">{{ name }} ↗</RouterLink>
+      <RouterLink v-for="(name, view) in links" :key="view" :to="htdyPaperLink(view)">{{ name }} ↗</RouterLink>
     </footer>
   </section>
 </template>

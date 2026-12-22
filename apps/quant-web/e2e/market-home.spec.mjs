@@ -1,301 +1,687 @@
-import { homeProjection } from './fixtures/home-projection.mjs'
-import { expect, test } from '@playwright/test'
-import { detailBar, detailResearch, mockMarketDetail, installDetailFakeWebSocket } from './market-detail.helpers.mjs'
+import { expect, test as base } from '@playwright/test'
+import { detailBar, detailResearch, installDetailFakeWebSocket, mockMarketDetail } from './market-detail.helpers.mjs'
 import { lightHomeOverview, lightHomeOverviewWithUnavailablePrice } from './fixtures/market-home-light.mjs'
 
-function overview() {
+const market = '/api/v1/market'
+const directory = market + '/product-directory'
+const mapping = market + '/dominants'
+const research = market + '/research/product'
+const spot = market + '/spot-quotes'
+const months = market + '/contract-directory'
+const runtimePath = '/api/runtime/health'
+const accountPath = '/api/v1/subing-portfolio/status'
+const allowed = new Set([runtimePath, directory, mapping, research, spot, months])
+
+// A chart has its own reads. The board must not prefetch messages, alerts, overview,
+// Newow projections, reference cards or capabilities, including on back/refresh.
+const test = base.extend({
+  reads: [async ({ page }, use) => {
+    const reads = [], errors = [], chartTeardown = []
+    let chartOpened = false
+    page.on('framenavigated', frame => {
+      if (frame === page.mainFrame() && new URL(frame.url()).pathname === '/market/chart') chartOpened = true
+    })
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('request', request => {
+      const url = new URL(request.url())
+      if (!url.pathname.startsWith('/api/') || new URL(page.url()).pathname !== '/market') return
+      // Leaving a Newow chart can start then immediately abort the chart's account read.
+      if (chartOpened && request.method() === 'GET' && url.pathname === accountPath) {
+        chartTeardown.push(request)
+        return
+      }
+      reads.push(url)
+      if (request.method() !== 'GET' || !allowed.has(url.pathname)) errors.push(request.method() + ' ' + url.pathname)
+    })
+    await installDetailFakeWebSocket(page)
+    await use(path => reads.filter(url => url.pathname === path))
+    expect(errors).toEqual([])
+    for (const request of chartTeardown) expect(request.failure()?.errorText).toContain('ERR_ABORTED')
+  }, { auto: true }],
+})
+
+function runtime(status = 'ok') {
+  return { status, generated_at: '2026-09-02T01:00:00Z', readonly: true, would_start_services: false, would_enqueue_jobs: false, components: {} }
+}
+
+function product(symbol, product_name, sector, daily_trend, weekly_trend, change) {
   return {
-    status: 'ready', target_as_of: '2026-09-02', data_as_of: '2026-09-02', freshness: 'fresh',
-    active_count: 2, participant_count: 2, stale_count: 0, unavailable_count: 0,
-    summary: { price_up_count: 1, price_down_count: 1, price_flat_count: 0, price_unavailable_count: 0, daily_up_count: 1, daily_down_count: 1, daily_neutral_count: 0, daily_unavailable_count: 0, aligned_up_count: 1, aligned_down_count: 1 },
-    items: [item('ag', '白银', 'precious', 'up', 'up'), item('jm', '焦煤', 'black', 'down', 'down')],
-    sectors: [{ sector: 'precious', active_count: 1, participant_count: 1, median_price_change_1d: '0.01' }, { sector: 'black', active_count: 1, participant_count: 1, median_price_change_1d: '-0.02' }],
+    symbol, product_name, sector, exchange: symbol === 'jm' ? 'DCE' : 'SHFE',
+    actual_contract: symbol.toUpperCase() + '2601', dominant_mapping_date: '2026-09-02', data_as_of: '2026-09-02',
+    close: 100, price_change_1d: change, daily_trend, weekly_trend, reason_codes: [],
+    volume_ratio20: 1.2, oi_change_1d: null,
   }
 }
-function item(symbol, product_name, sector, daily_trend, weekly_trend) {
-  return { symbol, product_name, sector, exchange: 'DCE', actual_contract: `${symbol.toUpperCase()}2601`, dominant_mapping_date: '2026-09-02', data_as_of: '2026-09-02', close: '100', price_change_1d: daily_trend === 'up' ? '0.01' : '-0.01', price_change_5d: null, volume_ratio20: '1.2', oi_change_1d: null, atr14_percentile252: null, daily_trend, weekly_trend, reason_codes: [] }
+function products() {
+  return [product('ag', '白银', 'precious', 'up', 'up', 0.01), product('jm', '焦煤', 'black', 'down', 'down', -0.02)]
 }
-function allTableStatesOverview() {
-  const value = overview()
-  value.items = [
-    item('ag', '白银', 'black', 'up', 'up'),
-    item('jm', '焦煤', 'black', 'down', 'down'),
-    item('au', '黄金', 'black', 'neutral', 'neutral'),
-    item('rb', '螺纹钢', 'black', 'unavailable', 'unavailable'),
-    item('cu', '沪铜', 'black', 'up', 'down'),
+
+function productResearch(item) {
+  const { symbol, actual_contract: contract, data_as_of: day, price_change_1d: change } = item
+  const previous = new Date(Date.parse(day) - 86_400_000).toISOString().slice(0, 10)
+  function bar(date, close) {
+    return { ...detailBar(symbol, 0, close), physical_contract: contract, trading_day: date, bar_end: date + 'T07:00:00Z' }
+  }
+  // The board derives change from two D1 closes. PP's prior close is invalid,
+  // whereas a missing history segment supplies only the recovered day's bar.
+  const recent_daily = [bar(day, Number(item.close))]
+  if (change !== null) recent_daily.unshift(bar(previous, Number(item.close) / (1 + Number(change))))
+  else if (contract === 'PP2609') recent_daily.unshift(bar(previous, 0))
+  return {
+    ...detailResearch(symbol), product_name: item.product_name, exchange: item.exchange, sector: item.sector,
+    series_kind: 'contract', contract, metric_contract: contract, current_dominant: contract,
+    dominant_mapping_date: item.dominant_mapping_date, as_of: day, recent_daily,
+    daily_trend: item.daily_trend, weekly_trend: item.weekly_trend, quality_reasons: item.reason_codes,
+    volume_ratio20: item.volume_ratio20, oi_change_1d: item.oi_change_1d,
+  }
+}
+
+async function mockBoard(page, items = products(), health = runtime()) {
+  const options = items.map(({ symbol, product_name, exchange, sector }) => ({ product: symbol, product_name, exchange, sector }))
+  await mockMarketDetail(page, { products: options })
+  await page.route('**/api/v1/subing-portfolio/status', route =>
+    route.fulfill({ json: { status: 'NOT_STARTED', run_id: null, products: [], account: {}, auto_order: false } }))
+  await page.route(url => url.pathname.startsWith('/api/'), async route => {
+    const { pathname, searchParams: query } = new URL(route.request().url())
+    if (new URL(page.url()).pathname !== '/market' || pathname === accountPath) return route.fallback()
+    if (pathname === directory) return route.fulfill({ json: { items: options } })
+    if (pathname === runtimePath) return route.fulfill({ json: health })
+    if (pathname === mapping) return route.fulfill({ json: {
+      items: items.map(({ actual_contract, dominant_mapping_date }, index) =>
+        ({ ...options[index], actual_contract, dominant_mapping_date })),
+    } })
+    if (pathname === spot) return route.fulfill({ json: { quotes: {} } })
+    const item = items.find(row => row.symbol === query.get('symbol'))
+    if (pathname === months && item) return route.fulfill({ json: {
+      symbol: item.symbol, items: [{ contract: item.actual_contract, frequencies: ['1d'] }],
+    } })
+    if (pathname === research && item) {
+      expect(Object.fromEntries(query)).toEqual({
+        board_quality: 'true', symbol: item.symbol, series_kind: 'contract', contract: item.actual_contract,
+      })
+      return route.fulfill({ json: productResearch(item) })
+    }
+    return route.abort()
+  })
+}
+
+const nav = page => page.getByRole('navigation', { name: '我的看盘功能导航' })
+const watch = page => page.getByRole('navigation', { name: '工作站主导航' }).getByRole('link', { name: '看盘', exact: true })
+const search = page => page.getByRole('combobox', { name: '搜索品种' })
+const filter = page => page.getByRole('searchbox', { name: '筛选期货行情' })
+const table = page => page.getByRole('table')
+const rows = page => table(page).getByRole('row').filter({ has: page.getByRole('button', { name: '看图 ›' }) })
+const quote = (page, name = '白银 AG') => table(page).getByRole('row').filter({ has: page.getByRole('button', { name, exact: true }) })
+const cell = (row, column) => row.getByRole('cell').nth(column)
+const metric = (page, label) => page.getByRole('article').filter({ hasText: label }).locator('strong')
+const sector = (page, name) => page.locator('.board-sectors').getByRole('button', { name, exact: true })
+const sort = (page, name) => table(page).getByRole('button', { name, exact: true })
+const symbols = page => table(page).locator('.board-name small')
+const switchPanel = (page, name) => nav(page).getByRole('link', { name }).click()
+
+async function ready(page, count = 2, url = '/market') {
+  await page.goto(url)
+  await expect(metric(page, '已加载日线指标')).toHaveText(`${count} / ${count}`)
+  await expect(rows(page)).toHaveCount(count)
+}
+
+async function expectChart(page, symbol, view = 'newow', contract) {
+  await expect(page.locator('.market-detail-page')).toBeVisible()
+  await expect(page.locator('.market-board-page')).toHaveCount(0)
+  const url = new URL(page.url())
+  expect(url.pathname).toBe('/market/chart')
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    view, symbol, frequency: '1d', ...(contract ? { series_kind: 'contract', contract } : { series_kind: 'actual_dominant' }),
+  })
+}
+
+function expectInitialReads(reads, items = products()) {
+  for (const path of [directory, mapping, runtimePath]) expect(reads(path), path).toHaveLength(1)
+  expect(reads(research).map(url => url.searchParams.get('symbol')).sort()).toEqual(items.map(item => item.symbol).sort())
+  expect(reads(spot).map(url => url.searchParams.get('source')).sort()).toEqual(['rqdata', 'sunsirs', 'supplement'])
+  expect(reads(months)).toHaveLength(0)
+}
+
+async function expectNoRetiredPanels(page) {
+  await expect(page.getByRole('link', { name: /消息/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /消息|研究观察|苏冰预警/ })).toHaveCount(0)
+  await expect(page.getByText(/历史消息|有新消息|研究观察|目标价|策略计算中|加载更多|非实时行情|买观察|卖观察/)).toHaveCount(0)
+  await expect(page.locator('.market-dashboard-page, .strategy-sort, .market-message-filters')).toHaveCount(0)
+}
+
+test('the workstation opens the chart and its 行情总览 link reaches the board', async ({ page }) => {
+  await mockBoard(page)
+  await page.goto('/')
+  await expect(page.locator('.market-detail-page')).toBeVisible()
+  const initial = new URL(page.url())
+  expect(initial.pathname).toBe('/market/chart')
+  expect(Object.fromEntries(initial.searchParams)).toEqual({
+    view: 'free', symbol: 'jm', frequency: '60m', series_kind: 'actual_dominant',
+  })
+  await expect(watch(page)).toHaveAttribute('aria-current', 'page')
+  await switchPanel(page, '行情总览')
+  await expect(page).toHaveURL(/\/market$/)
+  await expect(metric(page, '已加载日线指标')).toHaveText('2 / 2')
+  await expectNoRetiredPanels(page)
+  await watch(page).click()
+  await expect(page).toHaveURL(initial.href)
+  await expect(page.locator('.market-detail-page')).toBeVisible()
+})
+
+test('看盘 keeps one keyboard search and opens a daily indicator chart without selecting a strategy', async ({ page }) => {
+  await mockBoard(page)
+  await ready(page)
+  await expect(watch(page)).toHaveAttribute('aria-current', 'page')
+  await expect(nav(page).getByRole('link')).toHaveText(['行情总览', '图表工作台', '市场扫描'])
+  await expect(nav(page).getByRole('link', { name: '行情总览' })).toHaveAttribute('aria-current', 'page')
+  await expect(search(page)).toHaveCount(1)
+  await search(page).fill('jm')
+  await expect(page.getByRole('option', { name: /焦煤.*JM/ })).toBeVisible()
+  await search(page).press('Enter')
+  await expectChart(page, 'jm')
+  await expect(watch(page)).toHaveAttribute('aria-current', 'page')
+  await expect(nav(page).getByRole('link', { name: '图表工作台' })).toHaveAttribute('aria-current', 'page')
+  await expect(search(page)).toHaveAttribute('placeholder', /焦煤 JM/)
+  const list = page.getByRole('listbox', { name: '搜索品种' })
+  await expect(list).toHaveCount(0)
+  await search(page).click()
+  await expect(page.getByRole('option', { name: /焦煤.*JM/ })).toBeVisible()
+  await search(page).press('Escape')
+  await expect(list).toHaveCount(0)
+})
+
+test('a Chinese product name opens the same safe default by mouse', async ({ page }) => {
+  await mockBoard(page)
+  await ready(page)
+  await search(page).fill('白银')
+  await page.getByRole('option', { name: /白银.*AG/ }).click()
+  await expectChart(page, 'ag')
+})
+
+for (const key of ['tab', 'panel']) {
+  test(`retired ${key}=messages bookmarks discard message state without fetching it`, async ({ page, reads }) => {
+    await mockBoard(page)
+    await ready(page, 2, `/market?${key}=messages&symbol=jm&frequency=1w&action=BUILD&cursor=old`)
+    await expect(page).toHaveURL(/\/market$/)
+    await expectNoRetiredPanels(page)
+    expectInitialReads(reads)
+  })
+}
+
+test('board, scanner and contract list share the directory without exposing messages or strategy cards', async ({ page, reads }) => {
+  await mockBoard(page)
+  await ready(page)
+  await expectNoRetiredPanels(page)
+  await switchPanel(page, '市场扫描')
+  await expect(page.getByRole('heading', { name: '市场扫描' })).toBeVisible()
+  await expect(nav(page).getByRole('link', { name: '市场扫描' })).toHaveAttribute('aria-current', 'page')
+  await expectNoRetiredPanels(page)
+  await page.getByRole('link', { name: '合约列表' }).click()
+  await expect(page.getByRole('heading', { name: '合约列表' })).toBeVisible()
+  await expectNoRetiredPanels(page)
+  await switchPanel(page, '行情总览')
+  await expect(metric(page, '已加载日线指标')).toHaveText('2 / 2')
+  expect(reads(directory)).toHaveLength(1)
+  expect(reads(research)).toHaveLength(2)
+})
+
+for (const contract of [false, true]) {
+  test(`contracts open a free chart with ${contract ? 'a fixed month' : 'the actual dominant series'}`, async ({ page, reads }) => {
+    await mockBoard(page)
+    await page.goto('/market?panel=contracts')
+    await page.getByRole('searchbox', { name: '搜索合约' }).fill('jm2601')
+    await expect(page.getByText('1 个合约')).toBeVisible()
+    const row = table(page).getByRole('row').filter({ hasText: '焦煤' })
+    await expect(row).toContainText('2026-09-02')
+    expect(reads(research)).toHaveLength(0)
+    await row.getByRole('button', { name: contract ? '指定合约' : '真实主力' }).click()
+    await expectChart(page, 'jm', 'free', contract ? 'JM2601' : undefined)
+  })
+}
+
+async function sendMinute(page, type, time, overrides = {}) {
+  const day = overrides.trading_day ?? '2026-09-02'
+  const item = {
+    symbol: 'ag', physical_contract: 'AG2601', trading_day: day, bar_end: day + 'T' + time + ':00Z',
+    price: '112.5', previous_close: '100', price_change: '0.125', source: 'completed_1m',
+    availability: 'live', phase: 'TRADING', reason: null, ...overrides,
+  }
+  await page.evaluate(frame => {
+    const sockets = window.__marketDetailSockets.filter(socket =>
+      !socket.closed && new URL(socket.url, location.href).pathname === '/api/v1/market/research/home-live/ws')
+    if (sockets.length !== 1) throw new Error('Expected one active home socket')
+    sockets[0].onmessage({ data: JSON.stringify(frame) })
+  }, {
+    type, schema_version: 1, observed_at: day + 'T' + time + ':01Z',
+    ...(type === 'quote' ? { item } : { items: [item] }),
+    ...(type === 'reset' ? { reason: 'AUTHORITY_CHANGED' } : { scope: 'operational' }),
+  })
+}
+
+test('one operational socket overlays a completed minute, drops older quotes and retains the disconnected snapshot', async ({ page, reads }) => {
+  await mockBoard(page)
+  await ready(page)
+  const row = quote(page)
+  await sendMinute(page, 'snapshot', '02:31')
+  await expect(page.locator('.board-heading')).toContainText('分钟行情已连接 · 10:31')
+  await expect(cell(row, 3)).toHaveText('112.50')
+  await expect(cell(row, 7)).toHaveText('+12.50%')
+  await expect(row.locator('.board-name')).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.locator('.board-side')).toContainText('已完成分钟')
+  await expect(page.getByRole('img', { name: '白银日线收盘价走势' })).toBeVisible()
+  await expect(page.locator('.board-spark figcaption')).toHaveText('最近 2 根日线 · 截至 2026-09-02')
+  await sendMinute(page, 'quote', '02:32', { bar_end: '2026-09-02T02:30:00Z', price: '99', price_change: '-0.01' })
+  await expect(cell(row, 3)).toHaveText('112.50')
+  await page.evaluate(() => window.__marketDetailSockets.find(item => item.url.includes('/research/home-live/ws')).close())
+  await expect(page.locator('.board-heading')).toContainText('断线保留最新快照 · 10:31')
+  await expect(cell(row, 3)).toHaveText('112.50')
+  await expect(cell(row, 7)).toHaveText('+12.50%')
+  expectInitialReads(reads)
+})
+
+test('an authority reset rechecks the mapping once and never attaches the old daily indicators to the next contract', async ({ page, reads }) => {
+  await mockBoard(page)
+  await ready(page)
+  await sendMinute(page, 'snapshot', '02:31')
+  await sendMinute(page, 'quote', '02:32', { price: '113', price_change: '0.13' })
+  await sendMinute(page, 'quote', '02:33', { price: '114', price_change: '0.14' })
+  const row = quote(page)
+  await expect(cell(row, 3)).toHaveText('114.00')
+  await expect(cell(row, 11)).toHaveText('1.20')
+  expectInitialReads(reads)
+  await sendMinute(page, 'reset', '02:31', {
+    physical_contract: 'AG2701', trading_day: '2026-09-03', price: '120', previous_close: null, price_change: null,
+  })
+  await expect.poll(() => reads(mapping).length).toBe(2)
+  await expect(cell(row, 2)).toHaveText('AG2701')
+  await expect(cell(row, 3)).toHaveText('120.00')
+  await expect(cell(row, 7)).toHaveText('—')
+  await expect(cell(row, 11)).toHaveText('—')
+  await expect(cell(row, 12)).toHaveAttribute('title', '待核验 / 待核验')
+  await expect(metric(page, '市场广度')).toHaveText('— / —')
+  await expect(metric(page, '已加载日线指标')).toHaveText('1 / 2')
+  expect(reads(mapping)).toHaveLength(2)
+})
+
+test('daily and weekly states include neutral, unavailable and divergence without exposing strategy targets', async ({ page, reads }) => {
+  const items = [
+    ...products(),
+    product('au', '黄金', 'precious', 'neutral', 'neutral', 0),
+    product('rb', '螺纹钢', 'steel', 'unavailable', 'unavailable', null),
+    product('cu', '铜', 'nonferrous', 'up', 'down', 0.03),
   ]
-  value.active_count = value.participant_count = 5
-  value.summary = { price_up_count: 2, price_down_count: 3, price_flat_count: 0, price_unavailable_count: 0, daily_up_count: 2, daily_down_count: 1, daily_neutral_count: 1, daily_unavailable_count: 1, aligned_up_count: 1, aligned_down_count: 1 }
-  value.sectors = [{ sector: 'black', active_count: 5, participant_count: 5, median_price_change_1d: '0.01' }]
-  return value
-}
-function degradedStaleOverview() {
-  const value = overview()
-  value.status = 'degraded'
-  value.freshness = 'stale'
-  value.participant_count = 1
-  value.stale_count = 1
-  value.summary = { price_up_count: 1, price_down_count: 0, price_flat_count: 0, price_unavailable_count: 0, daily_up_count: 1, daily_down_count: 0, daily_neutral_count: 0, daily_unavailable_count: 0, aligned_up_count: 1, aligned_down_count: 0 }
-  value.items = [value.items[0]]
-  value.sectors = [{ ...value.sectors[0] }, { ...value.sectors[1], participant_count: 0 }]
-  return value
-}
-function overviewWithDailyGap(reasonCodes) {
-  const value = overview()
-  value.items[0].reason_codes = reasonCodes
-  value.items[0].daily_trend = 'unavailable'
-  value.items[0].price_change_1d = null
-  value.items[0].volume_ratio20 = null
-  value.summary.price_up_count = 0
-  value.summary.price_unavailable_count = 1
-  value.summary.daily_up_count = 0
-  value.summary.daily_unavailable_count = 1
-  value.summary.aligned_up_count = 0
-  value.sectors[0].median_price_change_1d = null
-  return value
-}
-function runtime(status = 'degraded') { return { status, generated_at: '2026-09-02T01:00:00Z', readonly: true, would_start_services: false, would_enqueue_jobs: false, components: {} } }
-function dailyCapabilities() {
-  return {
-    schema_version: 'newow_product_capabilities_v3', release_stage: 'daily', open_frequencies: ['1d'],
-    deferred_frequencies: [
-      { frequency: '1w', reason_code: 'NEWOW_WEEKLY_RELEASE_PENDING' },
-      { frequency: '60m', reason_code: 'NEWOW_HOURLY_RELEASE_PENDING' },
-    ],
-    open_sections: ['chart', 'auxiliary', 'reference', 'comparator'],
-    deferred_sections: [{ section: 'explanation', reason_code: 'NEWOW_CROSS_FREQUENCY_INPUTS_NOT_OPEN' }],
+  items[0].volume_ratio20 = 1.5
+  items[3].volume_ratio20 = null
+  await mockBoard(page, items)
+  await ready(page, 5)
+  await expect(metric(page, '观察品种')).toHaveText('5')
+  await expect(metric(page, '市场广度')).toHaveText('2 / 1')
+  await expect(metric(page, '成交活跃')).toHaveText('1 个')
+  await expect(page.getByText('日线量比 ≥ 1.5 · 有值 4 个')).toBeVisible()
+  for (const [name, change, trends, label] of [
+    ['白银 AG', '+1.00%', '↑ / ↑', '偏多 / 偏多'], ['焦煤 JM', '-2.00%', '↓ / ↓', '偏空 / 偏空'],
+    ['黄金 AU', '0.00%', '→ / →', '中性 / 中性'], ['螺纹钢 RB', '—', '— / —', '待核验 / 待核验'],
+    ['铜 CU', '+3.00%', '↑ / ↓', '偏多 / 偏空'],
+  ]) {
+    const row = quote(page, name)
+    await expect(cell(row, 7)).toHaveText(change)
+    await expect(cell(row, 12)).toHaveText(trends)
+    await expect(cell(row, 12)).toHaveAttribute('title', label)
   }
-}
-function message(id, { symbol = 'ag', strategy = 'trend', frequency = '1d', kind = 'BUILD', barEnd = '2026-09-02T07:00:00Z' } = {}) {
-  const tradingDay = '2026-09-02'
-  return {
-    id: String(id), stream_id: `${symbol}-${strategy}-${frequency}`, revision_id: 'reference-revision',
-    symbol, strategy, frequency, contract: `${symbol.toUpperCase()}2601`, bar_end: barEnd,
-    trading_day: tradingDay, observed_at: barEnd, page_parity: true, executable: false,
-    point: { kind: 'action', trading_day: tradingDay, formula_versions: ['reference-fixture-v1'], value: { kind, reference_price: '100' } },
-  }
-}
-const newowSource = { newow: { status: 'ready', truncated: false, limit: 500 } }
-function historyPage(items = [message(1), message(2, { symbol: 'jm', strategy: 'oscillation', frequency: '60m', kind: 'CLEAR' })], nextCursor = null) {
-  return { items, nextCursor }
-}
-function historyEvents(start, count) {
-  return Array.from({ length: count }, (_, offset) => {
-    const id = start + offset
-    return message(id, { barEnd: new Date(Date.UTC(2026, 8, 2, 7, 0, id)).toISOString() })
-  })
-}
-function actualHomeScrollTop() {
-  return (document.querySelector('.ws-content') ?? document.scrollingElement)?.scrollTop ?? 0
-}
-async function chooseHomeSort(page) {
-  await page.getByRole('button', { name: /^涨跌幅排序/ }).click()
-}
-
-async function emitHomeLive(page, payload) {
-  await page.evaluate((value) => {
-    const socket = window.__marketDetailSockets.find((item) => new URL(item.url, location.href).pathname === '/api/v1/market/research/home-live/ws')
-    if (!socket) throw new Error('home live socket missing')
-    socket.onmessage?.({ data: JSON.stringify(value) })
-  }, payload)
-}
-function liveItem(overrides = {}) {
-  return { symbol: 'ag', physical_contract: 'AG2601', trading_day: '2026-09-02', bar_end: '2026-09-02T02:31:00Z', price: '112.5', previous_close: '100', price_change: '0.125', source: 'completed_1m', availability: 'live', phase: 'TRADING', reason: null, ...overrides }
-}
-
-async function mockMarketHomeApi(page, requests, currentOverview = overview(), currentRuntime = runtime(), currentHistory = historyPage()) {
-  const snapshotCutoff = new Date().toISOString()
-  requests.pageErrors = []
-  page.on('pageerror', error => requests.pageErrors.push(error.message))
-  await page.route(url => url.pathname.startsWith('/api/'), route => route.abort('blockedbyclient'))
-  await mockMarketDetail(page)
-  await installDetailFakeWebSocket(page)
-  requests.all = []
-  requests.unexpected = []
-  page.on('request', (request) => requests.all.push({ method: request.method(), url: new URL(request.url()) }))
-  await page.route(url => url.pathname.startsWith('/api/'), async (route) => {
-    const url = new URL(route.request().url())
-    if (route.request().method() !== 'GET') { requests.unexpected.push(route.request().method()); return route.abort('blockedbyclient') }
-    if (url.pathname === '/api/v1/market/spot-quotes') {
-      requests.push(url.pathname)
-      return route.fulfill({ json: { quotes: {} } })
-    }
-    if (url.pathname === '/api/v1/market/newow/product-capabilities') {
-      requests.push(url.pathname)
-      return route.fulfill({ json: dailyCapabilities() })
-    }
-    if (url.pathname === '/api/v1/market/newow/home-projection') {
-      const products = lightHomeOverview().items.map(item => item.symbol)
-      return route.fulfill({ json: homeProjection(products.map(product => ({ product, strategies: {
-          trend: { '1d': { status: 'warming', state: null }, '1w': { status: 'warming', state: null } },
-          oscillation: { '1d': { status: 'warming', state: null }, '1w': { status: 'warming', state: null } },
-        } })), '2026-09-02T03:00:00Z') })
-    }
-    if (url.pathname === '/api/v1/reference-trading/newow/messages') return route.fulfill({ json: { items: [], truncated: false } })
-    if (url.pathname === '/api/v1/market/spot-quotes') return route.fulfill({ json: { quotes: {} } })
-    if (new URL(page.url()).pathname === '/market/chart') return route.fallback()
-    const allowed = new Set(['/api/v1/market/product-directory', '/api/v1/market/research/home-overview', '/api/runtime/health', '/api/market/messages'])
-    if (route.request().method() !== 'GET' || !allowed.has(url.pathname)) {
-      requests.unexpected.push(`${route.request().method()} ${url.pathname}`)
-      return route.abort('blockedbyclient')
-    }
-    requests.push(url.pathname)
-    if (url.pathname === '/api/v1/market/product-directory') return route.fulfill({ json: { items: lightHomeOverview().items.map(({ symbol, product_name, exchange, sector }) => ({ product: symbol, product_name, exchange, sector })) } })
-    if (url.pathname.endsWith('/market/research/home-overview')) { const value = typeof currentOverview === 'function' ? currentOverview() : currentOverview; return value === null ? route.abort() : route.fulfill({ json: value }) }
-    if (url.pathname === '/api/runtime/health') return route.fulfill({ json: typeof currentRuntime === 'function' ? currentRuntime() : currentRuntime })
-    if (url.pathname === '/api/market/messages') {
-      const cursor = url.searchParams.get('cursor')
-      requests.push(`history:${url.searchParams.get('strategy') ?? 'all'}:${url.searchParams.get('symbol') ?? 'all'}:${cursor ?? 'first'}`)
-      const history = typeof currentHistory === 'function' ? currentHistory(url) : currentHistory
-      if (history === null) return route.abort()
-      return route.fulfill({ json: {
-        dataset_hash: 'fixture-unchanged-source',
-        items: history.items.map(event => ({ source: 'newow', id: event.id, symbol: event.symbol, bar_end: event.bar_end, event })),
-        next_cursor: history.nextCursor, available_count: history.items.length, coverage: 'complete',
-        sources: newowSource, snapshot: { cutoff: snapshotCutoff },
-      } })
-    }
-    return route.abort('blockedbyclient')
-  })
-}
-
-test('top navigation exposes market, messages, and one keyboard product search', async ({ page }) => {
-  const requests = []
-  await mockMarketHomeApi(page, requests)
-  await page.goto('/market')
-  await expect(page.getByRole('link', { name: '我的看盘', exact: true })).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByRole('link', { name: '消息' })).not.toHaveAttribute('aria-current', 'page')
-  await expect(page.locator('.market-home-header details')).toHaveCount(0)
-  const search = page.getByRole('combobox', { name: '搜索品种' })
-  await search.fill('jm')
-  await expect(page.getByRole('option', { name: /焦煤.*JM/ })).toBeVisible()
-  await search.press('Enter')
-  await expect(page).toHaveURL(/view=newow.*symbol=jm.*strategy=trend.*frequency=1d/)
-  await expect(page.locator('.market-dashboard-page')).toHaveCount(0)
-  const detail = page.locator('.market-detail-page')
-  await expect(detail).toBeVisible()
-  await expect(page.getByRole('link', { name: '我的看盘', exact: true })).toBeVisible()
-  const detailSearch = page.getByRole('combobox', { name: '搜索品种' })
-  await expect(detailSearch).toHaveAttribute('placeholder', /焦煤 JM/)
-  await expect(page.getByRole('listbox', { name: '搜索品种' })).toHaveCount(0)
-  await detailSearch.click()
-  await expect(page.getByRole('option', { name: /焦煤.*JM/ })).toBeVisible()
-  await detailSearch.press('Escape')
-  await expect(page.getByRole('listbox', { name: '搜索品种' })).toHaveCount(0)
+  await expect(page.locator('.board-rank')).toHaveCount(4)
+  await expect(page.locator('.board-rank').first()).toContainText('铜')
+  await expectNoRetiredPanels(page)
+  expectInitialReads(reads, items)
 })
 
-test('messages send Newow filters and navigate to the reference strategy', async ({ page }) => {
-  const requests = [], queries = []
-  await mockMarketHomeApi(page, requests, overview(), runtime(), url => {
-    queries.push(new URL(url))
-    return historyPage()
+test('same-day spot and basis stay separate from the physical close and mismatched dates never yield a basis', async ({ page }) => {
+  await mockBoard(page)
+  await page.route('**/market/spot-quotes?**', route => {
+    const source = new URL(route.request().url()).searchParams.get('source')
+    const quotes = {
+      rqdata: { ag: { source: 'rqdata', code: 'AG9999.SGEX', instrument: '白银', price: '125', unit: '元/千克', date: '2026-09-02' } },
+      sunsirs: { jm: { instrument: '焦煤', price: '120', unit: '元/吨', date: '2026-09-01' } },
+    }
+    return route.fulfill({ json: { quotes: quotes[source] ?? {} } })
   })
-  await page.goto('/market')
-  await page.getByRole('link', { name: '消息' }).click()
-  await page.getByRole('button', { name: '震荡策略', exact: true }).click()
-  const search = page.getByRole('searchbox', { name: '搜索消息' })
-  await search.fill('JM')
-  await search.press('Enter')
-  await expect.poll(() => queries.at(-1)?.searchParams.get('search')).toBe('JM')
-  expect(queries.at(-1).searchParams.get('strategy')).toBe('oscillation')
-  expect(queries.at(-1).searchParams.has('source')).toBe(false)
-  expect(queries.at(-1).searchParams.has('rule_code')).toBe(false)
-  await page.getByRole('button', { name: /焦煤.*清仓参考/ }).click()
-  await expect(page).toHaveURL(/view=newow.*symbol=jm.*strategy=oscillation.*frequency=60m/)
+  await ready(page)
+  const ag = quote(page), jm = quote(page, '焦煤 JM')
+  await expect(page.getByText('现货参考 2/2 · 同日 1 · 筛选 2')).toBeVisible()
+  await expect(cell(ag, 3)).toHaveText('100.00')
+  await expect(cell(ag, 4)).toHaveText('125.00')
+  await expect(cell(ag, 5)).toHaveText('+25.00')
+  await expect(cell(ag, 6)).toHaveText('+20.00%')
+  await expect(cell(jm, 4)).toContainText('2026-09-01')
+  await expect(cell(jm, 4)).toHaveAttribute('title', /与当前期货交易日不一致，?不计算基差/)
+  await expect(cell(jm, 5)).toHaveText('—')
+  await expect(cell(jm, 6)).toHaveText('—')
+})
+
+test('keeps 43 target-day D1 participants visible when PP2609 price change is unavailable', async ({ page, reads }) => {
+  const { items, summary } = lightHomeOverviewWithUnavailablePrice()
+  await mockBoard(page, items)
+  await ready(page, 43)
+  const pp = quote(page, '聚丙烯 PP')
+  await expect(cell(pp, 2)).toHaveText('PP2609')
+  await expect(cell(pp, 3)).toHaveText('1,234.50')
+  await expect(cell(pp, 4)).toHaveText('—')
+  await expect(cell(pp, 7)).toHaveText('—')
+  await expect(metric(page, '市场广度')).toHaveText(`${summary.price_up_count} / ${summary.price_down_count}`)
+  await search(page).fill('pp')
+  await expect(page.getByRole('option', { name: /聚丙烯.*PP/ })).toBeVisible()
+  expectInitialReads(reads, items)
+})
+
+test('change sorts 43 products in both directions, keeping missing values last and ties by symbol', async ({ page, reads }) => {
+  const { items } = lightHomeOverviewWithUnavailablePrice()
+  // Use equal closes for equal returns, with deliberately nonalphabetical input.
+  for (const item of items) if (item.price_change_1d !== null) item.close = 100
+  items.reverse()
+  await mockBoard(page, items)
+  await ready(page, 43)
+  const ordered = direction => items.filter(row => row.price_change_1d !== null)
+    .sort((a, b) => direction * (Number(a.price_change_1d) - Number(b.price_change_1d)) || a.symbol.localeCompare(b.symbol))
+    .map(row => row.symbol.toUpperCase()).concat('PP')
+  await expect(symbols(page)).toHaveText(ordered(-1))
+  await sort(page, '涨跌幅 ↓').press('Space')
+  await expect(symbols(page)).toHaveText(ordered(1))
+  await sort(page, '涨跌幅 ↑').press('Enter')
+  await expect(symbols(page)).toHaveText(ordered(-1))
+  await sort(page, '品种 ↕').click()
+  await expect(symbols(page)).toHaveText(items.map(row => row.symbol.toUpperCase()).sort())
+  expectInitialReads(reads, items)
+})
+
+test('taxonomy filters all 43 products locally and keyboard row entry opens the selected reference chart', async ({ page, reads }) => {
+  const { items } = lightHomeOverview()
+  await mockBoard(page, items)
+  await ready(page, 43)
+  await sector(page, '贵金属').click()
+  await expect(sector(page, '贵金属')).toHaveAttribute('aria-pressed', 'true')
+  await expect(rows(page)).toHaveCount(2)
+  await expect(page.locator('.board-toolbar')).toContainText('筛选 2')
+  await expect(metric(page, '观察品种')).toHaveText('43')
+  await expect(quote(page)).toBeVisible()
+  await expect(quote(page, '黄金 AU')).toBeVisible()
+  await sector(page, '全部').click()
+  await expect(rows(page)).toHaveCount(43)
+  await filter(page).fill('AG2611')
+  await expect(rows(page)).toHaveCount(1)
+  const button = quote(page).locator('.board-name')
+  await button.focus()
+  await button.press('Enter')
+  await expect(button).toHaveAttribute('aria-expanded', 'true')
+  await expect(table(page).locator('.board-expanded')).toContainText('AG2611')
+  expectInitialReads(reads, items)
+  await table(page).getByRole('button', { name: '牛哇参考' }).press('Enter')
+  await expectChart(page, 'ag')
+})
+
+test('favorite, query and ranking actions change selection without refetching the board', async ({ page, reads }) => {
+  await mockBoard(page)
+  await ready(page)
+  await quote(page).getByRole('button', { name: '加入自选 白银' }).click()
+  await page.getByRole('button', { name: '★ 自选 1' }).click()
+  await expect(symbols(page)).toHaveText(['AG'])
+  await expect(quote(page).getByRole('button', { name: '移出自选 白银' })).toHaveAttribute('aria-pressed', 'true')
+  await sector(page, '贵金属').click()
+  await filter(page).fill('焦煤')
+  await expect(page.getByText('没有匹配品种')).toBeVisible()
+  await expect(page.getByRole('button', { name: '打开看盘 ›' })).toBeDisabled()
+  const ranked = page.locator('.board-rank')
+  await expect(ranked.first()).toContainText('焦煤')
+  await ranked.first().click()
+  await expect(filter(page)).toHaveValue('')
+  await expect(sector(page, '全部')).toHaveAttribute('aria-pressed', 'true')
+  await expect(rows(page)).toHaveCount(2)
+  await expect(page.locator('.board-side')).toContainText('JM2601')
+  await expect(quote(page, '焦煤 JM').locator('.board-name')).toHaveAttribute('aria-expanded', 'true')
+  expectInitialReads(reads)
+  await page.getByRole('button', { name: '打开看盘 ›' }).click()
+  await expectChart(page, 'jm', 'free')
+})
+
+test('sector and explicit sort survive reload and browser back without rereading the daily series', async ({ page, reads }) => {
+  const { items } = lightHomeOverview()
+  await mockBoard(page, items)
+  await ready(page, 43)
+  await sector(page, '贵金属').click()
+  await sort(page, '涨跌幅 ↓').click()
+  await page.reload()
+  await expect(metric(page, '已加载日线指标')).toHaveText('43 / 43')
+  await expect(symbols(page)).toHaveText(['AG', 'AU'])
+  await expect(sort(page, '涨跌幅 ↑')).toHaveClass(/active/)
+  await expect(sector(page, '贵金属')).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(() => reads(research).length).toBe(86)
+  await quote(page).getByRole('button', { name: '看图 ›' }).click()
+  await expectChart(page, 'ag')
   await page.goBack()
-  await expect(page.getByRole('link', { name: '消息' })).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByRole('button', { name: '震荡策略', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await expect(search).toHaveValue('JM')
+  await expect(symbols(page)).toHaveText(['AG', 'AU'])
+  await expect(sort(page, '涨跌幅 ↑')).toHaveClass(/active/)
+  await expect(sector(page, '贵金属')).toHaveAttribute('aria-pressed', 'true')
+  expect(reads(research)).toHaveLength(86)
 })
 
-test('messages restore two loaded pages, the next cursor, and the real home scroll position after detail', async ({ page }) => {
-  const requests = []
-  const currentHistory = (url) => {
-    const before = url.searchParams.get('cursor')
-    if (before === 'page-2') return historyPage(historyEvents(25, 24), 'page-3')
-    if (before === 'page-3') return historyPage(historyEvents(49, 1), null)
-    return historyPage(historyEvents(1, 24), 'page-2')
-  }
-  await mockMarketHomeApi(page, requests, overview(), runtime(), currentHistory)
-  await page.goto('/market')
-  await page.getByRole('link', { name: '消息' }).click()
-  const messageButtons = page.locator('.market-message-list > button')
-  await expect(messageButtons).toHaveCount(24)
-  await page.getByRole('button', { name: '加载更多' }).click()
-  await expect(messageButtons).toHaveCount(48)
-  const last = messageButtons.last()
+test('a saved sector removed from the product directory recovers to the full list', async ({ page }) => {
+  await mockBoard(page)
+  await ready(page)
+  await sector(page, '贵金属').click()
+  await page.evaluate(() => {
+    const key = 'guiyi.market-home.preferences.v1'
+    const value = JSON.parse(localStorage.getItem(key))
+    localStorage.setItem(key, JSON.stringify({ ...value, sector: 'removed-sector' }))
+  })
+  await page.reload()
+  await expect(metric(page, '已加载日线指标')).toHaveText('2 / 2')
+  await expect(rows(page)).toHaveCount(2)
+  await expect(sector(page, '全部')).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('returns to the last quote in the actual workstation scroll container', async ({ page, reads }) => {
+  const { items } = lightHomeOverview()
+  await mockBoard(page, items)
+  await ready(page, 43)
+  const last = rows(page).last()
   await last.scrollIntoViewIfNeeded()
-  const before = await page.evaluate(actualHomeScrollTop)
+  const scrolled = () => page.locator('.ws-content').evaluate(node => node.scrollTop)
+  const before = await scrolled()
   expect(before).toBeGreaterThan(500)
-  const historyReads = requests.filter((value) => String(value).startsWith('history:')).length
-  expect(historyReads).toBe(2)
-
-  await last.click()
-  await expect(page).toHaveURL(/\/market\/chart/)
+  const symbol = (await last.locator('.board-name small').innerText()).toLowerCase()
+  await last.getByRole('button', { name: '看图 ›' }).click()
+  await expectChart(page, symbol)
   await page.goBack()
-  await expect(messageButtons).toHaveCount(48)
-  await expect.poll(() => page.evaluate(actualHomeScrollTop)).toBeGreaterThan(before - 10)
-  await expect.poll(() => requests.filter((value) => String(value).startsWith('history:')).length).toBe(historyReads)
-  const more = page.getByRole('button', { name: '加载更多' })
-  await expect(more).toBeEnabled()
-  await more.click()
-  await expect(messageButtons).toHaveCount(49)
-  expect(requests.filter((value) => String(value).endsWith(':page-3'))).toHaveLength(1)
+  await expect(rows(page)).toHaveCount(43)
+  await expect.poll(async () => Math.abs(await scrolled() - before)).toBeLessThan(10)
+  await expect(last).toBeInViewport()
+  expect(reads(research)).toHaveLength(43)
+  expect(reads(mapping)).toHaveLength(1)
+  expect(reads(directory)).toHaveLength(1)
 })
 
-test('one operational socket overlays same-contract 1m price and keeps stale value on disconnect', async ({ page }) => {
-  const requests = []
-  await mockMarketHomeApi(page, requests)
+test('the retired menu sort does not override the visible default', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('guiyi.market-home.preferences.v1', JSON.stringify({
+      version: 1, sector: '', sort: 'close', sortDirection: 'desc', compactDensity: false, detailFrequency: '1d', focusRailCollapsed: true,
+    }))
+  })
+  const items = products()
+  items[1].close = 120
+  await mockBoard(page, items)
+  await ready(page)
+  await expect(sort(page, '涨跌幅 ↓')).toHaveClass(/active/)
+  await expect(symbols(page)).toHaveText(['AG', 'JM'])
+})
+
+for (const state of ['corrupt', 'blocked']) {
+  test(`${state} preferences fall back safely and never prevent local filtering and sorting`, async ({ page, reads }) => {
+    await page.addInitScript(state => {
+      const keys = ['guiyi.market-home.preferences.v1', 'guiyi.watch.v1:quote:sort', 'guiyi.watch.v1:quote:descending']
+      if (state === 'corrupt') {
+        for (const key of keys) localStorage.setItem(key, '{invalid')
+        return
+      }
+      for (const method of ['getItem', 'setItem']) {
+        const original = Storage.prototype[method]
+        Storage.prototype[method] = function (key, ...args) {
+          if (keys.includes(key)) throw new DOMException('blocked', 'SecurityError')
+          return original.call(this, key, ...args)
+        }
+      }
+    }, state)
+    await mockBoard(page)
+    await ready(page)
+    await expect(symbols(page)).toHaveText(['AG', 'JM'])
+    await sort(page, '涨跌幅 ↓').click()
+    await expect(symbols(page)).toHaveText(['JM', 'AG'])
+    await sector(page, '黑色系').click()
+    await expect(symbols(page)).toHaveText(['JM'])
+    expectInitialReads(reads)
+  })
+}
+
+test('initial directory outage does not invent product totals, daily data or strategy targets', async ({ page, reads }) => {
+  await mockBoard(page)
+  await page.route('**/market/product-directory', route => route.fulfill({ status: 503, json: {} }))
   await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(2)
-  expect(await page.evaluate(() => window.__marketDetailSockets.filter((item) => new URL(item.url, location.href).pathname === '/api/v1/market/research/home-live/ws').length)).toBe(1)
-  await emitHomeLive(page, { type: 'snapshot', schema_version: 1, observed_at: '2026-09-02T02:31:01Z', scope: 'operational', items: [liveItem()] })
-  await expect(page.getByText(/分钟行情已连接 · 10:31/)).toBeVisible()
-  const row = page.locator('.strategy-list-item').filter({ hasText: '白银' })
-  await expect(row.locator('.list-price')).toContainText('112.5')
-  await expect(row.locator('.list-change')).toHaveText('+12.50%')
-  await expect(page.locator('.list-details')).toHaveCount(0)
-  await emitHomeLive(page, { type: 'quote', schema_version: 1, observed_at: '2026-09-02T02:32:01Z', item: liveItem({ bar_end: '2026-09-02T02:30:00Z', price: '99' }) })
-  await expect(row.locator('.list-price')).toContainText('112.5')
-  await page.evaluate(() => window.__marketDetailSockets.find((item) => new URL(item.url, location.href).pathname === '/api/v1/market/research/home-live/ws').onclose?.())
-  await expect(row.locator('.list-price')).toContainText('112.5')
-  await expect(page.getByText(/断线保留最新快照 · 10:31/)).toBeVisible()
+  await expect(page.getByRole('alert')).toContainText('品种目录读取失败。')
+  await expect(metric(page, '观察品种')).toHaveText('—')
+  await expect(metric(page, '市场广度')).toHaveText('— / —')
+  await expect(metric(page, '已加载日线指标')).toHaveText('— / —')
+  await expect(rows(page)).toHaveCount(0)
+  await expect(page.getByText('暂无可读取的品种目录及行情')).toBeVisible()
+  await expect(page.getByRole('button', { name: '打开看盘 ›' })).toBeDisabled()
+  await expectNoRetiredPanels(page)
+  expect(reads(mapping)).toHaveLength(0)
+  expect(reads(research)).toHaveLength(0)
 })
 
-test('authority reset invalidates the overview identity before applying a new contract price', async ({ page }) => {
-  const currentOverview = () => {
-    const value = overview()
-    return value
-  }
-  const requests = []
-  await mockMarketHomeApi(page, requests, currentOverview)
+for (const state of ['loading', 'failed', 'empty']) {
+  test(`product directory stays searchable when the dominant mapping is ${state}`, async ({ page, reads }) => {
+    const items = [...products(), product('au', '黄金', 'precious', 'neutral', 'neutral', 0)]
+    await mockBoard(page, items)
+    let release
+    const pending = new Promise(resolve => { release = resolve })
+    await page.route('**/market/dominants', async route => {
+      if (state === 'loading') {
+        await pending
+        return route.fallback()
+      }
+      return state === 'empty' ? route.fulfill({ json: { items: [] } }) : route.fulfill({ status: 503, json: {} })
+    })
+    try {
+      await page.goto('/market')
+      await expect(rows(page)).toHaveCount(3)
+      await expect(page.locator('.board-notice')).toContainText({
+        loading: '正在读取', failed: '主力映射读取失败', empty: '部分日线指标暂不可用',
+      }[state])
+      await expect(metric(page, '已加载日线指标')).toHaveText('— / 3')
+      await expect(metric(page, '市场广度')).toHaveText('— / —')
+      await expect(cell(quote(page), 2)).toHaveText('—')
+      await expect(cell(quote(page), 3)).toHaveText('—')
+      for (const [query, name] of [['黄金', /黄金.*AU/], ['jm', /焦煤.*JM/]]) {
+        await search(page).fill(query)
+        await expect(page.getByRole('option', { name })).toBeVisible()
+        await search(page).press('Escape')
+      }
+      await filter(page).fill('黄金')
+      await expect(symbols(page)).toHaveText(['AU'])
+      expect(reads(directory)).toHaveLength(1)
+      expect(reads(mapping)).toHaveLength(1)
+      expect(reads(research)).toHaveLength(0)
+    } finally { release() }
+    if (state === 'loading') {
+      await expect(metric(page, '已加载日线指标')).toHaveText('3 / 3')
+      await expect(symbols(page)).toHaveText(['AU'])
+      expectInitialReads(reads, items)
+    }
+  })
+}
+
+test('directory retries at the next visible minute and keeps accepted options after a failed 24-hour refresh', async ({ page, reads }) => {
+  await page.clock.install({ time: new Date('2026-09-02T08:00:00Z') })
+  await mockBoard(page)
+  let fail = true
+  await page.route('**/market/product-directory', route => fail ? route.fulfill({ status: 503, json: {} }) : route.fallback())
   await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(2)
-  await emitHomeLive(page, { type: 'snapshot', schema_version: 1, observed_at: '2026-09-02T02:31:01Z', scope: 'operational', items: [liveItem()] })
-  await emitHomeLive(page, { type: 'quote', schema_version: 1, observed_at: '2026-09-02T02:32:01Z', item: liveItem({ bar_end: '2026-09-02T02:32:00Z', price: '113' }) })
-  await emitHomeLive(page, { type: 'quote', schema_version: 1, observed_at: '2026-09-02T02:33:01Z', item: liveItem({ bar_end: '2026-09-02T02:33:00Z', price: '114' }) })
-  await expect(page.locator('.strategy-list-item').filter({ hasText: '白银' }).locator('.list-price')).toContainText('114')
-  expect(requests.filter((value) => value.endsWith?.('/home-overview'))).toHaveLength(1)
-  await emitHomeLive(page, { type: 'reset', schema_version: 1, observed_at: '2026-09-03T02:31:01Z', reason: 'AUTHORITY_CHANGED', items: [liveItem({ physical_contract: 'AG2701', trading_day: '2026-09-03', price: '120', previous_close: null, price_change: null })] })
-  await expect.poll(() => requests.filter((value) => value.endsWith?.('/home-overview')).length).toBe(2)
-  const row = page.locator('.strategy-list-item').filter({ hasText: '白银' })
-  await expect(row.locator('.list-price')).toContainText('120')
-  await expect(row.locator('.list-change')).toHaveText('—')
+  await expect(page.getByText('品种目录读取失败。', { exact: true })).toBeVisible()
+  await search(page).fill('焦煤')
+  await expect(page.getByText('目录加载失败，无法安全切换品种。')).toBeVisible()
+  fail = false
+  await page.clock.fastForward(60_001)
+  await expect(page.getByRole('option', { name: /焦煤.*JM/ })).toBeVisible()
+  await expect(metric(page, '已加载日线指标')).toHaveText('2 / 2')
+  fail = true
+  await page.clock.fastForward(23 * 60 * 60_000)
+  expect(reads(directory)).toHaveLength(2)
+  await page.clock.fastForward(60 * 60_000 + 60_001)
+  await expect(page.getByText('目录刷新失败，已保留上次选项。')).toBeVisible()
+  await expect(page.getByRole('option', { name: /焦煤.*JM/ })).toBeVisible()
+  await expect(rows(page)).toHaveCount(2)
+  await expect(cell(quote(page), 3)).toHaveText('100.00')
+  expect(reads(directory)).toHaveLength(3)
 })
 
-function expectHomeReads(requests, overviewCount = 1, runtimeCount = overviewCount, capabilityCount = overviewCount) {
-  expect(requests.unexpected).toEqual([])
-  expect(requests.pageErrors).toEqual([])
-  expect(requests.filter(path => path.endsWith('/home-overview'))).toHaveLength(overviewCount)
-  expect(requests.filter(path => path === '/api/runtime/health')).toHaveLength(runtimeCount)
-  expect(requests.filter(path => path === '/api/alerts/current-events')).toHaveLength(0)
-  expect(requests.filter(path => path === '/api/v1/market/newow/product-capabilities')).toHaveLength(capabilityCount)
+test('expired mapping refresh retains prior quotes with an explicit stale date and recovers on the next tick', async ({ page, reads }) => {
+  await page.clock.install({ time: new Date('2026-09-02T08:00:00Z') })
+  await mockBoard(page)
+  await ready(page)
+  let fail = true
+  await page.route('**/market/dominants', route => fail ? route.fulfill({ status: 503, json: {} }) : route.fallback())
+  await page.clock.fastForward(61_000)
+  await expect(page.locator('.board-warning')).toContainText('保留截至 2026-09-02 的日周数据，部分品种待核验。')
+  await expect(page.getByText('历史快照 · 2026-09-02')).toBeVisible()
+  await expect(cell(quote(page), 3)).toHaveText('100.00')
+  await expect(metric(page, '已加载日线指标')).toHaveText('2 / 2')
+  expect(reads(mapping)).toHaveLength(2)
+  fail = false
+  await page.clock.fastForward(61_000)
+  await expect(page.getByText('收盘 · 2026-09-02', { exact: true })).toBeVisible()
+  await expect(page.locator('.board-warning')).toHaveCount(0)
+  expect(reads(mapping)).toHaveLength(3)
+  expect(reads(directory)).toHaveLength(1)
+  expect(reads(research)).toHaveLength(2)
+})
+
+for (const state of ['price unavailable', 'wrong contract', 'stale mapping', 'transport failure']) {
+  test(`daily research with ${state} stays out of counts and can recover independently`, async ({ page }) => {
+    const items = products()
+    await mockBoard(page, items)
+    let broken = true
+    await page.route('**/market/research/product?**', route => {
+      if (!broken || new URL(route.request().url()).searchParams.get('symbol') !== 'ag') return route.fallback()
+      const snapshot = productResearch(items[0])
+      switch (state) {
+        case 'price unavailable': return route.fulfill({ status: 409, json: { detail: { code: 'PRICE_UNAVAILABLE' } } })
+        case 'wrong contract': return route.fulfill({ json: { ...snapshot, metric_contract: 'AG2602' } })
+        case 'stale mapping': return route.fulfill({ json: { ...snapshot, dominant_mapping_date: '2026-09-01' } })
+        default: return route.fulfill({ status: 503, json: {} })
+      }
+    })
+    await page.goto('/market')
+    const label = state === 'price unavailable' ? '部分历史价格不可用，无法更新指标'
+      : state === 'transport failure' ? '指标读取失败' : '合约或日期待核验'
+    await expect(page.locator('.board-notice')).toContainText('AG2601 ' + label)
+    await expect(metric(page, '已加载日线指标')).toHaveText('1 / 2')
+    await expect(metric(page, '市场广度')).toHaveText('0 / 1')
+    await expect(cell(quote(page), 3)).toHaveText('—')
+    await expect(cell(quote(page), 12)).toHaveAttribute('title', '待核验 / 待核验')
+    await expect(cell(quote(page, '焦煤 JM'), 7)).toHaveText('-2.00%')
+    broken = false
+    await page.getByRole('button', { name: '刷新当前面板' }).click()
+    await expect(metric(page, '已加载日线指标')).toHaveText('2 / 2')
+    await expect(page.locator('.board-notice, .board-warning')).toHaveCount(0)
+    await expect(cell(quote(page), 7)).toHaveText('+1.00%')
+  })
+}
+
+async function expectNoPageOverflow(page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  expect(await page.locator('.ws-content').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
 }
 
 for (const width of [1440, 390]) {
-  test(`maintenance and weekly history summaries stay out of home at ${width}px`, async ({ page }, testInfo) => {
+  test(`maintenance v3 and weekly history summaries stay out of home at ${width}px`, async ({ page, reads }, testInfo) => {
     await page.setViewportSize({ width, height: 900 })
-    const requests = []
     const health = runtime('degraded')
     health.components = {
       after_market: { status: 'degraded', run_state: 'running', expected_trading_day: '2026-09-02',
@@ -306,583 +692,142 @@ for (const width of [1440, 390]) {
       weekly_audit: { status: width === 390 ? 'findings' : 'passed', readonly: true, scope: 'operational_full_history',
         through: '2026-08-28', finding_count: width === 390 ? 2 : 0, updated_at: '2026-08-29T01:02:00Z' },
     }
-    await mockMarketHomeApi(page, requests, overview(), health)
-    await page.goto('/market')
-    await expect(page.locator('.strategy-list-item')).toHaveCount(2)
-    await expect(page.getByText(/盘后维护.*读取校验.*7 次操作/)).toHaveCount(0)
-    await expect(page.getByText(/盘后维护.*contract\/JM2609.*1m.*2026-09.*累计 64.2 秒/)).toHaveCount(0)
-    await expect(page.getByText(/盘后维护.*已提交发布 2 次操作/)).toHaveCount(0)
-    await expect(page.getByText(/盘后维护.*运行结果待确认/)).toHaveCount(0)
-    await expect(page.getByText('Runtime 降级', { exact: true })).toHaveCount(0)
-    await expect(page.getByText(width === 390 ? /每周历史审计.*发现历史问题.*2026-08-28/ : /每周历史审计.*审计通过.*2026-08-28/)).toHaveCount(0)
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-    expectHomeReads(requests)
+    await mockBoard(page, products(), health)
+    await ready(page)
+    await expect(page.getByText(/盘后维护|每周历史审计|Runtime 降级|读取校验|运行结果待确认|已提交发布|JM2609/)).toHaveCount(0)
+    await expectNoPageOverflow(page)
+    expectInitialReads(reads)
     await page.screenshot({ path: testInfo.outputPath(`maintenance-${width}.png`), fullPage: true })
   })
 }
 
-test('white full-width market uses only overview and Runtime reads without a research observation panel', async ({ page }) => {
-  const requests = []
-  await mockMarketHomeApi(page, requests, overview(), runtime('ready'))
-  await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(2)
-  await expect(page.locator('.market-dashboard-page')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
-  await expect(page.locator('.n-layout-sider, .n-layout-header, .toolbar')).toHaveCount(0)
-  await expect(page.getByRole('combobox', { name: '搜索品种' })).toBeVisible()
-  await expect(page.getByText(/非实时行情/)).toHaveCount(0)
-  await expect(page.getByRole('button', { name: /研究观察/ })).toHaveCount(0)
-  await expect(page.getByText('AG · 火天大有 · 买观察 · 15m')).toHaveCount(0)
-  expectHomeReads(requests)
-})
-
-test('Newow reference messages are isolated to the messages tab', async ({ page }) => {
-  const requests = []
-  await mockMarketHomeApi(page, requests)
-  await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(2)
-  expect(requests).not.toContain('/api/market/messages')
-  await page.getByRole('link', { name: '消息', exact: true }).click()
-  await expect(page.getByRole('button', { name: /焦煤.*清仓参考/ })).toBeVisible()
-  await expect(page.getByRole('button', { name: '苏冰预警', exact: true })).toHaveCount(0)
-  expect(requests.unexpected).toEqual([])
-})
-
-test('distinguishes empty message history from an unavailable request', async ({ page }) => {
-  let current = historyPage([])
-  const requests = []
-  await mockMarketHomeApi(page, requests, overview(), runtime(), () => current)
-  await page.goto('/market')
-  await page.getByRole('link', { name: '消息' }).click()
-  await expect(page.getByText('当前查询范围暂无匹配消息')).toBeVisible()
-  current = null
-  await page.getByRole('button', { name: '趋势策略', exact: true }).click()
-  await expect(page.getByRole('alert').filter({ hasText: '消息读取失败' })).toBeVisible()
-  await expect(page.getByText('当前查询范围暂无匹配消息')).toHaveCount(0)
-})
-
-test('quote badges and pending strategy icons never invent a target', async ({ page }) => {
-  const requests = []
-  const value = allTableStatesOverview()
-  await mockMarketHomeApi(page, requests, value, runtime('ready'))
-  await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(5)
-  await expect(page.locator('.list-change').first()).toHaveText('+1.00%')
-  await expect(page.locator('.list-change').nth(1)).toHaveText('-1.00%')
-  await expect(page.locator('.list-change').first().locator('span')).toHaveCSS('background-color', 'rgb(255, 235, 233)')
-  await expect(page.locator('.list-reference')).toHaveCount(5)
-  await expect(page.locator('.list-reference').first()).toHaveText('--')
-  await expect(page.getByText('预估目标价')).toHaveCount(0)
-  const pending = page.locator('.list-periods').getByRole('img', { name: '数据不足', exact: true })
-  await expect(pending).toHaveCount(10)
-  await expect(pending.first()).toBeVisible()
-  expectHomeReads(requests)
-})
-
-test('change header orders 43 products in both directions then restores source order without requests', async ({ page }) => {
-  const requests = []
-  const value = lightHomeOverview()
-  await mockMarketHomeApi(page, requests, value)
-  await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(43)
-  await expect(page.locator('.strategy-sort')).toHaveCount(0)
-  const symbols = () => page.locator('.strategy-list-item .product-name small > span:first-child').allTextContents().then(names => names.map(name => name.toLowerCase()))
-  const button = page.getByRole('button', {name:/^涨跌幅排序/})
-  const sorted = direction => [...value.items].sort((a,b) => {
-    if (a.price_change_1d === null || b.price_change_1d === null) return a.price_change_1d === b.price_change_1d ? a.symbol.localeCompare(b.symbol) : a.price_change_1d === null ? 1 : -1
-    return (Number(a.price_change_1d)-Number(b.price_change_1d))*direction || a.symbol.localeCompare(b.symbol)
-  }).map(row=>row.symbol)
-  await button.click()
-  await expect(button).toHaveAttribute('aria-label','涨跌幅排序，当前降序')
-  expect(await symbols()).toEqual(sorted(-1))
-  await button.press('Space')
-  await expect(button).toHaveAttribute('aria-label','涨跌幅排序，当前升序')
-  expect(await symbols()).toEqual(sorted(1))
-  await button.press('Enter')
-  await expect(button).toHaveAttribute('aria-pressed','false')
-  expect(await symbols()).toEqual(value.items.map(row=>row.symbol))
-  expectHomeReads(requests)
-})
-
-test('keeps 43 target-day D1 participants visible when PP2609 price change is unavailable', async ({ page }) => {
-  const requests = []
-  const value = lightHomeOverviewWithUnavailablePrice()
-  const pp = value.items.find((item) => item.symbol === 'pp')
-  await mockMarketHomeApi(page, requests, value, runtime('ready'))
-  await page.route('**/api/v1/market/dominants', route => route.fulfill({ json: {
-    items: value.items.map(item => ({ ...item, product: item.symbol })),
-  } }))
-  const researchReads = []
-  await page.route('**/api/v1/market/research/product?**', async route => {
-    const query = new URL(route.request().url()).searchParams
-    const item = value.items.find(candidate => candidate.symbol === query.get('symbol'))
-    expect(item).toBeDefined()
-    expect(query.get('series_kind')).toBe('contract')
-    expect(query.get('contract')).toBe(item.actual_contract)
-    researchReads.push(item.symbol)
-    await route.fulfill({ json: {
-      ...detailResearch(item.symbol), ...item, series_kind: 'contract', contract: item.actual_contract,
-      metric_contract: item.actual_contract, current_dominant: item.actual_contract, as_of: item.data_as_of,
-      recent_daily: [{ ...detailBar(item.symbol, 0, Number(item.close)), physical_contract: item.actual_contract,
-        trading_day: item.data_as_of, bar_end: item.data_as_of + 'T07:00:00Z' }],
-    } })
-  })
-  await page.goto('/market')
-
-  const table = page.getByRole('table')
-  await expect(table.getByRole('row').filter({ has: page.getByRole('button', { name: '看图 ›' }) })).toHaveCount(43)
-  const ppRow = table.getByRole('row').filter({ has: page.getByRole('button', { name: `${pp.product_name} PP` }) })
-  await expect(ppRow.getByRole('cell').nth(2)).toHaveText('PP2609')
-  await expect(ppRow.getByRole('cell').nth(4)).toHaveText('—')
-  await expect(page.getByText('已加载日线指标', { exact: true }).locator('..').locator('strong')).toHaveText('43 / 43')
-  const search = page.getByRole('combobox', { name: '搜索品种' })
-  await search.fill('pp')
-  await expect(page.getByRole('option', { name: new RegExp(`${pp.product_name}.*PP`) })).toBeVisible()
-  expect(new Set(researchReads)).toEqual(new Set(value.items.map(item => item.symbol)))
-  expect(requests.pageErrors).toEqual([])
-})
-
-test('sector counts use authority and filtering toggles locally with keyboard row entry', async ({ page }) => {
-  const requests = []
-  const value = lightHomeOverview()
-  await mockMarketHomeApi(page, requests, value)
-  await page.goto('/market')
-  const precious = page.getByRole('button', { name: /贵金属\s*2/ })
-  await precious.click()
-  await expect(precious).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(2)
-  await chooseHomeSort(page)
-  await precious.click()
-  await expect(page.locator('.strategy-list-item')).toHaveCount(43)
-  expectHomeReads(requests)
-  const cardReads = requests.all.filter(item => item.url.pathname.endsWith('/home-projection')).map(item => item.url.pathname)
-  expect(cardReads.length).toBeGreaterThan(0)
-  expect(new Set(cardReads).size).toBe(cardReads.length)
-  await page.getByRole('button', { name: '白银展开策略摘要' }).press('Enter')
-  await page.getByRole('link', { name: '白银趋势策略详情' }).press('Enter')
-  await expect(page).toHaveURL(/view=newow.*symbol=ag.*strategy=trend.*series_kind=actual_dominant.*frequency=1d/)
-})
-
-test('sort and sector survive refresh and browser back while absent sector recovers to all', async ({ page }) => {
-  const requests = []
-  await mockMarketHomeApi(page, requests, lightHomeOverview())
-  await page.goto('/market')
-  await page.getByRole('button', { name: /贵金属\s*2/ }).click()
-  await chooseHomeSort(page)
-  await page.reload()
-  await expect(page.locator('.strategy-list-item')).toHaveCount(2)
-  await expect(page.getByRole('button', {name:'涨跌幅排序，当前降序',exact:true})).toHaveAttribute('aria-pressed', 'true')
-  expectHomeReads(requests, 2)
-  const detailStrategySettled = page.waitForEvent('requestfailed', request => new URL(request.url()).pathname === '/api/v1/market/newow/strategy-detail')
-  await page.getByRole('button', { name: '白银展开策略摘要' }).click()
-  await page.getByRole('link', { name: '白银趋势策略详情' }).click()
-  await expect(page).toHaveURL(/view=newow.*symbol=ag/)
-  await expect(page.locator('.market-dashboard-page')).toHaveCount(0)
-  await detailStrategySettled
-  await expect(page.locator('[data-detail-workspace="newow"]')).toBeVisible()
-  const returnRequestStart = requests.all.length
-  requests.length = 0
-  await page.goBack()
-  await expect(page.locator('.strategy-list-item')).toHaveCount(2)
-  await expect(page.getByRole('button', {name:'涨跌幅排序，当前降序',exact:true})).toHaveAttribute('aria-pressed', 'true')
-  await expect.poll(() => requests.all.slice(returnRequestStart).filter(({ method, url }) => method === 'GET' && url.pathname === '/api/v1/market/newow/product-capabilities').length).toBe(0)
-  expectHomeReads(requests, 0, 1, 0)
-  await page.evaluate(() => {
-    const key = 'guiyi.market-home.preferences.v1'
-    const value = JSON.parse(localStorage.getItem(key))
-    localStorage.setItem(key, JSON.stringify({ ...value, sector: 'removed-sector' }))
-  })
-  await page.reload()
-  await expect(page.locator('.strategy-list-item')).toHaveCount(43)
-  await expect(page.getByRole('button', { name: /全部\s*43/ }).first()).toHaveAttribute('aria-pressed', 'true')
-  expect(requests.unexpected).toEqual([])
-})
-
-test('restores the actual 43-row layout scroll position immediately after browser back', async ({ page }) => {
-  const requests = []
-  await mockMarketHomeApi(page, requests, lightHomeOverview())
-  await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(43)
-  const last = page.locator('.strategy-list-item').last()
-  await last.scrollIntoViewIfNeeded()
-  const before = await page.evaluate(() => {
-    const content = document.querySelector('.content--market-home')
-    const nested = content?.querySelector('.n-layout-scroll-container')
-    return Math.max(content?.scrollTop ?? 0, nested?.scrollTop ?? 0, document.scrollingElement?.scrollTop ?? 0)
-  })
-  expect(before).toBeGreaterThan(500)
-  await last.getByRole('button', { name: /展开策略摘要/ }).click()
-  await last.getByRole('link', { name: /策略详情/ }).click()
-  await expect(page).toHaveURL(/\/market\/chart/)
-  const returnRequestStart = requests.all.length
-  requests.length = 0
-  await page.goBack()
-  await expect(page.locator('.strategy-list-item')).toHaveCount(43)
-  await expect.poll(() => page.evaluate(() => {
-    const content = document.querySelector('.content--market-home')
-    const nested = content?.querySelector('.n-layout-scroll-container')
-    return Math.max(content?.scrollTop ?? 0, nested?.scrollTop ?? 0, document.scrollingElement?.scrollTop ?? 0)
-  })).toBeGreaterThan(before - 10)
-  await expect.poll(() => requests.filter(path => path === '/api/runtime/health').length).toBe(1)
-  await expect.poll(() => requests.all.slice(returnRequestStart).filter(({ method, url }) => method === 'GET' && url.pathname === '/api/v1/market/newow/product-capabilities').length).toBe(0)
-  expectHomeReads(requests, 0, 1, 0)
-})
-
-test('legacy menu-only sorting restores as default instead of an invisible active sort', async ({page}) => {
-  const requests=[]
-  const value=lightHomeOverview()
-  await mockMarketHomeApi(page,requests,value)
-  await page.addInitScript(()=>{
-    localStorage.setItem('guiyi.market-home.preferences.v1',JSON.stringify({
-      version:1,sector:'',sort:'close',sortDirection:'desc',compactDensity:false,detailFrequency:'1d',focusRailCollapsed:true,
-    }))
-  })
-  await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(43)
-  await expect(page.getByRole('button',{name:'涨跌幅排序，当前默认',exact:true})).toHaveAttribute('aria-pressed','false')
-  const symbols=await page.locator('.strategy-list-item .product-name small > span:first-child').allTextContents()
-  expect(symbols.map(value=>value.toLowerCase())).toEqual(value.items.map(row=>row.symbol))
-})
-
-test('invalid and blocked preferences fall back safely without hiding available rows', async ({ page }) => {
-  const requests = []
-  await mockMarketHomeApi(page, requests, overview())
-  await page.addInitScript(() => { try { localStorage.setItem('guiyi.market-home.preferences.v1', '{invalid') } catch {} })
-  await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(2)
-  await expect(page.getByRole('button', {name:'涨跌幅排序，当前默认',exact:true})).toHaveAttribute('aria-pressed', 'false')
-  await page.addInitScript(() => {
-    const getItem = Storage.prototype.getItem
-    const setItem = Storage.prototype.setItem
-    Storage.prototype.getItem = function (key) {
-      if (key === 'guiyi.market-home.preferences.v1') throw new DOMException('blocked', 'SecurityError')
-      return getItem.call(this, key)
-    }
-    Storage.prototype.setItem = function (key, value) {
-      if (key === 'guiyi.market-home.preferences.v1') throw new DOMException('blocked', 'SecurityError')
-      return setItem.call(this, key, value)
-    }
-  })
-  await page.reload()
-  await expect(page.locator('.strategy-list-item')).toHaveCount(2)
-  await chooseHomeSort(page)
-  await expect(page.getByRole('button', {name:'涨跌幅排序，当前降序',exact:true})).toHaveAttribute('aria-pressed', 'true')
-  expectHomeReads(requests, 2)
-})
-
-test('header product search opens the safe default Newow route', async ({ page }) => {
-  const requests = []
-  await mockMarketHomeApi(page, requests, overview())
-  await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(2)
-  const search = page.getByRole('combobox', { name: '搜索品种' })
-  await search.fill('白银')
-  await page.getByRole('option', { name: /白银.*AG/ }).click()
-  await expect(page).toHaveURL(/\/market\/chart\?/)
-  const url = new URL(page.url())
-  expect(url.pathname).toBe('/market/chart')
-  expect(url.searchParams.get('view')).toBe('newow')
-  expect(url.searchParams.get('symbol')).toBe('ag')
-  expect(url.searchParams.get('frequency')).toBe('1d')
-  expect(url.searchParams.get('series_kind')).toBe('actual_dominant')
-  expect(requests.unexpected).toEqual([])
-})
-
-test('expired overview revalidation retains stale facts and exposes failure', async ({ page }) => {
-  await page.clock.install()
-  let attempts = 0
-  const requests = []
-  await mockMarketHomeApi(page, requests, () => ++attempts === 1 ? degradedStaleOverview() : null)
-  await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(1)
-  await expect(page.locator('.strategy-list-item .market-state-icon--up')).toHaveCount(0)
-  // The home has no manual refresh control. Its visible timer revalidates the five-minute cache.
-  await page.clock.fastForward(6 * 60_000)
-  await expect.poll(() => attempts).toBe(2)
-  await expect(page.getByRole('alert').filter({ hasText: /刷新失败.*上一份成功快照/ })).toBeVisible()
-  await expect(page.locator('.strategy-list-item')).toHaveCount(1)
-  await expect(page.locator('.strategy-list-item .market-state-icon--up')).toHaveCount(0)
-})
-
-test('initial unavailable snapshot invents no counts and no target or product rows', async ({ page }) => {
-  const requests = []
-  await mockMarketHomeApi(page, requests, null)
-  await page.goto('/market')
-  await expect(page.getByText(/没有可展示的上一份成功快照/)).toBeVisible()
-  await expect(page.locator('.strategy-list-item')).toHaveCount(0)
-  await expect(page.getByText(/可用\s*—\s*\/\s*—/)).toHaveCount(0)
-  await page.getByRole('combobox', { name: '搜索品种' }).focus()
-  await expect(page.getByRole('option', { name: /黄金.*AU/ })).toBeVisible()
-  await expect(page.getByText('目录加载失败，无法安全切换品种。', { exact: true })).toHaveCount(0)
-  expectHomeReads(requests)
-})
+async function expectDarkBoard(page, columns) {
+  await expectNoPageOverflow(page)
+  await expect(page.locator('.market-board-page')).toHaveCSS('background-color', 'rgb(13, 19, 27)')
+  await expect(page.locator('.board-panel').filter({ has: table(page) })).toHaveCSS('background-color', 'rgb(21, 30, 41)')
+  await expect(table(page).locator('td.positive').first()).toHaveCSS('color', 'rgb(255, 112, 122)')
+  await expect(table(page).locator('td.negative').first()).toHaveCSS('color', 'rgb(87, 204, 145)')
+  await expect(table(page).getByRole('columnheader')).toHaveText([
+    '', '品种 ↕', '物理合约', '最新价 ↕', '现货价 ↕', '基差 ↕', '基差率 ↕', '涨跌幅 ↓',
+    '成交量 ↕', '持仓量 ↕', '增仓率 ↕', '量比 ↕', '日线 / 周线', '',
+  ])
+  await expect(table(page).getByRole('columnheader', { name: /涨跌幅/ })).toBeVisible()
+  await expect(table(page).getByRole('columnheader', { name: '日线 / 周线' })).toBeVisible()
+  const cards = page.getByRole('article')
+  await expect(cards).toHaveCount(4)
+  const positions = await cards.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().x))
+  expect(new Set(positions).size).toBe(columns)
+  const container = await page.locator('.ws-content').evaluate(node => node.clientWidth)
+  const grid = await page.locator('.board-grid').boundingBox()
+  expect(grid.width).toBeGreaterThan(Math.min(1850, container) * 0.92)
+  expect(grid.width).toBeLessThanOrEqual(Math.min(1850, container))
+}
 
 for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080], [2560, 1440]]) {
-  test(`43-product white home fills ${width}px without overflow and supports row focus while scrolling`, async ({ page }) => {
+  test(`dark 43-product market fills the available board at ${width}px with keyboard focus on the last row`, async ({ page, reads }, testInfo) => {
     await page.setViewportSize({ width, height })
-    const requests = []
-    await mockMarketHomeApi(page, requests, lightHomeOverview())
-    await page.goto('/market')
-    await expect(page.locator('.strategy-list-item')).toHaveCount(43)
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    const list = await page.locator('.strategy-list').boundingBox()
-    expect(list.width).toBeGreaterThan((await page.locator('.ws-content').boundingBox()).width * .92)
-    await expect(page).toHaveScreenshot(`market-home-${width}.png`, { animations: 'disabled', maxDiffPixels: 500 })
-    await page.locator('.strategy-list-item').last().scrollIntoViewIfNeeded()
-    await expect(page.locator('.strategy-list-item').last()).toBeInViewport()
-    await expect(page.getByRole('link', { name: '我的看盘', exact: true })).toBeVisible()
-    await page.locator('.strategy-list-item').last().getByRole('button', { name: /展开策略摘要/ }).focus()
-    await expect(page.locator('.strategy-list-item').last().getByRole('button', { name: /展开策略摘要/ })).toHaveCSS('outline-style', 'solid')
-    expectHomeReads(requests)
+    const { items } = lightHomeOverview()
+    await mockBoard(page, items)
+    await ready(page, 43)
+    await expectDarkBoard(page, 4)
+    const panel = await page.locator('.board-table-wrap').boundingBox()
+    const aside = await page.locator('.board-side').boundingBox()
+    expect(aside.x).toBeGreaterThan(panel.x + panel.width)
+    await page.screenshot({ path: testInfo.outputPath(`market-board-${width}.png`), animations: 'disabled' })
+    const last = rows(page).last()
+    await last.scrollIntoViewIfNeeded()
+    await expect(last).toBeInViewport()
+    await expect(watch(page)).toBeInViewport()
+    const button = last.locator('.board-name')
+    await button.focus()
+    await expect(button).toBeFocused()
+    await expect(button).toHaveCSS('outline-style', 'solid')
+    await button.press('Enter')
+    await expect(button).toHaveAttribute('aria-expanded', 'true')
+    await expect(table(page).locator('.board-expanded')).toBeVisible()
+    expectInitialReads(reads, items)
   })
 }
 
-test('390px compatibility retains readable market and messages without horizontal overflow', { tag: '@contract-alignment' }, async ({ page }) => {
+test('390px dark market scrolls within the table, keeps the side panel below it and opens the selected chart', { tag: '@contract-alignment' }, async ({ page, reads }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  const requests = []
-  await mockMarketHomeApi(page, requests)
-  await page.goto('/market')
-  const list = page.getByRole('region', { name: '品种日周策略列表' })
-  await expect(list).toContainText('涨跌幅')
-  await expect(list.locator('.strategy-list-item')).toHaveCount(2)
-  await expect(list.getByRole('img', { name: '趋势来源待确认', exact: true })).toHaveCount(2)
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await expect(list).toHaveScreenshot('market-home-390-list.png', { animations: 'disabled', maxDiffPixels: 400 })
-  await expect(page).toHaveScreenshot('market-home-390.png', { fullPage: true, animations: 'disabled', maxDiffPixels: 400 })
-  await page.getByRole('link', { name: '消息' }).click()
-  await expect(page.getByLabel('历史消息')).toBeVisible()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.getByRole('link', { name: '行情总览' }).click()
-  await list.getByRole('button', { name: '白银展开策略摘要' }).click()
-  await list.getByRole('link', { name: '白银趋势策略详情' }).click()
-  await expect(page).toHaveURL(/view=newow.*symbol=ag/)
-})
-
-for (const state of ['loading', 'failed', 'empty']) {
-  test(`product directory remains usable when overview is ${state}`, async ({ page }) => {
-    const requests = []
-    await mockMarketHomeApi(page, requests)
-    let release
-    const pending = new Promise(resolve => { release = resolve })
-    await page.route('**/market/research/home-overview', async route => {
-      if (state === 'loading') await pending
-      if (state !== 'empty') return route.abort()
-      const value = overview()
-      value.status = 'degraded'; value.freshness = 'unavailable'
-      value.participant_count = 0; value.unavailable_count = 2; value.items = []
-      value.summary = Object.fromEntries(Object.keys(value.summary).map(key => [key, 0]))
-      value.sectors = value.sectors.map(item => ({ ...item, participant_count: 0, median_price_change_1d: null }))
-      return route.fulfill({ json: value })
-    })
-    try {
-      await page.goto('/market')
-      if (state === 'empty') {
-        await expect(page.locator('.market-home-empty')).toContainText('暂无可用品种')
-        await expect(page.getByText('行情快照暂不可用；没有可展示的上一份成功快照。')).toHaveCount(0)
-      }
-      const search = page.getByRole('combobox', { name: '搜索品种' })
-      await search.fill('黄金')
-      await expect(page.getByRole('option', { name: /黄金.*AU/ })).toBeVisible()
-      await search.press('Escape')
-      await page.getByRole('link', { name: '消息' }).click()
-      await page.getByRole('button', { name: '筛选' }).click()
-      await page.locator('.market-message-filters select').selectOption('au')
-      await expect.poll(() => requests.includes('history:all:au:first')).toBe(true)
-      await page.locator('.market-message-filters select').selectOption('jm')
-      await expect.poll(() => requests.includes('history:all:jm:first')).toBe(true)
-      expect(requests.filter(path => path === '/api/v1/market/product-directory')).toHaveLength(1)
-      expect(requests.unexpected).toEqual([])
-      expect(requests.pageErrors).toEqual([])
-    } finally { release() }
-  })
-}
-
-
-test('directory automatic retry and expiry retain accepted options independently from quotes', async ({ page }) => {
-  await page.clock.install()
-  const requests = []
-  await mockMarketHomeApi(page, requests)
-  let fail = true
-  await page.route('**/market/product-directory', route => fail ? route.abort() : route.fallback())
-  await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(2)
-  const search = page.getByRole('combobox', { name: '搜索品种' })
-  await search.fill('黄金')
-  await expect(page.getByText('目录加载失败，无法安全切换品种。', { exact: true })).toBeVisible()
-  fail = false
-  // A failed directory is retried on the next visible one-minute tick.
-  await page.clock.fastForward(60_001)
-  await search.focus()
-  await expect(page.getByRole('option', { name: /黄金.*AU/ })).toBeVisible()
-  fail = true
-  // A successful directory has a 24-hour TTL; revalidation failure must retain its options.
-  await page.clock.fastForward(24 * 60 * 60_000 + 60_001)
-  await search.focus()
-  await expect(page.getByText('目录刷新失败，已保留上次选项。')).toBeVisible()
-  await expect(page.getByRole('option', { name: /黄金.*AU/ })).toBeVisible()
-  await expect(page.locator('.strategy-list-item')).toHaveCount(2)
+  await mockBoard(page)
+  await ready(page)
+  await expectDarkBoard(page, 2)
+  const wrap = page.locator('.board-table-wrap')
+  const panel = await wrap.boundingBox()
+  expect((await page.locator('.board-side').boundingBox()).y).toBeGreaterThan(panel.y + panel.height)
+  expect(await wrap.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
+  await expectNoRetiredPanels(page)
+  await page.screenshot({ path: testInfo.outputPath('market-board-390.png'), fullPage: true, animations: 'disabled' })
+  await quote(page).locator('.board-name').click()
+  await expect(table(page).locator('.board-expanded')).toContainText('日线 偏多 / 周线 偏多')
+  const action = quote(page).getByRole('button', { name: '看图 ›' })
+  await action.scrollIntoViewIfNeeded()
+  await expect(action).toBeInViewport()
+  expect(await wrap.evaluate(node => node.scrollLeft)).toBeGreaterThan(0)
+  await expectNoPageOverflow(page)
+  expectInitialReads(reads)
+  await action.click()
+  await expectChart(page, 'ag')
 })
 
 for (const width of [1440, 390]) {
-  test(`source price gap keeps recovered quote and unavailable change at width ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 })
-    const value = overviewWithDailyGap(['daily_price_interrupted', 'daily_rewarming'])
-    await mockMarketHomeApi(page, [], value)
-    await page.goto('/market')
-    const row = page.locator('.strategy-list-item').filter({ hasText: '白银' })
-    await expect(row).toBeVisible()
-    const quality = row.locator('.list-quality-note')
-    await expect(quality).toHaveText('历史日线曾有无效价格；日趋势重新预热中')
-    await expect(quality).toBeVisible()
-    expect((await quality.boundingBox()).height).toBeGreaterThan(15)
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    await expect(row.locator('.list-price')).toContainText('100')
-    await expect(row.locator('.list-change')).toHaveText('—')
-    await expect(page.locator('.market-home-snapshot')).toContainText('数据为上一完整交易日收盘价')
-    await page.screenshot({ path: `/private/tmp/guiyi-home-quality-${width}.png` })
-    // Quality is exposed on each product now, rather than in a removed global disclosure.
-    const pending = row.locator('.list-periods').getByRole('img', { name: '数据不足', exact: true })
-    await expect(pending).toHaveCount(2)
-    await expect(pending.first()).toBeVisible()
-    await expect(row.locator('.list-reference')).toHaveText('--')
-    await expect(row.locator('.market-state-icon--up')).toHaveCount(0)
-  })
-
-  test(`unknown daily history gap preserves quote without describing rewarming at width ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 })
-    const value = overviewWithDailyGap(['daily_history_unavailable'])
-    await mockMarketHomeApi(page, [], value)
-    await page.goto('/market')
-    const row = page.locator('.strategy-list-item').filter({ hasText: '白银' })
-    const quality = row.locator('.list-quality-note')
-    await expect(quality).toHaveText('日线历史不完整；日线指标不可用')
-    await expect(quality).toBeVisible()
-    expect((await quality.boundingBox()).height).toBeGreaterThan(15)
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    await expect(row).not.toContainText('重新预热中')
-    await expect(row.locator('.list-price')).toContainText('100')
-    await expect(row.locator('.list-change')).toHaveText('—')
-  })
-}
-
-test('messages disclose partial source coverage and expose all supported frequency filters', async ({ page }) => {
-  const requests = []
-  await mockMarketHomeApi(page, requests)
-  await page.route('**/api/market/messages?**', route => route.fulfill({ json: {
-    items: [], next_cursor: null, available_count: 0, coverage: 'partial',
-    sources: { newow: { ...newowSource.newow, status: 'unavailable' } },
-    snapshot: { cutoff: '2026-10-15T08:00:00Z' },
-  } }))
-  await page.goto('/market')
-  await page.getByRole('link', { name: '消息', exact: true }).click()
-  await expect(page.getByText('当前可读取范围内暂无匹配消息，覆盖不完整')).toBeVisible()
-  await expect(page.getByText(/牛哇参考：读取失败/)).toBeVisible()
-  for (const label of ['全部周期', '60分钟', '日线', '周线']) await expect(page.getByRole('button', { name: label, exact: true })).toBeEnabled()
-  await expect(page.getByRole('button', { name: '5分钟', exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: '60分钟', exact: true }).click()
-  await expect(page.getByRole('button', { name: '60分钟', exact: true })).toHaveAttribute('aria-pressed', 'true')
-})
-
-
-test('missing projections display computing without requesting strategy computation', async ({ page }) => {
-  const requests = []
-  await mockMarketHomeApi(page, requests)
-  await page.route('**/api/v1/market/newow/home-projection', route => {
-    const value = homeProjection(lightHomeOverview().items.map(item => ({ product: item.symbol, strategies: Object.fromEntries(['trend','oscillation'].map(strategy => [strategy, Object.fromEntries(['1d','1w'].map(period => [period, {status:'unavailable',state:null}]))])) })))
-    for (const item of value.items) { item.projection_status = 'missing'; item.computed_at = null; item.period_status = {'1d':'missing','1w':'missing'} }
-    return route.fulfill({json:value})
-  })
-  await page.goto('/market')
-  await expect(page.locator('.strategy-list-item').first()).toContainText('计算中')
-  expect(requests.all.some(item => /home-cards|home-card-performance|home-card-display-cache/.test(item.url.pathname))).toBe(false)
-})
-
-test('message types restore twenty-row pages and cursor without a second request', async ({ page }) => {
-  const requests = []
-  await mockMarketHomeApi(page, requests, overview(), runtime(), url => historyPage(historyEvents(url.searchParams.get('cursor') ? 21 : 1, 20), url.searchParams.get('cursor') ? 'third' : 'second'))
-  await page.goto('/market')
-  await page.getByRole('link', { name: '消息', exact: true }).click()
-  const rows = page.locator('.market-message-list > button')
-  await expect(rows).toHaveCount(20)
-  await page.getByRole('button', { name: '加载更多', exact: true }).click()
-  await expect(rows).toHaveCount(40)
-  await page.getByRole('button', { name: '趋势策略', exact: true }).click()
-  await expect(rows).toHaveCount(20)
-  const before = requests.filter(value => value.startsWith('history:')).length
-  await page.getByRole('button', { name: '全部策略', exact: true }).click()
-  await expect(rows).toHaveCount(40)
-  await page.waitForTimeout(100)
-  expect(requests.filter(value => value.startsWith('history:')).length).toBe(before)
-  await page.getByRole('button', { name: '加载更多', exact: true }).click()
-  await expect.poll(() => requests.filter(value => value.endsWith(':third')).length).toBe(1)
-  expect(requests.pageErrors).toEqual([])
-})
-
-test('message search debounces typing and Enter/filter submit the latest text once', async ({ page }) => {
-  const requests = [], queries = []
-  await mockMarketHomeApi(page, requests, overview(), runtime(), url => { queries.push(new URL(url)); return historyPage() })
-  await page.goto('/market')
-  await page.getByRole('link', { name: '消息', exact: true }).click()
-  await expect(page.locator('.market-message-list > button')).toHaveCount(2)
-  const search = page.getByRole('searchbox', { name: '搜索消息' })
-  await search.fill('j'); await search.fill('jm')
-  await page.waitForTimeout(150); expect(queries).toHaveLength(1)
-  await expect.poll(() => queries.length).toBe(2)
-  expect(queries.at(-1).searchParams.get('search')).toBe('jm')
-  await search.fill('ag'); await search.press('Enter')
-  await expect.poll(() => queries.length).toBe(3)
-  await page.waitForTimeout(400); expect(queries).toHaveLength(3)
-  await search.fill('rb'); await page.getByRole('button', { name: '趋势策略', exact: true }).click()
-  await expect.poll(() => queries.length).toBe(4)
-  expect(queries.at(-1).searchParams.get('search')).toBe('rb')
-  await page.waitForTimeout(400); expect(queries).toHaveLength(4)
-  expect(requests.pageErrors).toEqual([])
-})
-
-test('a changed background message snapshot waits for clicking the update notice', async ({ page }) => {
-  const requests = []
-  await mockMarketHomeApi(page, requests)
-  let version = 1
-  await page.route('**/api/market/messages?**', route => {
-    const event = historyEvents(version, 1)[0]
-    return route.fulfill({ json: {
-      dataset_hash: `version-${version}`, items: [{ source: 'newow', id: String(event.id), symbol: event.symbol, bar_end: event.bar_end, event }],
-      next_cursor: null, resume_cursor: null, available_count: 1, coverage: 'complete', sources: newowSource, snapshot: { cutoff: new Date().toISOString() },
-    } })
-  })
-  await page.goto('/market')
-  await page.getByRole('link', { name: '消息', exact: true }).click()
-  const firstTime = await page.locator('.market-message-list time').getAttribute('datetime')
-  await page.clock.setFixedTime(new Date(Date.now() + 31_000))
-  version = 2
-  await page.getByRole('button', { name: '趋势策略', exact: true }).click()
-  await expect(page.locator('.market-message-list > button')).toHaveCount(1)
-  await page.getByRole('button', { name: '全部策略', exact: true }).click()
-  const notice = page.getByRole('button', { name: '消息已更新，点击查看', exact: true })
-  await expect(notice).toBeVisible()
-  await expect(page.locator('.market-message-list time')).toHaveAttribute('datetime', firstTime)
-  await notice.click()
-  await expect(notice).toHaveCount(0)
-  await expect(page.locator('.market-message-list time')).not.toHaveAttribute('datetime', firstTime)
-  expect(requests.pageErrors).toEqual([])
-})
-
-
-for (const width of [1440, 390]) {
-  for (const rewarming of [false, true]) {
-    test(`weekly source quality disclosure rewarming=${rewarming} at width ${width}`, async ({ page }) => {
+  for (const interrupted of [true, false]) {
+    test(`${interrupted ? 'interrupted' : 'insufficient'} daily history keeps the recovered price at ${width}px`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: 900 })
-      const reasons = ['weekly_price_interrupted', ...(rewarming ? ['weekly_rewarming'] : [])]
-      await mockMarketHomeApi(page, [], overviewWithDailyGap(reasons))
-      await page.goto('/market')
-      const row = page.locator('.strategy-list-item').filter({ hasText: '白银' })
-      const quality = row.locator('.list-quality-note')
-      if (rewarming) {
-        await expect(quality).toHaveText('历史周线曾受源价格异常影响；周趋势重新预热中')
-        await expect(quality).toBeVisible()
+      const items = products()
+      Object.assign(items[0], {
+        reason_codes: interrupted ? ['daily_price_interrupted', 'daily_rewarming'] : [],
+        daily_trend: 'unavailable', price_change_1d: null, volume_ratio20: null,
+      })
+      await mockBoard(page, items)
+      await ready(page)
+      const row = quote(page)
+      await expect(cell(row, 3)).toHaveText('100.00')
+      await expect(cell(row, 7)).toHaveText('—')
+      await expect(cell(row, 11)).toHaveText('—')
+      await expect(cell(row, 12).locator('[data-trend]').first()).toHaveAttribute('data-trend', 'unavailable')
+      await row.locator('.board-name').click()
+      const side = page.locator('.board-side')
+      await expect(side).toContainText('已完成日线 · 2026-09-02')
+      await expect(table(page).locator('.board-expanded')).toContainText('日线 待核验 / 周线 偏多')
+      await expectNoRetiredPanels(page)
+      if (interrupted) {
+        const notice = '日线从最后一次缺价后重算 · 日线预热中'
+        await expect(cell(row, 12)).toHaveAttribute('title', '待核验 / 偏多 · ' + notice)
+        await expect(cell(row, 12).getByText('断点')).toBeVisible()
+        const quality = side.getByText(notice, { exact: true })
+        await quality.scrollIntoViewIfNeeded()
+        await expect(quality).toBeInViewport()
+        expect((await quality.boundingBox()).height).toBeGreaterThan(15)
+        await page.screenshot({ path: testInfo.outputPath(`quality-${width}.png`) })
       } else {
-        await expect(quality).toHaveCount(0)
+        await expect(cell(row, 12)).toHaveAttribute('title', '待核验 / 偏多')
+        await expect(side).not.toContainText('预热')
+        await expect(row).not.toContainText('断点')
       }
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      await expectNoPageOverflow(page)
+    })
+  }
+
+  for (const rewarming of [false, true]) {
+    test(`weekly interruption discloses ${rewarming ? 'rewarming' : 'recovered trend'} at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      const items = products()
+      items[0].reason_codes = ['weekly_price_interrupted', ...(rewarming ? ['weekly_rewarming'] : [])]
+      items[0].weekly_trend = rewarming ? 'unavailable' : 'up'
+      await mockBoard(page, items)
+      await ready(page)
+      const row = quote(page)
+      await row.locator('.board-name').click()
+      const notice = '周线从最后一次缺价后重算' + (rewarming ? ' · 周线预热中' : '')
+      await expect(cell(row, 12)).toHaveAttribute('title', (rewarming ? '偏多 / 待核验 · ' : '偏多 / 偏多 · ') + notice)
+      await expect(cell(row, 12).getByText('断点')).toBeVisible()
+      await expect(page.locator('.board-side').getByText(notice, { exact: true })).toBeVisible()
+      await expect(cell(row, 7)).toHaveText('+1.00%')
+      await expect(cell(row, 11)).toHaveText('1.20')
+      await expectNoPageOverflow(page)
     })
   }
 }
