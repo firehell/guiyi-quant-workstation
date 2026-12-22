@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>苏冰课程复刻 · 离线研究</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5f0;color:#192e34;font:15px/1.65 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{background:#183b3f;color:#fff;padding:30px max(4vw, (100vw - 1170px)/2)}header p{color:#d3e5dc}h1{font-size:clamp(26px,4vw,40px);margin:5px 0}
+main{max-width:1230px;margin:auto;padding:18px clamp(12px,3vw,30px) 65px}nav{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 20px}
+button,select{font:inherit;background:white;border:1px solid #cbd4d2;border-radius:6px;color:inherit;padding:5px 12px;max-width:100%;cursor:pointer}
+button[aria-current=true]{background:#183b3f;color:white}label{display:inline-block;margin:0 14px 12px 0}select{margin-left:7px}
+h2{font-size:21px;font-weight:650;margin:20px 0 6px}p{margin:6px 0 14px}small{color:#556967}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:12px 0 16px}
+article,.pane{background:#fff;border-radius:9px;border:1px solid #e0e2dc}article{padding:13px 17px}article strong{display:block;font-size:23px}
+.pane{overflow:auto;margin-bottom:15px;max-height:70vh}table{background:white;width:100%;border-collapse:collapse;white-space:nowrap;font-size:14px}
+th,td{text-align:right;padding:9px 11px;border-bottom:1px solid #eef0ed}th{background:#edf0eb;position:sticky;top:0}td:first-child,th:first-child{text-align:left}
+tr:hover td{background:#fff9eb}.positive{color:#aa412f}.negative{color:#007667}.wrap{min-width:230px;white-space:normal;text-align:left}
+a{color:#13666b}summary{cursor:pointer}details{padding:8px 0}code{overflow-wrap:anywhere}
+aside{background:#fff3d3;padding:14px 18px;border-left:4px solid #c99225;margin:16px 0}hr{border:0;border-top:1px solid #cbd4d2;margin:24px 0}
+</style>
+<header>归一量化　/　离线研究　/　2026-12-22
+<h1>苏冰课程复刻</h1>
+<p>用同一套规则对照课堂判断、账户成交和跨期表现。金额单位为人民币元。研究账户与持续 Paper 原账分开。</p>
+</header>
+<main>
+<nav id="tabs"></nav><div id="controls"></div><section id="view"></section>
+<hr><small>历史研究 · 完成线后等待可交易时点 · 实月逐日费用 · 单边不利滑点 · 未平仓按日结估值，不纳入胜负。原生订单及逐条依据保存在对应 Run。</small>
+</main>
+<script id="study" type="application/json">@@STUDY@@</script>
+<script>
+const byId=id=>document.getElementById(id)
+const data=JSON.parse(byId('study').textContent)
+const esc=x=>String(x??'—').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const num=(n,k=0)=>Number(n).toLocaleString('zh-CN',{minimumFractionDigits:k,maximumFractionDigits:k})
+const cash=n=>'<b class="'+(Number(n)>0?'positive':'negative')+'">'+(Number(n)>0?'+':'')+num(n)+'</b>'
+const pct=n=>n==null?'—':num(n,2)+'%'
+const rate=r=>r.closed?r.wins+'/'+r.closed+' · '+pct(100*r.wins/r.closed):'无平仓'
+const stamp=x=>new Date(x).toLocaleString('sv-SE',{hour12:false,timeZone:'Asia/Shanghai'}).slice(0,16)
+const table=(labels,rows)=>'<div class="pane"><table><thead><tr>'+labels.split('|').map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
+const tiles=items=>'<div class="tiles">'+items.map(([label,value])=>'<article><small>'+label+'</small><strong>'+value+'</strong></article>').join('')+'</div>'
+const names={jm:'焦煤',j:'焦炭',sa:'纯碱',m:'豆粕',p:'棕榈油',ma:'甲醇',c:'玉米',ap:'苹果',cj:'红枣',i:'铁矿石',fg:'玻璃',cf:'棉花',lh:'生猪',oi:'菜籽油',pk:'花生',pp:'聚丙烯',sr:'白糖',ta:'PTA',ur:'尿素',v:'聚氯乙烯'}
+const windows={development:'焦煤开发期 · 2023 至 2026 年一季度',holdout:'焦煤已见历史 · 2022 年',universe:'前窗 · 2023-01-03 至 2024-03-29',forward:'后窗 · 2024-07-01 至 2026-06-30'}
+const methods={course:'主流程',immediate:'只看交叉当根',fixed15:'只用 15 分钟入场',confirmed:'只等合格突破（事后）',attention:'盘前选品'}
+const products={course:methods.course,attention:methods.attention}
+const locate=(w,p,v,t)=>data.accounts.find(r=>r.window===w&&r.product===p&&r.variant===v&&r.ticks===t)
+const link=r=>'<a href="'+esc(r.path||[r.window,r.product,r.run_id].join('/')+'.json')+'" title="'+r.run_id+'">'+r.run_id.slice(0,10)+'</a>'
+const sides={LONG:'多',SHORT:'空'}
+const options={period:'development',cost:1,method:'course',frequency:'all',view:'焦煤对照',filter:'全部',stage:'全部'}
+function choice(key,label,values){
+  return '<label>'+label+'<select data-key="'+key+'">'+Object.entries(values).map(([v,n])=>'<option value="'+esc(v)+'" '+(String(options[key])===v?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label>'
+}
+const cost=()=>choice('cost','单边滑点',{1:'1 跳',2:'2 跳'})
+const period=()=>choice('period','窗口',{development:windows.development,holdout:windows.holdout})
+function stats(r){return [rate(r),cash(r.net),r.open_qty]}
+function quarters(r){
+  const scale=Math.max(...Object.values(r.quarters).map(n=>Math.abs(Number(n))),1)
+  return '<h2>焦煤主流程逐季净额</h2><article>'+Object.entries(r.quarters).map(([q,n])=>{
+    const width=50*Math.abs(Number(n))/scale
+    const margin=Number(n)<0?50-width:50
+    return '<div style="display:grid;grid-template-columns:75px 1fr 90px;align-items:center;padding:3px 0"><span>'+esc(q)+'</span><div style="background:linear-gradient(to right,transparent calc(50% - .5px),#becaca 50%,transparent calc(50% + .5px))"><div style="height:13px;margin-left:'+margin+'%;width:'+width+'%;background:'+(Number(n)>0?'#bd5947':'#208873')+'"></div></div><span style="text-align:right">'+cash(n)+'</span></div>'
+  }).join('')+'</article>'
+}
+function jm(){
+  const w=options.period,t=options.cost
+  const group=data.accounts.filter(r=>r.window===w&&r.ticks===t)
+  const main=locate(w,'jm','course',t),ref=data.baseline.find(r=>r.window===w&&r.ticks===t)
+  const rows=group.map(r=>[methods[r.variant],r.applications,rate(r),cash(r.net),pct(r.drawdown_pct),num(r.fees),r.open_qty,link(r)])
+  rows.push(['V5 + ATR 历史基准','—',rate(ref),cash(ref.net),pct(ref.max_drawdown_pct),'—',0,link(ref)])
+  const parts={...main.by_frequency,...main.by_side}
+  return tiles([['主流程净额',cash(main.net)],['整轮胜率',pct(main.win_rate_pct)],['最大日结回撤',pct(main.drawdown_pct)],['已平轮次中兼有交接和减仓',main.handover_and_reduced+' 笔']])+
+    '<p>已平盈利合计 '+cash(main.profit)+'，已平亏损合计 '+cash(main.loss)+'，未平整轮含日结估值 '+cash(main.open_marked_net)+'。</p>'+
+    '<p>每组从 100 万元空仓启动。申请包含被风控或占仓拦截的信号。分批退出合并为一轮。更改滑点也可能改变连亏停手和后续开仓。</p>'+
+    table('焦煤账户|申请|盈利 / 平仓 · 胜率|净额|日结回撤|费用|余仓手数|Run',rows)+
+    '<h2>主流程按入场周期及方向拆分</h2><p>同一批交易的两个视角，各周期有竞争和交接。</p>'+
+    table('分组|盈利 / 平仓 · 胜率|归属净额|余仓手数',Object.entries(parts).map(([k,r])=>[sides[k]||k,...stats(r)]))+
+    '<h2>按交易日等分三段</h2><p>连续持仓，按日结差额分段，未重新训练。两个窗口均已看过。</p>'+
+    table('方法|前段|中段|后段|最大单笔盈利|最大单笔亏损',group.map(r=>[methods[r.variant],...r.thirds.map(n=>cash(n)),cash(r.biggest),cash(r.worst)]))+quarters(main)
+}
+function cross(){
+  const t=options.cost,v=options.method,f=options.frequency,ws=['universe','forward']
+  const rows=Object.entries(names).map(([p,name])=>{
+    const detail=ws.flatMap(w=>{
+      const r=locate(w,p,v,t),x=f==='all'?r:r.by_frequency[f]
+      return x?[cash(x.net),rate(x),x.open_qty,link(r)]:['—','—','—',link(r)]
+    })
+    return [name+' · '+p.toUpperCase(),...detail]
+  })
+  const totals=data.cross.filter(r=>r.ticks===t)
+  const summary=totals.map(r=>[windows[r.window],methods[r.variant],r.profitable+'/20',rate(r),cash(r.median),r.variant==='course'?'—':r.improved+'/20'])
+  const stable=totals.find(r=>r.variant===v).stable.map(p=>names[p])
+  return '<h2>单品种账户，全部入场周期</h2><p>按盘前已知的前五交易日滚动选品。绝对涨跌幅超过 1% 且排前十，五日累计至少两天才关注。各账户独立从空仓启动，后窗含已用于焦煤开发的日期。</p>'+
+    '<p>盈利品种和净额中位数按 20 个独立账户计算。胜率按已平轮次合计，交易更多的品种权重更大。</p>'+
+    table('历史窗口|条件|盈利品种|盈利 / 平仓 · 胜率|净额中位数|较主流程提高',summary)+
+    '<aside>'+methods[v]+'在两个窗口、两档成本下均为正的品种有 '+stable.length+' 个。'+(stable.join('、')||'没有品种同时满足。')+' 这是事后描述，未据此重新筛选。</aside>'+
+    '<h2>同一品种跨期读回</h2><p>'+windows.universe+'　/　'+windows.forward+'</p>'+
+    choice('frequency','只看入场周期',{all:'全部', '15m':'15 分钟','30m':'30 分钟','60m':'60 分钟'})+
+    '<p>周期筛选只拆分该账户实际出现的交易，单独运行一种周期会改变资金占用和停手机会。无对应交易留空。</p>'+
+    table('品种|前窗净额|前窗胜率|余仓|Run|后窗净额|后窗胜率|余仓|Run',rows)
+}
+const reasons={FAR:'远离零轴',LOCAL_EMA:'本周期价线或斜率',UPPER_EMA:'上级均线',CHOP:'反复穿越',OPENING_BOX:'未出开盘区间',PASS:'通过',UNPROVEN:'缺证',
+  B19_STRICT_MANAGING_CLOSE_THROUGH_EMA21:'收盘穿过主管均线',FIRST_PREVIOUS_EXTREME:'首次收破前根极值',A20_REVERSE_CROSS:'反向交叉',
+  P14_CURRENT_15M_OR_30M_LOSS_AT_1450:'尾盘浮亏',P11_60M_HELD_SIX_OR_MORE_CURRENT_REMAINING_LOSS:'60 分钟计时浮亏',
+  T6_SIX_FULL_60M_AFTER_HANDOVER_CURRENT_REMAINING_LOSS:'交接后六小时浮亏',RANK1_CHANGED_CLOSE_OLD:'换月清旧仓',
+  P9_MANAGEMENT_CLOSE_REACHED_INITIAL_PROTECTION:'触及初始保护',P7_PRODUCT_NET_LOSS_STREAK:'连续亏损停手',QUEUED:'已排队',SAME_CLOCK_CHANGE_OR_OCCUPIED:'占仓或同刻变动'}
+const why=x=>esc(reasons[x]||x)
+function journey(){
+  const r=locate(options.period,'jm','course',options.cost)
+  const items=r.rounds.filter(z=>options.stage==='全部'||(options.stage==='等突破'?z.kind==='BREAK':options.stage==='期末未平'?!z.closed:z.steps.some(s=>s.action==='HANDOVER')))
+  const action={REDUCE:'减仓',CLEAR:'全平',HANDOVER:'交接',OPEN:'开仓',ROLL_CLOSE_OLD:'平旧月'}
+  const rows=items.map(z=>[stamp(z.signal_at),z.contract,sides[z.side],z.frequency,z.kind==='BREAK'?'等突破':'交叉',cash(z.net),z.open_qty,
+    '<details><summary>逐笔查看</summary>'+z.steps.map(s=>s.action==='FILL'?stamp(s.at)+' '+action[s.role]+' '+s.qty+' 手 × '+esc(s.price)+' · 费用 '+num(s.fee,2)+'<br>回执 '+stamp(s.received):stamp(s.at)+' '+s.freq+' '+action[s.action]+' '+(s.target||s.reasons.map(why).join(' '))).join('<hr>')+'</details>'])
+  return '<p>主流程 · '+link(r)+' · 北京时间。每次成交分别列模型成交时间与回执时间。退出指令本身不会改变手数。</p>'+
+    table('信号|实月|方向|开仓周期|触发|净额|余仓|决策及成交',rows)+
+    '<h2>放弃与风控</h2><p>交叉和突破复查按周期分别计数。通过后合并同一时点的信号，冲突时放弃，同向时取最大周期，账户按合并后的申请计数。</p>'+table('阶段|主要原因|次数',Object.entries(r.events).map(([k,n])=>[k.startsWith('BREAK')?'突破复查':'交叉',why(k.split('/')[1]),n]).concat(Object.entries(r.statuses).map(([k,n])=>['账户',why(k),n])))
+}
+function behavior(){
+  const a=data.human.summary.all,old=a.original.selected,newer=a.corrected.selected,rows=data.human.rows
+  const shifted=rows.filter(x=>x.corrected==='OPEN_'+x.side&&x.selected===false&&x.other_side===x.side)
+  const act=x=>({OPEN_LONG:'开多',OPEN_SHORT:'开空',DO_NOT_OPEN:'放弃',OBSERVE:'观察'})[x]||'—'
+  const near=x=>({NEAR:'近',FAR:'远',UNPROVEN:'缺证'})[x]||'—'
+  return '<h2>人工已答图 · 技术信号</h2><p>只比较同一实月、周期、时刻和方向。观察与放弃在二分类里归为不开。多周期选择后仍可能被占仓、风控或撮合限制拦下。旧题不计新盲验。</p>'+
+    tiles([['近远一致',a.near_correct+' / '+a.charts],['原答开或不开一致',old.agree+' / '+old.answers],['订正后一致',newer.agree+' / '+newer.answers],['人工要开且同周期选中',newer.both_open+' / '+newer.human_opens],['同周期漏选 / 多选',newer.missed+' / '+newer.extra]])+
+    '<p>同周期漏选中有 '+shifted.length+' 张在更大周期选中了同向信号（'+shifted.map(x=>esc(x.case)).join('、')+'）。没有对应账户申请的行在最后一列留空。</p>'+
+    table('题号|实月|时点|周期|方向|人工远近|模型远近|原答|订正后|本周期|本周期被选中|同时入选其他周期|账户',rows.map(x=>[esc(x.case),x.contract,stamp(x.at),x.frequency,sides[x.side],near(x.human_near),near(x.near),act(x.original),act(x.corrected),why(x.reason),x.selected==null?'缺证':x.selected?'是':'否',x.other_frequency?x.other_frequency+' '+sides[x.other_side]:'—',why(x.status)]))+
+    '<h2>这些题目里，哪些时点实际触发了回测开仓</h2><p>从有实量答复的图出发，按原信号时刻、品种和实月对应主流程 1 跳成交。焦煤用开发期，纯碱用前窗。改由其他周期开仓单列，仍计作原周期未选中。人只回答入场，表中盈亏由程序管理，不能当作人的交易结果。</p>'+
+    table('题号|实月|图上时点|人工订正|图上周期|实际入场周期|同周期同方向|回测开仓时间|手数|已平净额|Run',data.human.entries.map(x=>[esc(x.case),x.contract,stamp(x.signal_at),act(x.corrected),x.chart_frequency,x.frequency+' '+sides[x.side],x.same?'是':'否',stamp(x.entry_at),x.quantity,x.closed?cash(x.net):'未平',link(locate(x.product==='jm'?'development':'universe',x.product,'course',1))]))+
+    '<h2>第一期第 024 课 · JM2401 五分钟</h2><p>死叉进入观察，比较此前四根低点与相邻量。10:55 第一次放量收破时，上级尚未支持。11:25 再次放量且上级转为支持。受本图启发的 SMA 规则只用于对照，没有据此生成五分钟成交。</p>'+
+    table('时间|收盘|此前四低|量比|5 分钟 SMA21|在先 15 分钟收盘|在先 SMA21|复查',data.lesson.bars.map(x=>[x.at,num(x.close,1),num(x.low4,1),num(x.ratio,2),num(x.sma21,2),num(x.prior_close,1),num(x.prior_sma,2),({OBSERVE:'开始观察',RECHECK_FAILED:'上级未通过',WAIT:'等待',SHORT_OPPORTUNITY:'满足条件'})[x.state]||esc(x.state)]))
+}
+function cards(){
+  const list=data.cards.filter(x=>options.filter==='全部'||x.status===options.filter)
+  return '<p>23 课的 132 张规则卡包含重复命题、教学例外和非交易材料。分类按本次程序实际动作，不按张数推算复刻比例。</p>'+
+    table('卡号|课程题目|程序覆盖|依据与缺口',list.map(x=>[esc(x.id),esc(x.title),esc(x.status),'<div class="wrap">'+esc(x.detail)+'</div>']))
+}
+function proof(){
+  const parts=data.accounts.flatMap(r=>r.partials.map(x=>[link(r),x.contract,stamp(x.time),x.role,x.requested,x.filled,x.status]))
+  return tiles([['已核验回测',data.accounts.length],['输入组',data.proofs.length],['截断前缀',data.proofs.reduce((n,x)=>n+x.prefixes,0)],['部分成交回执',parts.length]])+
+  '<p>每个输入组单独核对实月分钟、日历、决策、原生回执和日结权益。相同历史会在不同研究窗口重叠。回执时间按北京时间显示。</p>'+
+  table('Run|实月|部分成交回执|动作|委托|已成交|原生委托终态',parts)+
+  '<h2>按输入组复核</h2>'+table('窗口 / 品种|风险分钟|前缀截面|完整摘要',data.proofs.map(p=>[esc(p.path.split('/verified')[0]),num(p.minutes),p.prefixes,'<a href="'+esc(p.path)+'">'+p.path.split('verified-')[1].slice(0,14)+'</a>']))
+}
+const selectSet=list=>Object.fromEntries(['全部',...new Set(list)].map(k=>[k,k]))
+const tabs={
+  '焦煤对照':[()=>period()+cost(),jm],
+  '成交与放弃':[()=>period()+cost()+choice('stage','筛选',selectSet(['等突破','有交接','期末未平'])),journey],
+  '跨品种与跨期':[()=>choice('method','选品方式',products)+cost(),cross],
+  '人工与课例':[()=>'',behavior],
+  '课程覆盖':[()=>choice('filter','规则状态',selectSet(data.cards.map(x=>x.status))),cards],
+  '证据核验':[()=>'',proof]
+}
+function show(){
+  byId('tabs').innerHTML=Object.keys(tabs).map(k=>'<button data-tab="'+k+'" aria-current="'+(k===options.view)+'">'+k+'</button>').join('')
+  const [toolbar,body]=tabs[options.view]
+  byId('controls').innerHTML=toolbar()
+  byId('view').innerHTML=body()
+}
+document.addEventListener('click',e=>{if(e.target.dataset.tab){options.view=e.target.dataset.tab;show()}})
+document.addEventListener('change',e=>{const k=e.target.dataset.key;if(k){options[k]=k==='cost'?Number(e.target.value):e.target.value;show()}})
+show()
+</script></html>
