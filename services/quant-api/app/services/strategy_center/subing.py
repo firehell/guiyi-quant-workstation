@@ -1,57 +1,81 @@
-"""Read-only projection of audited, independent V5 Backtest Center accounts."""
-from decimal import Decimal
-from hashlib import sha256
-import json
-from pathlib import Path
+"""Read-only directory view of the shared SuBing Paper account."""
+import re
+
+from guiyi_quant.subing_one_lot import EXPANDED_PORTFOLIO_PRODUCTS, portfolio_policy
 
 from .reads import projection, version
 
-SOURCE = "回测中心 · 苏冰 V5 历史研究"
-STUDY = "subing-v5-universe-v1"
-POLICY = "subing15_V5"
-ARCHIVE = Path(__file__).with_name("subing_v5_results.json")
-ARCHIVE_SHA256 = "b0ff8a4b8f860ad1ebf29c4eb9108471740f1fbe1dcac391ff02e4ff00401877"
+SOURCE = "模拟交易中心 · 苏冰共享 Paper"
+_STATUS = {
+    "RUNNING": "AVAILABLE",
+    "SESSION_BREAK": "WAITING_SESSION",
+    "SESSION_COMPLETE": "WAITING_SESSION",
+    "SESSION_CLOSED": "WAITING_SESSION",
+    "NOT_STARTED": "NOT_REGISTERED",
+    "STALE_OR_STOPPED": "STALE",
+    "SCOPE_HANDOFF_PENDING": "BLOCKED",
+    "BLOCKED": "BLOCKED",
+    "INTERRUPTED": "BLOCKED",
+    "WARMING_UP": "WAITING",
+    "WAITING_MARKET_METADATA": "WAITING",
+    "WAITING_OBSERVATIONS": "WAITING",
+    "WAITING_EXECUTION_FACTS": "WAITING",
+}
 
 
 def overview():
+    policy = portfolio_policy(EXPANDED_PORTFOLIO_PRODUCTS)
     return {
-        "source": SOURCE, "capability": {"15m": None},
-        "allowed_uses": ["historical_research"], "result_owner": "回测中心",
-        "input_requirements": ["15 分钟完成线", "30 和 60 分钟背景", "实月 1 分钟执行"],
+        "source": SOURCE,
+        "capability": {period: policy["products"] for period in ("1m", "30m", "60m")},
+        "allowed_uses": ["paper"], "result_owner": "模拟交易中心", "policy": policy,
+        "input_requirements": ["30 和 60 分钟完成线", "实月 1 分钟完成线", "当日执行事实"],
         "research_notes": [
-            "多空沿用苏冰 V2。此前已确认的 30 和 60 分钟趋势至少一个同向，另一个不得反向。",
-            "多头不加条件。空头要求同一实月在决策前已确认的最近一根牛哇 60 分钟趋势为蓝色。不等待后续恢复。",
-            "沿用原版保护、减仓、连亏暂停和退出。每次开仓为当日最小开仓量的 4 倍。",
-            "信号完成 2 秒后，在首个符合条件的分钟回调提交，下一分钟开盘撮合。换月用旧实月平旧仓。",
+            "同一时刻先更新 60 分钟和 30 分钟背景，再处理 1 分钟观察。启动前行情只用于预热。",
+            "100 万元共享初始资金。先处理退出，再按固定品种顺序分配开仓风险，每品种最多一手。",
+            "单笔风险预算 5000 元，组合日亏预算 20000 元，保证金上限 70%。",
+            "意图和执行条件都已知后，按下一根合规实月分钟线的收盘价加不利 1 跳模拟成交。",
         ],
-        "backtest": {"primary_slippage_ticks": 1, "stress_slippage_ticks": 2, "per_side": True,
-                     "initial_capital": "1000000", "commission": "dated", "execution_frequency": "1m",
-                     "shared_capital": False},
-        "references": [version("decision_policy", POLICY, SOURCE), version("study", STUDY, SOURCE)],
+        "references": [version("account_policy", policy["version"], SOURCE)],
     }
 
 
-def runtime():
-    return projection(SOURCE, "RESEARCH_ONLY", authorization={"auto_order": False})
+def project(snapshot, resource):
+    """Use one committed account snapshot for identity, heartbeat and displayed facts."""
+    raw = snapshot["status"]
+    status = _STATUS.get(raw, "UNVERIFIED")
+    facts = dict(
+        source_as_of=snapshot.get("worker_at"), domain_status=raw,
+        heartbeat_status=snapshot.get("worker_status"), heartbeat_at=snapshot.get("worker_at"),
+        diagnostics={"missing_observations": snapshot.get("missing_observations", [])},
+    )
+    if snapshot.get("auto_order") is not False:
+        return projection(SOURCE, "UNVERIFIED", diagnostic="PORTFOLIO_AUTHORIZATION_UNVERIFIED", **facts)
+    facts["authorization"] = {"auto_order": False}
+    code = snapshot.get("worker_code")
+    diagnostic = code if isinstance(code, str) and re.fullmatch(r"PORTFOLIO_[A-Z0-9_]{1,128}", code) else None
+    run_id = snapshot.get("run_id")
+    if raw in ("SCOPE_HANDOFF_PENDING", "NOT_STARTED") or run_id is None:
+        if status == "AVAILABLE":
+            return projection(SOURCE, "UNVERIFIED", diagnostic="PORTFOLIO_IDENTITY_MISMATCH", **facts)
+        return projection(SOURCE, status, diagnostic=diagnostic, **facts)
 
-
-def bindings():
-    return projection(SOURCE, "RESEARCH_ONLY")
-
-
-def evidence():
-    # Exported by subing_v5_report --revision --strategy-export after Run and settlement checks.
-    try:
-        raw = ARCHIVE.read_bytes()
-    except OSError:
-        return projection(SOURCE, "UNAVAILABLE", diagnostic="V5_ARCHIVE_UNAVAILABLE")
-    if sha256(raw).hexdigest() != ARCHIVE_SHA256:
-        return projection(SOURCE, "UNAVAILABLE", diagnostic="V5_ARCHIVE_CHANGED")
-    archive = json.loads(raw)
-    if (archive["study"], archive["decision_policy"]) != (STUDY, POLICY):
-        return projection(SOURCE, "UNAVAILABLE", diagnostic="V5_STUDY_MISMATCH")
-    archive["items"].sort(key=lambda row: (
-        row["status"] != "COMPLETE", row["start"], row["end"],
-        -Decimal(row["primary"]["net_pnl"]) if row["status"] == "COMPLETE" else Decimal(0), row["product"],
-    ))
-    return projection(SOURCE, "HISTORICAL_RESULT", archive_sha256=ARCHIVE_SHA256, **archive)
+    account = snapshot["account"]
+    policy = portfolio_policy(EXPANDED_PORTFOLIO_PRODUCTS)
+    sequence = snapshot.get("sequence")
+    if (account.get("policy") != policy or not isinstance(run_id, str) or not run_id.strip()
+            or type(sequence) is not int or sequence < 0):
+        return projection(SOURCE, "UNVERIFIED", diagnostic="PORTFOLIO_IDENTITY_MISMATCH", **facts)
+    facts.update(run_id=run_id, sequence=sequence,
+                 trading_day=snapshot.get("trading_day"), watermark=snapshot.get("observed_at"),
+                 account_policy=policy["version"])
+    if resource == "bindings":
+        facts["products"] = policy["products"]
+    elif status in ("AVAILABLE", "WAITING_SESSION"):
+        simulation = snapshot["simulation"]
+        facts["paper"] = {
+            "equity": account.get("equity"), "day_net": snapshot.get("day_net"),
+            "position_count": len(simulation["positions"]), "pending_count": len(simulation["intents"]),
+            "last_fill": next(iter(simulation["fills"]), None),
+        }
+    return projection(SOURCE, status, diagnostic=diagnostic, **facts)

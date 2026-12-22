@@ -1,6 +1,6 @@
 import type { Attribution } from '../api/simulationCenter'
 
-const strategies: Record<string, string> = { htdy_60m: '火天大有 60m', subing_portfolio_16: '苏冰' }
+const strategies: Record<string, string> = { htdy_60m: '火天大有 60m', subing_portfolio_16: '苏冰（原 16 品种，已归档）' }
 const reasons: Record<string, string> = {
   ENTRY_MET: '入场条件满足', HTDY_BUY: '60m 买入', HTDY_SELL: '60m 卖出', HTDY_REVERSAL: '60m 反向信号',
   DAY_LOSS: '账户日亏限制', ROUND_LOSS: '单笔亏损限制', FIXED_STOP: '固定止损',

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from app.backtest_center.codec import digest, encode
 from app.research_result_files import read_result_file, safe_result_root
-from app.services.strategy_center import subing
+from app.research_center import subing_v5_archive as subing
 from scripts.research.subing_v5_audit import reconcile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -64,9 +64,7 @@ def publish(name, raw):
 
 def records(strategy):
     if strategy == "subing":
-        raw = read(subing.ARCHIVE)
-        require(sha256(raw).hexdigest() == subing.ARCHIVE_SHA256, "V5_CATALOG_CHANGED")
-        for item in json.loads(raw)["items"]:
+        for item in subing.load()["items"]:
             for tick, key in ((1, "primary"), (2, "stress")):
                 row = dict(
                     product=item["product"].upper(),

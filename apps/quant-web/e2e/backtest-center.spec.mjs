@@ -91,14 +91,16 @@ test('diagnoses strategy eligibility and submits a frozen historical configurati
     ['newow_main_rise', '牛哇主升浪', 'UNVERIFIED', '减仓政策待核验'],
     ['newow_dual_fusion', '牛哇双策略', 'UNVERIFIED', '合成政策待核验'],
     ['htdy_60m', '火天大有 60m', 'BLOCKED', '回看重绘'],
-    ['subing_v5', '苏冰 V5', 'UNAVAILABLE', 'SUBING_V5_RESEARCH_ONLY'],
+    ['subing_portfolio', '苏冰', 'UNAVAILABLE', 'SUBING_PORTFOLIO_PAPER_ONLY'],
   ]
   let firstRequest
   let submitted
   await page.route('**/api/v1/backtests/**', async route => {
     const path = new URL(route.request().url()).pathname.replace('/api/v1/backtests', '')
     if (path === '/eligibility') return route.fulfill({ json: { items: entries.map(([strategy_id, label, status, reason]) => ({
-      strategy_id, label, status, reason, ...(strategy_id === 'newow_trend' ? {
+      strategy_id, label, status, reason,
+      links: strategy_id === 'subing_portfolio' ? { '查看苏冰共享 Paper': '/research/subing-decision' } : {},
+      ...(strategy_id === 'newow_trend' ? {
         product: 'FU', signal_frequency: '5m', execution_frequency: '1m', formula_version: 'trend-v1', profile_id: 'profile-v1',
         research_parameters: { execution_delay_minutes: { min: 0, max: 3, default: 0 } },
       } : {}),
@@ -120,6 +122,9 @@ test('diagnoses strategy eligibility and submits a frozen historical configurati
 
   await page.goto('/backtests?view=config&strategy=newow_trend')
   await expect(page.getByLabel('回测接入资格').getByRole('row')).toHaveCount(7)
+  const subing = page.getByLabel('回测接入资格').getByRole('row', { name: /苏冰/ })
+  await expect(subing).toContainText('通用回测不支持按单个品种新建')
+  await expect(subing.getByRole('link', { name: '查看苏冰共享 Paper' })).toHaveAttribute('href', '/research/subing-decision')
   const evaluationDate = page.getByLabel('评价开始')
   await expect(evaluationDate).toHaveAttribute('type', 'date')
   await expect(evaluationDate).toHaveCSS('color-scheme', 'dark')

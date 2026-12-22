@@ -9,7 +9,8 @@ import pytest
 
 from app.api import strategy_center as api
 from app.main import app
-from app.services.strategy_center import htdy, subing
+from app.services.strategy_center import htdy
+from guiyi_quant.subing_one_lot import EXPANDED_PORTFOLIO_PRODUCTS, portfolio_policy
 from app.services.strategy_center.reads import DomainReads, projection
 from guiyi_quant.htdy_paper.execution import INDEPENDENT
 
@@ -30,9 +31,9 @@ def test_active_directory_uses_existing_public_entrypoints(client):
     assert result["version"] == "0.1.18"
     assert [row["strategy_id"] for row in result["items"]] == [
         "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
-        "htdy_60m", "subing_v5",
+        "htdy_60m", "subing_portfolio",
     ]
-    assert [row["lifecycle"] for row in result["items"]] == ["ACTIVE"] * 5 + ["RESEARCH"]
+    assert [row["lifecycle"] for row in result["items"]] == ["ACTIVE"] * 6
     assert result["items"][3]["kind"] == "COMPOSITE"
     assert result["items"][3]["dependencies"] == ["newow_trend", "newow_oscillation"]
     assert client.get(f"{PREFIX}/not-active").status_code == 404
@@ -44,7 +45,7 @@ def test_active_directory_uses_existing_public_entrypoints(client):
         "retrospective_repainting_observation", "offline_simnow_validation",
     }
     assert len({ref["value"] for ref in original["references"]}) == 2
-    for retired in ("bd_dual_tranche", "luyao_price_action", "luyao_mechanical", "bd_luyao"):
+    for retired in ("bd_dual_tranche", "luyao_price_action", "luyao_mechanical", "bd_luyao", "subing_v5"):
         for suffix in ("", "/runtime", "/bindings", "/evidence", "/research-records"):
             response = client.get(f"{PREFIX}/{retired}{suffix}")
             assert response.status_code == 410 and response.json()["detail"]["code"] == "STRATEGY_ARCHIVED"
@@ -73,7 +74,7 @@ def test_runtime_fanout_times_out_one_owner_and_prioritizes_the_directory(client
 
     monkeypatch.setattr(htdy, "runtime", stall)
     monkeypatch.setattr(api.newow.Newow, "runtime", staticmethod(read_other))
-    monkeypatch.setattr(subing, "runtime", read_other)
+    monkeypatch.setattr(api, "_subing_read", read_other)
     with ThreadPoolExecutor(max_workers=1) as executor:
         first = executor.submit(client.get, f"{PREFIX}/runtime")
         try:
@@ -112,60 +113,78 @@ def test_cancelled_client_does_not_admit_duplicate_source_work():
     asyncio.run(exercise())
 
 
-def test_v5_is_the_only_subing_definition_and_has_no_account_binding(client):
+def test_only_subing_strategy_matches_the_committed_paper_snapshot(client, monkeypatch):
     rows = [item for item in client.get(PREFIX).json()["items"] if item["domain"] == "subing"]
-    assert [(r["strategy_id"], r["name"], r["lifecycle"]) for r in rows] == [("subing_v5", "苏冰 V5", "RESEARCH")]
+    assert [(r["strategy_id"], r["name"], r["lifecycle"]) for r in rows] == [("subing_portfolio", "苏冰", "ACTIVE")]
     for suffix in ("", "/bindings", "/runtime", "/evidence", "/research-records"):
         assert client.get(f"{PREFIX}/subing_portfolio_16{suffix}").status_code == 404
-    root = f"{PREFIX}/subing_v5"
+    root = f"{PREFIX}/subing_portfolio"
     detail = client.get(root).json()
-    assert detail["allowed_uses"] == ["historical_research"] and "policy" not in detail
-    assert detail["capability"] == {"15m": None}
-    assert detail["backtest"] == dict(primary_slippage_ticks=1, stress_slippage_ticks=2, per_side=True,
-                                       initial_capital="1000000", commission="dated", execution_frequency="1m",
-                                       shared_capital=False)
-    for resource in ("runtime", "bindings"):
-        facts = client.get(f"{root}/{resource}").json()
-        assert facts["status"] == "RESEARCH_ONLY" and "run_id" not in facts
-    assert client.get(f"{root}/runtime").json()["authorization"] == {"auto_order": False}
+    policy = portfolio_policy(EXPANDED_PORTFOLIO_PRODUCTS)
+    assert detail["policy"] == policy and len(policy["products"]) == 15
+    assert detail["allowed_uses"] == ["paper"] and "backtest" not in detail
+    assert detail["capability"] == {f: policy["products"] for f in ("1m", "30m", "60m")}
+    assert detail["references"][0]["value"] == "subing_portfolio_one_lot_v3"
     assert client.get(f"{root}/evidence?product=jm&frequency=15m").status_code == 422
+
+    def read(*, include_charts, simulation_days):
+        assert include_charts is False and simulation_days == 5
+        return dict(status="SESSION_BREAK", worker_at="2026-12-22T04:00:00Z", worker_status="SESSION_BREAK",
+                    run_id="shared", sequence=100, trading_day="2026-12-22", auto_order=False, day_net="0.00",
+                    account=dict(policy=policy, equity="996300.35"),
+                    simulation=dict(positions=[{}], intents=[], fills=[{"fill_id": "recent"}, {"fill_id": "old"}]))
+
+    monkeypatch.setattr(api.subing_portfolio, "read_status", read)
+    for resource in ("runtime", "bindings", "evidence"):
+        facts = client.get(f"{root}/{resource}").json()
+        assert facts["status"] == "WAITING_SESSION" and facts["domain_status"] == "SESSION_BREAK"
+        assert facts["authorization"] == {"auto_order": False} and "items" not in facts
+        assert (facts["run_id"], facts["sequence"], facts["account_policy"]) == ("shared", 100, policy["version"])
+        if resource == "bindings":
+            assert facts["products"] == policy["products"] and "paper" not in facts
+        else:
+            assert facts["paper"] == dict(equity="996300.35", day_net="0.00", position_count=1,
+                                           pending_count=0, last_fill={"fill_id": "recent"})
+
+
+@pytest.mark.parametrize("raw, run_id, status", [
+    ("NOT_STARTED", None, "NOT_REGISTERED"), ("WAITING_EXECUTION_FACTS", None, "WAITING"),
+    ("SCOPE_HANDOFF_PENDING", "old", "BLOCKED"), ("STALE_OR_STOPPED", "shared", "STALE"),
+    ("BLOCKED", "shared", "BLOCKED"), ("RUNNING", None, "UNVERIFIED"), ("UNKNOWN", "shared", "UNVERIFIED"),
+])
+def test_subing_never_displays_unverified_balances(client, monkeypatch, raw, run_id, status):
+    snapshot = dict(status=raw, run_id=run_id, auto_order=False, sequence=5,
+                    worker_code="PORTFOLIO_BACKLOG_REVIEW_REQUIRED" if raw == "BLOCKED" else "unsafe text",
+                    account=dict(policy=portfolio_policy(EXPANDED_PORTFOLIO_PRODUCTS), equity="123"))
+    monkeypatch.setattr(api.subing_portfolio, "read_status", lambda **kwargs: snapshot)
+    facts = client.get(f"{PREFIX}/subing_portfolio/runtime").json()
+    assert facts["status"] == status and "paper" not in facts
+    if raw == "BLOCKED":
+        assert facts["diagnostic"] == "PORTFOLIO_BACKLOG_REVIEW_REQUIRED"
+    assert "unsafe text" not in str(facts)
+    if run_id != "shared":
+        assert "run_id" not in facts
+
+
+def test_subing_rejects_wrong_account_and_preserves_unproven_valuation(client, monkeypatch):
+    policy = portfolio_policy(EXPANDED_PORTFOLIO_PRODUCTS)
+    snapshot = dict(status="RUNNING", run_id="shared", auto_order=False, sequence=1,
+                    account=dict(policy=policy, equity=None), day_net=None,
+                    simulation=dict(positions=[], intents=[], fills=[]))
+    monkeypatch.setattr(api.subing_portfolio, "read_status", lambda **kwargs: snapshot)
+    url = f"{PREFIX}/subing_portfolio/runtime"
+    facts = client.get(url).json()
+    assert facts["status"] == "AVAILABLE"
+    assert facts["paper"]["day_net"] is facts["paper"]["equity"] is facts["paper"]["last_fill"] is None
+    for override in (dict(account={"policy": dict(policy, products=policy["products"][:-1])}),
+                     dict(sequence=None), dict(sequence=-1), dict(run_id=" "), dict(auto_order=True)):
+        monkeypatch.setattr(api.subing_portfolio, "read_status", lambda **kwargs: {**snapshot, **override})
+        facts = client.get(url).json()
+        assert facts["status"] == "UNVERIFIED" and "run_id" not in facts and "paper" not in facts
 
 
 def test_retired_reference_trade_link_is_no_longer_dispatched(client):
     assert client.get("/api/v1/reference-trading/newow/trade-endpoint").status_code == 404
-
-
-def test_v5_archive_preserves_original_window_cost_and_run_identity(client, tmp_path, monkeypatch):
-    import csv
-    import json
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[3] / "docs/research"
-    with (root / "subing-v5-universe.csv").open(encoding="utf-8-sig") as source:
-        pins = {r["product"]: [r["tick1"], r["tick2"]] for r in csv.DictReader(source) if r["status"] == "COMPLETE"}
-    for product, ids in json.loads((root / "subing-v5-revision.json").read_bytes()).items():
-        pins[product] = [ids["1"], ids["2"]]
-    url = f"{PREFIX}/subing_v5/evidence"
-    data = client.get(url).json()
-    assert data["status"] == "HISTORICAL_RESULT" and data["decision_policy"] == "subing15_V5"
-    assert len(data["items"]) == len({r["product"] for r in data["items"]}) == 43
-    completed = [r for r in data["items"] if r["status"] == "COMPLETE"]
-    assert len(completed) == len(pins) == 21
-    for r in completed:
-        assert (r["start"], r["end"]) == (("2025-01-08", "2026-04-08") if r["product"] == "ps"
-                                          else ("2023-01-03", "2024-03-29"))
-        assert [r[k]["slippage_ticks"] for k in ("primary", "stress")] == [1, 2]
-        assert [r[k]["run_id"] for k in ("primary", "stress")] == pins[r["product"]]
-    assert all("primary" not in r and "stress" not in r for r in data["items"] if r["status"] != "COMPLETE")
-    assert completed[0]["product"] == "lh" and completed[-1]["product"] == "ps"
-    jm, = (r for r in completed if r["product"] == "jm")
-    assert (jm["primary"]["net_pnl"], jm["primary"]["max_drawdown_pct"]) == ("36261.31", "2.37")
-    path = tmp_path / "changed.json"
-    monkeypatch.setattr(subing, "ARCHIVE", path)
-    assert client.get(url).json()["diagnostic"] == "V5_ARCHIVE_UNAVAILABLE"
-    path.write_text("{}")
-    rejected = client.get(url).json()
-    assert rejected["diagnostic"] == "V5_ARCHIVE_CHANGED" and "items" not in rejected
 
 
 def test_research_records_keep_candidate_decisions_and_shadow_identity(client, tmp_path, monkeypatch):

@@ -21,7 +21,7 @@ const report = ref<Report>()
 const error = ref(false)
 const study = ref<Study>('extension')
 const tick = ref('1')
-const strategies = { htdy: '火天大有', subing: '苏冰 V5', donchian: '唐奇安' }
+const strategies = { htdy: '火天大有', subing: '苏冰 V5（已归档）', donchian: '唐奇安' }
 const coverage = computed(() => Object.entries(strategies).map(([id, name]) => {
   const rows = report.value?.coverage.filter(r => r.strategy === id) ?? []
   return { name, total: rows.length, done: rows.filter(r => r.current === 'COMPLETED').length,

@@ -81,8 +81,8 @@ const tone = (status?: string | null) => {
   if (status && ['AVAILABLE', 'RUNNING', 'SUCCEEDED', 'ok', 'current'].includes(status)) return 'ok'
   return 'muted'
 }
-type RuntimeStrategyDomain = Exclude<StrategyDomain, 'newow' | 'subing'>
-const domainNames: Record<RuntimeStrategyDomain, string> = { htdy: '火天大有' }
+type RuntimeStrategyDomain = Exclude<StrategyDomain, 'newow'>
+const domainNames: Record<RuntimeStrategyDomain, string> = { htdy: '火天大有', subing: '苏冰' }
 
 const strategyRows = computed(() => (Object.keys(domainNames) as RuntimeStrategyDomain[]).map(domain => {
   const fact = strategyRead.value.value?.domains[domain]

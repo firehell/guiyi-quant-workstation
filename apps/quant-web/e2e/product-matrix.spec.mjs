@@ -28,8 +28,9 @@ test('browse a verified product pair, shared account and original paper settleme
   await view.getByRole('button', { name: /461 日 · 1 跳/ }).click()
   await expect(view.getByRole('img', { name: '日结权益走势' })).toBeVisible()
   await view.getByRole('button', { name: '收起' }).click()
-  for (const [tab, product] of [['火天大有', 'ur'], ['苏冰 V5', 'jm'], ['Donchian', 'ta']]) {
+  for (const [tab, product] of [['火天大有', 'ur'], ['苏冰 V5 · 历史归档', 'jm'], ['Donchian', 'ta']]) {
     await view.getByRole('button', { name: new RegExp(tab) }).click()
+    if (product === 'jm') await expect(view.getByText(/结果不计入现役共享 Paper/)).toBeVisible()
     await view.getByRole('searchbox').fill(product)
     await expect(grid.locator('tbody tr')).toHaveCount(1)
     await grid.getByRole('button').first().click()

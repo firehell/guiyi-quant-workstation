@@ -339,3 +339,38 @@ def test_identity_change_cannot_hide_changed_unfilled_order():
     assert submissions(attempt("one")) == submissions(attempt("two"))
     assert submissions(attempt("one")) != submissions(attempt("two", "SHORT"))
     assert submissions(attempt("one")) != submissions(attempt("two", reason="CASH"))
+
+
+def test_v5_archive_preserves_original_window_cost_and_run_identity(tmp_path, monkeypatch):
+    import csv
+    from app.research_center import subing_v5_archive as subing
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3] / "docs/research"
+    with (root / "subing-v5-universe.csv").open(encoding="utf-8-sig") as source:
+        pins = {r["product"]: [r["tick1"], r["tick2"]] for r in csv.DictReader(source) if r["status"] == "COMPLETE"}
+    for product, ids in json.loads((root / "subing-v5-revision.json").read_bytes()).items():
+        pins[product] = [ids["1"], ids["2"]]
+    data = subing.load()
+    assert data["study"] == "subing-v5-universe-v1" and data["decision_policy"] == "subing15_V5"
+    assert len(data["items"]) == len({r["product"] for r in data["items"]}) == 43
+    completed = [r for r in data["items"] if r["status"] == "COMPLETE"]
+    assert len(completed) == len(pins) == 21
+    for r in completed:
+        assert (r["start"], r["end"]) == (("2025-01-08", "2026-04-08") if r["product"] == "ps"
+                                          else ("2023-01-03", "2024-03-29"))
+        assert [r[k]["slippage_ticks"] for k in ("primary", "stress")] == [1, 2]
+        assert [r[k]["run_id"] for k in ("primary", "stress")] == pins[r["product"]]
+    assert all("primary" not in r and "stress" not in r for r in data["items"] if r["status"] != "COMPLETE")
+    ranked = sorted(completed, key=lambda r: (r["start"], r["end"], -Decimal(r["primary"]["net_pnl"]), r["product"]))
+    assert ranked[0]["product"] == "lh" and ranked[-1]["product"] == "ps"
+    assert len(list(study.records("subing"))) == 86
+    jm, = (r for r in completed if r["product"] == "jm")
+    assert (jm["primary"]["net_pnl"], jm["primary"]["max_drawdown_pct"]) == ("36261.31", "2.37")
+    path = tmp_path / "changed.json"
+    monkeypatch.setattr(subing, "ARCHIVE", path)
+    with pytest.raises(ValueError, match="RESULT_UNAVAILABLE"):
+        subing.load()
+    path.write_text("{}")
+    with pytest.raises(ValueError, match="V5_CATALOG_CHANGED"):
+        list(study.records("subing"))

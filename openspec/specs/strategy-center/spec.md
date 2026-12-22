@@ -2,19 +2,19 @@
 
 ## Purpose
 
-Provide a read-only strategy directory and workspace for Newow, HTDY and SuBing V5, using their domain-owned identities, configuration, runtime and evidence.
+Provide a read-only strategy directory and workspace for Newow, HTDY and shared SuBing Paper, using their domain-owned identities, configuration, runtime and evidence.
 
 ## Requirements
 
 ### Requirement: The strategy catalog contains domain-owned strategy identities with explicit lifecycle
 
-The Strategy Center SHALL register the four retained Newow identities, the HTDY 60m domain strategy identity and the SuBing V5 research strategy. Newow Dual Fusion SHALL be typed as a composite strategy consuming Trend and Oscillation results, not as a fourth base formula. Retired strategies, Alerts, generic indicators, chart hints, and research-only L.M.S modes MUST NOT appear as active strategy definitions.
+The Strategy Center SHALL register the four retained Newow identities, the HTDY 60m domain strategy identity and the shared SuBing Paper strategy. Newow Dual Fusion SHALL be typed as a composite strategy consuming Trend and Oscillation results, not as a fourth base formula. Retired strategies, Alerts, generic indicators, chart hints, and research-only L.M.S modes MUST NOT appear as active strategy definitions.
 
 #### Scenario: The catalog is loaded
 
 - **WHEN** the Strategy Center loads its static catalog
-- **THEN** it exposes newow_trend, newow_oscillation, newow_main_rise, newow_dual_fusion, htdy_60m and subing_v5
-- **AND** the first five are `ACTIVE` and only subing_v5 is `RESEARCH`
+- **THEN** it exposes newow_trend, newow_oscillation, newow_main_rise, newow_dual_fusion, htdy_60m and subing_portfolio
+- **AND** all six have lifecycle `ACTIVE`. Catalog membership grants no execution permission
 - **AND** it identifies each strategy's domain and type
 
 #### Scenario: A retired identity has historical records
@@ -140,21 +140,28 @@ HTDY SHALL retain the original 60m formula and retrospective observation classif
 - **THEN** it labels them as retrospective observation
 - **AND** it does not classify them as causal backtest or formal trading signals
 
-### Requirement: SuBing V5 is the sole SuBing research entry
+### Requirement: SuBing has one shared Paper identity
 
-The directory SHALL expose only `subing_v5` with lifecycle `RESEARCH`. This entry SHALL retain the original bidirectional 15m decision policy with confirmed 30m and 60m context. Only shorts require a strictly earlier blue Newow 60m trend on the same physical contract. There is no waiting period. The entry SHALL have no Paper, SimNow or live authorization.
+The catalog SHALL expose only `subing_portfolio` for SuBing. The directory, simulator and operations view SHALL use the same committed 15-product account. The strategy key MUST NOT replace the account policy or Run identifier. Generic single-product backtest creation SHALL remain unavailable. This entry grants no broker authorization.
 
-#### Scenario: The user compares historical runs
+#### Scenario: The user inspects the shared account
 
-- **WHEN** the user opens strategy performance
-- **THEN** the page groups independent accounts by trading window and defaults to one tick per side
-- **AND** two ticks per side are an optional stress comparison with separate Run identities
-- **AND** incomplete products have diagnostics and no return
+- **WHEN** the user opens simulation results
+- **THEN** the page shows the status, trading day, Run, journal sequence, valuation and latest simulated fill from one verified snapshot
+- **AND** missing valuations remain unavailable
+- **AND** historical replay is a separate read and never supplies current account values
 
-#### Scenario: The pinned archive is unavailable or changed
+#### Scenario: The shared account cannot be verified
 
-- **WHEN** the projection cannot validate the Backtest Center research export
-- **THEN** results are unavailable and the directory remains readable
+- **WHEN** the source is unavailable, stale, blocked, awaiting handoff or inconsistent with the current account policy
+- **THEN** the directory remains readable and the strategy page withholds current account figures and fills
+
+#### Scenario: The user opens an old V5 link
+
+- **WHEN** the requested strategy is `subing_v5`
+- **THEN** the strategy API returns 410 STRATEGY_ARCHIVED and the Web page identifies the retired study
+- **AND** the research matrix preserves the original windows, independent accounts and separate one-tick and two-tick Run identities
+- **AND** rebuilding the matrix rejects an export with a changed digest or study identity
 
 ### Requirement: Alert and research domains remain outside the active strategy catalog
 
@@ -243,7 +250,7 @@ The Strategy Center SHALL use bounded read fan-out, per-domain deadlines, and ex
 
 ### Requirement: The strategy workspace presents strategies by their owning domain
 
-The Strategy Workspace SHALL group the four Newow identities, the HTDY 60m domain strategy and SuBing V5. Detail views MAY share navigation and metadata layout, but MUST preserve domain-specific result semantics and ownership.
+The Strategy Workspace SHALL group the four Newow identities, the HTDY 60m domain strategy and shared SuBing Paper. Detail views MAY share navigation and metadata layout, but MUST preserve domain-specific result semantics and ownership.
 
 #### Scenario: The strategy directory is opened
 
@@ -274,8 +281,8 @@ The Strategy Workspace SHALL group the four Newow identities, the HTDY 60m domai
 #### Scenario: The SuBing detail is opened
 
 - **WHEN** the user opens SuBing
-- **THEN** the page presents the frozen V5 rules, execution assumptions and source Run references
-- **AND** it does not read shared account balances, bindings, or fills
+- **THEN** the page explains the shared Paper rules and links to the same account in the Simulation Center
+- **AND** the user can distinguish simulation results from historical replay
 
 ### Requirement: Strategy workspace reads are source-labeled and do not mutate configuration
 
@@ -335,4 +342,4 @@ Retired strategies SHALL be excluded from the current active catalog and new def
 
 - **WHEN** a user opens an old standalone JM, 14-product or 16-product SuBing record
 - **THEN** it is labeled retired/historical with its original identity
-- **AND** shared records keep their original policy and Run identities outside the V5 entry
+- **AND** each record keeps its original policy and Run identity outside the current shared account

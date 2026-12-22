@@ -571,7 +571,8 @@ test('verified SimNow break leaves exceptions and expires when the next session 
   let waiting = true
   const at = '2026-12-15T07:00:06Z'
   await page.route('**/api/v1/strategies/runtime', route => route.fulfill({ json: {
-    domains: { htdy: { status: waiting ? 'WAITING_SESSION' : 'STALE', source_as_of: at } },
+    domains: { htdy: { status: waiting ? 'WAITING_SESSION' : 'STALE', source_as_of: at },
+      subing: { status: 'WAITING_SESSION', domain_status: 'SESSION_BREAK', source_as_of: at } },
   } }))
   await page.route('**/api/v1/simulations**', route => route.fulfill({ json: {
     source: 'SIMNOW_CTP', status: 'AVAILABLE', selected: 'trial-a',
@@ -581,6 +582,7 @@ test('verified SimNow break leaves exceptions and expires when the next session 
   } }))
   await page.goto('/workstation?view=strategy')
   await expect(page.getByRole('row', { name: /火天大有/ })).toContainText('休市等待')
+  await expect(page.getByRole('row', { name: /苏冰/ })).toContainText('时段间休市')
   await page.goto('/workstation?view=account')
   await expect(page.getByRole('row', { name: /SimNow · trial-a/ })).toContainText('休市等待')
   await page.goto('/workstation?view=tasks&section=exceptions')

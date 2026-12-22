@@ -1,6 +1,7 @@
 # 苏冰 15 品种共享 Paper 模型
 
-现役模型是 15 品种共享资金组合。`/research/subing-decision` 显示持续模型及按登记结果原范围读取的历史回放。
+苏冰唯一的现役策略是 15 品种共享资金组合。`/strategies/subing_portfolio?section=simulation` 读取同一份已提交账户快照，按运行编号、账本序号和完整账户政策核对。心跳过期、范围交接或身份不符时，策略页不展示当前余额和成交。
+`/research/subing-decision` 显示持续模型及按登记结果原范围读取的历史回放。[V5 独立账户研究](research/subing-v5-revision.md)已归档，原有空头过滤与仓位规则没有加入共享 Paper。
 独立 JM 开发模型及旧 14、16 品种组合的运行入口已退役。旧 run、不可变事件、研究结果、资金和持仓保留原归属。
 本模型只读取既有 completed ObservationStream，不新增 Market 订阅、Alert Scope、通知或 Broker 订单，始终 `auto_order=false`。
 快期历史证据按退役前身份保留。苏冰共享 Paper 使用独立账户、资金、仓位、成交与策略记录。

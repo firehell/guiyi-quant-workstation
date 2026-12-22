@@ -530,13 +530,13 @@ def test_workspace_api_keeps_template_snapshot_and_result_identity(client, store
     items = client.get("/api/v1/backtests/eligibility").json()["items"]
     from app.services.strategy_center.catalog import CATALOG
     assert {item["strategy_id"] for item in items} == set(CATALOG)
-    v5, = (item for item in items if item["strategy_id"] == "subing_v5")
-    assert v5["reason"] == "SUBING_V5_RESEARCH_ONLY"
-    assert set(v5["links"].values()) == {"/strategies/subing_v5?tab=detail&section=performance"}
-    assert "subing_portfolio_16" not in CATALOG
-    request = dict(strategy_id="subing_v5", product="jm", signal_frequency="15m", start="2023-01-03", end="2024-03-29")
+    paper, = (item for item in items if item["strategy_id"] == "subing_portfolio")
+    assert paper["reason"] == "SUBING_PORTFOLIO_PAPER_ONLY" and paper["status"] == "UNAVAILABLE"
+    assert set(paper["links"].values()) == {"/research/subing-decision"}
+    assert "subing_portfolio_16" not in CATALOG and "subing_v5" not in CATALOG
+    request = dict(strategy_id="subing_portfolio", product="jm", signal_frequency="30m", start="2023-01-03", end="2024-03-29")
     check = client.post("/api/v1/backtests/preflight", json=request).json()
-    assert check["status"] == "BLOCKED" and check["diagnostic"]["code"] == v5["reason"]
+    assert check["status"] == "BLOCKED" and check["diagnostic"]["code"] == paper["reason"]
     assert len({item["strategy_id"] for item in items}) == 6
     choices = client.get("/api/v1/backtests/eligibility").json()["guided"]
     for key in ("bd_dual_tranche", "luyao_price_action", "luyao_mechanical", "bd_luyao"):
@@ -547,7 +547,7 @@ def test_workspace_api_keeps_template_snapshot_and_result_identity(client, store
         assert preflight["status"] == "BLOCKED" and preflight["diagnostic"]["code"] == "STRATEGY_ARCHIVED"
     v5 = dict(request, strategy_id="subing_v5", product="jm", signal_frequency="15m")
     check = client.post("/api/v1/backtests/preflight", json=v5).json()
-    assert check["status"] == "BLOCKED" and check["diagnostic"]["code"] == "SUBING_V5_RESEARCH_ONLY"
+    assert check["status"] == "BLOCKED" and check["diagnostic"]["code"] == "STRATEGY_ARCHIVED"
     assert client.put("/api/v1/backtests/templates/fu", json={"name": "原", "config": CONFIG},
                       headers={"Origin": "http://127.0.0.1:5175"}).status_code == 200
     original = client.post("/api/v1/backtests/runs", json={"config": CONFIG, "request_key": "first"}).json()

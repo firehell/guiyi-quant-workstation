@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import SubingTradeComparison from './SubingTradeComparison.vue'
 import SubingReplayChart from './SubingReplayChart.vue'
-import { label } from './labels'
+import { label, portfolioStates as states, portfolioMoney as money } from './labels'
 import { isRetiredProduct } from '@/utils/retiredProducts'
 import { isJournalDay, journalFillLink } from '@/utils/journalRoutes'
 
@@ -11,16 +11,6 @@ const names: Record<string, string> = {
   jm: '焦煤', lc: '碳酸锂', rb: '螺纹钢', sa: '纯碱', fg: '玻璃', ma: '甲醇',
   ec: '集运欧线', v: 'PVC', pr: '瓶片', ta: 'PTA', ur: '尿素', sh: '烧碱',
   sc: '原油', cj: '红枣', oi: '菜油', i: '铁矿石',
-}
-const states: Record<string, string> = {
-  NOT_STARTED: '组合尚未启动', NOT_REGISTERED: '暂无已登记组合回放',
-  STALE_OR_STOPPED: '已停止或状态过期', INTERRUPTED: '观察中断',
-  RUNNING: '运行中', SESSION_COMPLETE: '本交易日已处理完毕', SESSION_CLOSED: '休市等待',
-  WARMING_UP: '正在准备模型', WAITING_MARKET_METADATA: '等待交易日历或主力合约',
-  WAITING_OBSERVATIONS: '等待完整行情原件', WAITING_EXECUTION_FACTS: '等待当日执行事实',
-  BLOCKED: '启动或运行受阻',
-  SCOPE_HANDOFF_PENDING: '等待范围交接',
-  HISTORICAL_RESULT: '历史回放 · 窗口结果', OPEN: '持仓', PENDING: '待执行', COMPLETED: '空仓',
 }
 type Row = Record<string, any>
 type ProductRow = Row & { code: string; name: string; accounts?: Row[] }
@@ -83,7 +73,6 @@ const records = computed<PortfolioRecord[]>(() => {
     }))
   }).sort((a, b) => String(b.at).localeCompare(String(a.at)))
 })
-const money = (value: unknown) => value == null ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 })
 const stamp = (value?: string) => value ? value.length === 10 ? value :
   new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '—'
 const chart = computed(() => snapshot.value?.charts?.[selected.value] ?? [])
@@ -141,7 +130,7 @@ watch(() => props.mode, (mode, _, onCleanup) => {
   <div class="portfolio">
     <header class="heading">
       <h1>苏冰决策 <small>{{ rows.length }} 品种{{ historical ? '历史回放' : handoffPending ? '共享模型交接' : '共享模型账户' }}</small></h1>
-    <p v-if="mode === 'status'">事实来源 · 苏冰独立 Paper 模型账本</p>
+    <p v-if="mode === 'status'">事实来源 · 苏冰共享 Paper 模型账本</p>
       <button type="button" :disabled="loading" @click="refresh(snapshot?.index)">刷新</button>
     </header>
     <p class="model-context">{{ mode === 'status' ? '持续观察' : '历史回放' }} · 共享资金与风险模型 · 自动下单关闭</p>

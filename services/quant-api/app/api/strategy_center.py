@@ -7,6 +7,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from app.api import subing_portfolio
 from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
 from app.services.strategy_center import htdy, newow, subing
 from app.services.strategy_center.catalog import CATALOG, DOMAINS, RETIRED_STRATEGIES, VERSION, Strategy
@@ -34,11 +35,16 @@ def definition(strategy_id):
 _newow = newow.Newow()
 
 
+def _subing_read(resource="runtime"):
+    snapshot = subing_portfolio.read_status(include_charts=False, simulation_days=5)
+    return subing.project(snapshot, resource)
+
+
 def _runtime_readers() -> dict[str, tuple[str, Callable]]:
     return {
         "newow": (newow.RUNTIME, _newow.runtime),
         "htdy": (htdy.SOURCE, htdy.runtime),
-        "subing": (subing.SOURCE, subing.runtime),
+        "subing": (subing.SOURCE, _subing_read),
     }
 
 
@@ -107,8 +113,9 @@ async def _resource(request, strategy, product, frequency, resource):
         reads = _newow_evidence_reads if resource == "evidence" else _reads
         return await reads.run(strategy.domain, source, _selected, _newow,
                                strategy, product, frequency, resource)
-    adapter = htdy if strategy.domain == "htdy" else subing
-    return await _reads.run(strategy.domain, adapter.SOURCE, getattr(adapter, resource))
+    if strategy.domain == "subing":
+        return await _reads.run(strategy.domain, subing.SOURCE, _subing_read, resource)
+    return await _reads.run(strategy.domain, htdy.SOURCE, getattr(htdy, resource))
 
 
 @router.get("/{strategy_id}/bindings")

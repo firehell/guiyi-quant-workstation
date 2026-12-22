@@ -37,11 +37,11 @@
 - 米筐交易所日行情复查 SH2501、SI2310、SM2306 各 120 日。最后一次质量中断之后分别只有 109、100、74 根可用日线。未跳过异常日或放宽预热。
 - IC、IM 当前回测中心股指组合不含 V5。LC2401 两档换月均未平旧仓，原始未成交记录在合并核账时重新核对。
 
-## 策略中心登记
+## 历史研究归档
 
-`subing_v5` 只读展示本次原版双向研究。每边 1 跳是主口径，按共同起止日分组，组内按 1 跳净损益排序。每边 2 跳只作压力测试。两档的 Run 编号各自指向研究目录 `output/subing-v5-universe/runs/<Run 编号>.json`。该目录独立于通用回测任务库。新批次使用回测中心原生研究入口，默认仅跑 1 跳，以下历史复核命令显式包含压力测试。
+`subing_v5` 已退出策略目录。研究中心的品种矩阵保留这批 15 分钟独立账户，单边 1 跳为主，2 跳只作压力测试。两档的 Run 编号各自指向 `output/subing-v5-universe/runs/<Run 编号>.json`。原始结果不进入现役[苏冰共享 Paper](../SUBING_DEVELOPMENT_MODEL.md) 的持仓、成交或收益。
 
-在既有原件齐全时运行 `"$api" scripts/research/subing_v5_report.py --revision --strategy-export`，核对全部 Run、成交与日结后，在研究目录导出 `subing_v5_results.json`。策略中心随包读取[核验结果](../../services/quant-api/app/services/strategy_center/subing_v5_results.json)，按 SHA-256 核对。此记录仅代表本次窗口，重新运行研究不会自动替换展示结果。
+在既有原件齐全时运行 `"$api" scripts/research/subing_v5_report.py --revision --strategy-export`，核对全部 Run、成交与日结后，在研究目录导出 `subing_v5_results.json`。品种矩阵复核时按 SHA-256、研究编号和决策政策校验[已归档结果](../../services/quant-api/app/research_center/subing_v5_results.json)。重新运行研究不会自动替换原件。
 
 ## 复核
 

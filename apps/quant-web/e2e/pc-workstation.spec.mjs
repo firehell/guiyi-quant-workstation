@@ -361,6 +361,6 @@ test('strategy and indicator changes preserve a panned chart, requests and Paper
   await expect(page.getByRole('region', { name: '只读委托与成交' }).locator('li')).toHaveCount(0)
   await page.getByRole('link', { name: '研究中心', exact: true }).click()
   await expect(page.getByRole('link', { name: '牛哇历史实验 P3/P4' })).toHaveAttribute('href', /backtests.*view=archive/)
-  await page.getByRole('link', { name: '苏冰独立量化回放' }).click()
+  await page.getByRole('link', { name: '苏冰历史回放' }).click()
   await expect(page.getByRole('button', { name: '历史回放' })).toHaveAttribute('aria-pressed', 'true')
 })

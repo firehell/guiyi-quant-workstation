@@ -1,4 +1,5 @@
 import request from './request'
+import type { PaperSimulation } from './subingPortfolio'
 import type { SimulationWorkspace } from './simulationCenter'
 import { isRetiredStrategy } from '@/utils/retiredStrategies'
 
@@ -21,28 +22,15 @@ export interface VersionReference {
   source: string
 }
 
-export interface SubingV5Account {
-  run_id: string
-  slippage_ticks: number
-  net_pnl: string
-  max_drawdown_pct: string
-  closed: number
-  open: number
-}
-
-export interface SubingV5Item {
-  product: string
-  label: string
-  start: string
-  end: string
-  status: string
-  primary?: SubingV5Account
-  stress?: SubingV5Account
-}
-
 export interface StrategyProjection {
   accounts?: SimulationWorkspace['accounts']
-  items?: SubingV5Item[]
+  paper?: {
+    equity: string | null
+    day_net: string | null
+    position_count: number
+    pending_count: number
+    last_fill: PaperSimulation['fills'][number] | null
+  }
   source: string
   status: string
   source_as_of?: string | null

@@ -338,7 +338,7 @@ const sideNotes = computed(() => {
             <header class="research-card-header"><h2>快捷入口</h2></header>
             <div class="research-card-body research-quick">
               <RouterLink :to="{ name: 'backtests', query: { view: 'archive' } }">牛哇历史实验 P3/P4</RouterLink>
-              <RouterLink :to="{ name: 'subing-decision', query: { mode: 'history' } }">苏冰独立量化回放</RouterLink>
+              <RouterLink :to="{ name: 'subing-decision', query: { mode: 'history' } }">苏冰历史回放</RouterLink>
               <RouterLink :to="viewLocation('accounts')">账户成交证据</RouterLink>
               <RouterLink :to="viewLocation('paired')">策略配对比较</RouterLink>
               <RouterLink :to="viewLocation('oos')">OOS 研究方案</RouterLink>

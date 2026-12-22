@@ -3,10 +3,10 @@
 from dataclasses import dataclass
 from types import MappingProxyType
 
-RETIRED_STRATEGIES = frozenset({"bd_luyao", "bd_dual_tranche", "luyao_price_action", "luyao_mechanical"})
+RETIRED_STRATEGIES = frozenset({"bd_luyao", "bd_dual_tranche", "luyao_price_action", "luyao_mechanical", "subing_v5"})
 
 VERSION = "0.1.18"
-SUBING_V5 = "subing_v5"
+SUBING_PORTFOLIO = "subing_portfolio"
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,9 +31,8 @@ CATALOG = MappingProxyType({
                  "主图并列展示趋势和震荡，融合规则只用于独立回测", ("newow_trend", "newow_oscillation")),
         Strategy("htdy_60m", "htdy", "火天大有 60m", "DOMAIN_STRATEGY", "htdy",
                  "60m 完成线回看，原公式会重绘，未开放因果回测或自动下单"),
-        Strategy(SUBING_V5, "subing", "苏冰 V5", "DOMAIN_STRATEGY", "subing_v5",
-                 "15 分钟双向入场，30 / 60 分钟判断背景，仅空头加牛哇 60 分钟蓝色趋势过滤。每边 1 跳为主。",
-                 lifecycle="RESEARCH"),
+        Strategy(SUBING_PORTFOLIO, "subing", "苏冰", "DOMAIN_STRATEGY", SUBING_PORTFOLIO,
+                 "15 个品种共用一个本地 Paper 账户，每个品种最多一手。按已完成行情决策，在后续合规的实月分钟线上模拟成交。"),
     )
 })
 DOMAINS = tuple(dict.fromkeys(strategy.domain for strategy in CATALOG.values()))

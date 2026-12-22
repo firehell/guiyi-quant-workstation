@@ -192,7 +192,7 @@ def evidence(root: Path, uid: str):
             )
         )
     if kind == "subing":
-        from app.services.strategy_center import subing
+        from app.research_center import subing_v5_archive as subing
 
         check(
             snap["decision_policy"] == subing.POLICY and snap["study"] == subing.STUDY

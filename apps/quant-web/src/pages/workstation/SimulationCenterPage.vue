@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { pilotLabel, strategyLabel, reasonLabel, traceLabel } from '@/utils/simulationAttribution'
+import { isRetiredStrategy } from '@/utils/retiredStrategies'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -36,7 +37,6 @@ const orderStatuses: Record<string, string> = {
 const actions: Record<string, string> = {
   OPEN: '开仓', CLOSE: '平仓', CLOSETODAY: '平今', CLOSEYESTERDAY: '平昨',
 }
-const strategies: Record<string, string> = { htdy_60m: '火天大有 60m', subing_portfolio_16: '苏冰共享组合' }
 
 const route = useRoute()
 const router = useRouter()
@@ -438,15 +438,19 @@ onScopeDispose(() => evidenceRequest?.abort())
         <template v-if="selected?.pilot">
           <p>共享账户 {{ selected.alias }} · {{ selected.pilot.contract }} · {{ pilotLabel(selected.pilot.status) }}</p>
           <p v-for="id in selected.pilot.strategies" :key="id">
-            <RouterLink :to="{ name: 'strategies', params: { strategyId: id }, query: { tab: 'detail', section: 'runtime' } }">{{ strategyLabel(id) }}</RouterLink>
+            <span v-if="isRetiredStrategy(id)">{{ strategyLabel(id) }}</span>
+            <RouterLink v-else :to="{ name: 'strategies', params: { strategyId: id }, query: { tab: 'detail', section: 'runtime' } }">{{ strategyLabel(id) }}</RouterLink>
             · {{ selected.pilot.current && selected.pilot.owner === id ? '持仓归属' : '共享资金' }}
           </p>
           <small>执行对账 {{ formatBeijingInstant(selected.pilot.observed_at) }} · {{ selected.pilot.risk_policy_version }}</small>
         </template>
         <dl v-else-if="selected?.deployment" class="sim-kv">
-          <dt>策略</dt><dd><RouterLink :to="{ name: 'strategies', params: { strategyId: selected.deployment.strategy_id } }">
-            {{ strategies[selected.deployment.strategy_id] ?? selected.deployment.strategy_id }}
-          </RouterLink></dd>
+          <dt>策略</dt><dd>
+            <span v-if="isRetiredStrategy(selected.deployment.strategy_id)">{{ strategyLabel(selected.deployment.strategy_id) }}</span>
+            <RouterLink v-else :to="{ name: 'strategies', params: { strategyId: selected.deployment.strategy_id } }">
+              {{ strategyLabel(selected.deployment.strategy_id) }}
+            </RouterLink>
+          </dd>
           <dt>绑定账户</dt><dd>{{ selected.alias }}</dd>
           <dt>公式版本</dt><dd>{{ selected.deployment.formula_version }}</dd>
           <dt>参数 Profile</dt><dd>{{ selected.deployment.profile_id }}</dd>
