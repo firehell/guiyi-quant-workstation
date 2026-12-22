@@ -156,6 +156,13 @@ The catalog SHALL expose only `subing_portfolio` for SuBing. The directory, simu
 - **WHEN** the source is unavailable, stale, blocked, awaiting handoff or inconsistent with the current account policy
 - **THEN** the directory remains readable and the strategy page withholds current account figures and fills
 
+#### Scenario: The user inspects the sole SuBing research focus
+
+- **WHEN** the user opens the SuBing overview or historical performance
+- **THEN** the separate research focus identifies JM 15m V5 with a 5m ATR entry filter and distinguishes historical holdout from development Runs
+- **AND** this research identifier grants no runtime, generic backtest or Paper binding
+- **AND** the current Paper snapshot, policy, holdings and performance remain independent
+
 #### Scenario: The user opens an old V5 link
 
 - **WHEN** the requested strategy is `subing_v5`

@@ -472,8 +472,21 @@ function latestAction(value?: StrategyProjection) {
             <RouterLink :to="locationFor('detail', selected, 'runtime')">核对运行状态</RouterLink>
           </div>
         </section>
+        <section v-if="selected.domain === 'subing' && detail?.research_focus && (view === 'summary' || view === 'performance')" aria-label="苏冰研究主线">
+          <h2>仅供研究 · {{ detail.research_focus.name }}</h2>
+          <p>{{ detail.research_focus.scope }}</p>
+          <p>{{ detail.research_focus.entry_filter }}</p>
+          <p>{{ detail.research_focus.qualification }}</p>
+          <details v-if="view === 'performance'" class="technical">
+            <summary>独立回测编号 · 每组依次为单边 1 跳、2 跳</summary>
+            <p>2022 年历史留出</p>
+            <p v-for="id in detail.research_focus.runs.holdout" :key="id"><code>{{ id }}</code></p>
+            <p>2023 年至 2026 年一季度开发窗口</p>
+            <p v-for="id in detail.research_focus.runs.development" :key="id"><code>{{ id }}</code></p>
+          </details>
+        </section>
         <section v-if="selected.domain === 'subing' && view === 'performance'">
-          <h2>苏冰历史回放</h2>
+          <h2>苏冰共享 Paper 历史回放</h2>
           <p>历史结果按当时的账户、品种范围和交易规则单独展示，不计入持续 Paper 的收益。</p>
           <RouterLink :to="{ name: 'subing-decision', query: { mode: 'history' } }">打开历史回放 →</RouterLink>
         </section>

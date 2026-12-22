@@ -129,6 +129,9 @@ test('SuBing has one Paper entry, one runtime read and separate historical evide
         last_fill: { fill_at: '2026-12-21T06:15:00Z', contract: 'JM2705', action: 'CLOSE', quantity: 1, price: '1394.5' } },
     } } } })
     if (path === '/subing_portfolio') return route.fulfill({ json: { strategy: fixtures[1],
+      research_focus: { research_id: 'subing_jm_v5_atr', name: '焦煤 JM · 苏冰 V5 + ATR', product: 'jm', frequency: '15m',
+        scope: '15 分钟双向入场', entry_filter: '5 分钟 ATR', qualification: '历史留出仅闭合 18 笔',
+        runs: { holdout: ['holdout-1', 'holdout-2'], development: ['dev-1', 'dev-2'] } },
       source: '共享 Paper', capability: { '1m': ['jm', 'lc'], '30m': ['jm', 'lc'], '60m': ['jm', 'lc'] } } })
     return route.fulfill({ status: 404 })
   })
@@ -153,6 +156,15 @@ test('SuBing has one Paper entry, one runtime read and separate historical evide
   await expect(page.getByText('subing_portfolio_one_lot_v3')).toBeVisible()
   await page.getByRole('link', { name: '品种与周期' }).click()
   await expect(page.getByText('JM / LC')).toBeVisible()
+  const focus = page.getByRole('region', { name: '苏冰研究主线' })
+  await expect(focus).toHaveCount(0)
+  await page.getByRole('link', { name: '策略介绍', exact: true }).last().click()
+  await expect(focus).toContainText('焦煤 JM · 苏冰 V5 + ATR')
+  await expect(focus).toContainText('18 笔')
+  await page.getByRole('link', { name: '历史表现', exact: true }).last().click()
+  await focus.locator('summary').click()
+  await expect(focus.locator('code')).toHaveText(['holdout-1', 'holdout-2', 'dev-1', 'dev-2'])
+  await expect(focus).not.toContainText('paper-15')
   await page.goto('/strategies/subing_v5?section=performance')
   await expect(page.getByText(/苏冰 V5 已归档/)).toBeVisible()
   await expect(page.getByRole('link', { name: '查阅历史研究' })).toHaveAttribute('href', '/research/statistics?view=product-matrix&tab=subing')

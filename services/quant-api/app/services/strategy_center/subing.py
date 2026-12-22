@@ -3,6 +3,8 @@ import re
 
 from guiyi_quant.subing_one_lot import EXPANDED_PORTFOLIO_PRODUCTS, portfolio_policy
 
+from app.research_center.subing_jm_atr import research_focus
+
 from .reads import projection, version
 
 SOURCE = "模拟交易中心 · 苏冰共享 Paper"
@@ -27,6 +29,7 @@ def overview():
     policy = portfolio_policy(EXPANDED_PORTFOLIO_PRODUCTS)
     return {
         "source": SOURCE,
+        "research_focus": research_focus(),
         "capability": {period: policy["products"] for period in ("1m", "30m", "60m")},
         "allowed_uses": ["paper"], "result_owner": "模拟交易中心", "policy": policy,
         "input_requirements": ["30 和 60 分钟完成线", "实月 1 分钟完成线", "当日执行事实"],

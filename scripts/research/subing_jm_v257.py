@@ -1,19 +1,16 @@
 """Dispatch the JM 15m V2/V5/V7 research accounts through Backtest Center only."""
-import argparse
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import sqlite3
 import sys
-import sysconfig
 
 from app.backtest_center.codec import digest, encode
 from app.backtest_center.native_plus import run_engine
-from app.backtest_center.plus_bundle_access import bundle_access
+from app.backtest_center.plus_bundle_access import bundle_access as bundle_access
 from app.backtest_center.plus_costs import DatedCosts
 from app.backtest_center.plus_inputs import NativeConfig, preflight
 from app.backtest_center.rollover_trial import _require
@@ -195,28 +192,5 @@ def dispatch(args, specs, terms, segments, rank, snapshot, q, signals, minutes):
     print(variant, ticks, run_id, result['summary']['metrics'], flush=True)
 
 
-def main(args):
-    bundle = Path(os.environ['GUIYI_BACKTEST_PLUS_BUNDLE']).parent / '.guiyi-plus-previous'
-    with bundle_access(bundle):
-        specs, terms, segments, rank, snapshot = inputs(bundle)
-        print('Verified', len(rank), 'days', flush=True)
-        q, signals, minutes = prepare(specs, rank)
-        for ticks in args.ticks:
-            dispatch(argparse.Namespace(ticks=ticks, variant=args.variant), specs, terms, segments, rank,
-                     snapshot.copy(), q, signals, minutes)
-
-
 if __name__ == '__main__':
-    if '--native' not in sys.argv:
-        from app.api.workstation_settings import PLUS, PROFILE, profile
-        from app.runtime_handover import runtime_directory
-        values, _ = profile(runtime_directory() / PROFILE)
-        exe = values['GUIYI_BACKTEST_PLUS_PYTHON']
-        os.execve(exe, [exe, '-B', '-u', __file__, '--native', *sys.argv[1:]],
-                  {**os.environ, **{k: values[k] for k in PLUS}, 'JM_API_LIB': sysconfig.get_path('purelib')})
-    sys.path.append(os.environ['JM_API_LIB'])
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--native', action='store_true')
-    parser.add_argument('variant', choices=['V2', 'V5', 'V7', 'V5_LONG', 'V5_SHORT'])
-    parser.add_argument('ticks', nargs='+', type=int, choices=[1, 2])
-    main(parser.parse_args())
+    raise SystemExit("SUBING_STUDY_ARCHIVED · 仅保留历史复核。焦煤 V5 + ATR 见 scripts/research/subing_jm_atr.py")

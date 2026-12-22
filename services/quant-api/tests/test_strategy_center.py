@@ -122,6 +122,12 @@ def test_only_subing_strategy_matches_the_committed_paper_snapshot(client, monke
     detail = client.get(root).json()
     policy = portfolio_policy(EXPANDED_PORTFOLIO_PRODUCTS)
     assert detail["policy"] == policy and len(policy["products"]) == 15
+    focus = detail["research_focus"]
+    assert (focus["research_id"], focus["product"], focus["frequency"]) == ("subing_jm_v5_atr", "jm", "15m")
+    assert set(focus["runs"]) == {"holdout", "development"}
+    assert len({uid for pair in focus["runs"].values() for uid in pair}) == 4
+    assert "18 笔" in focus["qualification"]
+    assert client.get(f"{PREFIX}/{focus['research_id']}").status_code == 404
     assert detail["allowed_uses"] == ["paper"] and "backtest" not in detail
     assert detail["capability"] == {f: policy["products"] for f in ("1m", "30m", "60m")}
     assert detail["references"][0]["value"] == "subing_portfolio_one_lot_v3"
@@ -137,6 +143,7 @@ def test_only_subing_strategy_matches_the_committed_paper_snapshot(client, monke
     monkeypatch.setattr(api.subing_portfolio, "read_status", read)
     for resource in ("runtime", "bindings", "evidence"):
         facts = client.get(f"{root}/{resource}").json()
+        assert "research_focus" not in facts
         assert facts["status"] == "WAITING_SESSION" and facts["domain_status"] == "SESSION_BREAK"
         assert facts["authorization"] == {"auto_order": False} and "items" not in facts
         assert (facts["run_id"], facts["sequence"], facts["account_policy"]) == ("shared", 100, policy["version"])

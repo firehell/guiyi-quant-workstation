@@ -1,5 +1,4 @@
 """Preselected, fixed-parameter transfer study. All accounts run inside Backtest Center."""
-import argparse
 from bisect import bisect_left
 from collections import defaultdict
 from contextlib import closing
@@ -8,17 +7,15 @@ from datetime import date, datetime, timezone
 from decimal import Decimal as D
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
-import sysconfig
 
 from app.backtest_center.codec import digest, encode
 from app.backtest_center.errors import BacktestError
 from app.backtest_center.native_plus import AVAILABILITY, run_engine
-from app.backtest_center.plus_bundle_access import bundle_access
+from app.backtest_center.plus_bundle_access import bundle_access as bundle_access
 from app.backtest_center.plus_costs import DatedCosts, _minimum_order_bounds, _verify_order_budgets, reviewed_cost_path
 from app.backtest_center.plus_inputs import NativeConfig, preflight
 from app.backtest_center.rollover_trial import _require
@@ -432,40 +429,5 @@ def dispatch(product, specs, segments, rank, minutes, calendar, physical, args, 
     return receipts
 
 
-def main(args):
-    bundle = Path(os.environ['GUIYI_BACKTEST_PLUS_BUNDLE']).parent / '.guiyi-plus-previous'
-    with bundle_access(bundle):
-        failed = []
-        for product in args.products:
-            try:
-                specs, segments, rank = inputs(product, bundle)
-                print(product, 'native inputs ok', flush=True)
-                minutes, calendar, physical = market(product, specs, rank)
-                print(product, 'market', len(minutes), flush=True)
-                dispatch(product, specs, segments, rank, minutes, calendar, physical, args)
-            except Exception as exc:
-                if args.debug:
-                    raise
-                failed.append(product)
-                print(product, type(exc).__name__, str(exc)[:95], flush=True)
-        if failed:
-            raise SystemExit('INCOMPLETE ' + ','.join(failed))
-
-
 if __name__ == '__main__':
-    if '--native' not in sys.argv:
-        from app.api.workstation_settings import PLUS, PROFILE, profile
-        from app.runtime_handover import runtime_directory
-        values, _ = profile(runtime_directory() / PROFILE)
-        exe = values['GUIYI_BACKTEST_PLUS_PYTHON']
-        os.execve(exe, [exe, '-B', '-u', __file__, '--native', *sys.argv[1:]],
-                  {**os.environ, **{k: values[k] for k in PLUS}, 'V5_API_LIB': sysconfig.get_path('purelib')})
-    sys.path.append(os.environ['V5_API_LIB'])
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--native', action='store_true')
-    parser.add_argument('--debug', action='store_true')
-    parser.add_argument('--check', action='store_true')
-    add_stress_option(parser)
-    parser.add_argument('--directions', action='store_true', help='V5 both / long-only / short-only')
-    parser.add_argument('products', nargs='+', choices=SOURCES)
-    main(parser.parse_args())
+    raise SystemExit("SUBING_STUDY_ARCHIVED · 仅保留历史复核。焦煤 V5 + ATR 见 scripts/research/subing_jm_atr.py")

@@ -1,22 +1,17 @@
 """Bind verified original V5 inputs to the existing Backtest Center dispatcher."""
-import argparse
 from datetime import timezone
-from decimal import Decimal as D, localcontext
+from decimal import Decimal as D
 import gzip
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
-import sys
-import sysconfig
-import traceback
 
 from app.backtest_center.codec import digest, encode
 from app.backtest_center.execution_ticks import execution_tick
 from app.backtest_center.native_products import GUIDED_PRODUCTS
-from app.backtest_center.plus_bundle_access import bundle_access
+from app.backtest_center.plus_bundle_access import bundle_access as bundle_access
 from scripts.research import subing_v5_transfer as transfer
-from scripts.research.subing_v5_universe import OUT, DAY, check, scope, seal
+from scripts.research.subing_v5_universe import OUT, DAY, check, seal
 
 
 def native_facts(product, day, packet, costs):
@@ -114,39 +109,5 @@ def execute(product, item, bundle, args):
         seal(directory/'receipts'/(product+'-'+digest(runs)+'.json'), encode(runs).encode())
 
 
-if __name__=='__main__':
-    if '--native' not in sys.argv:
-        from app.api.workstation_settings import PLUS,PROFILE,profile
-        from app.runtime_handover import runtime_directory
-        values,_=profile(runtime_directory()/PROFILE)
-        exe=values['GUIYI_BACKTEST_PLUS_PYTHON']
-        os.execve(exe,[exe,'-B','-u',__file__,'--native',*sys.argv[1:]],
-                  {**os.environ,**{k:values[k] for k in PLUS},'V5_API_LIB':sysconfig.get_path('purelib')})
-    sys.path.append(os.environ['V5_API_LIB'])
-    parser=argparse.ArgumentParser()
-    parser.add_argument('--check',action='store_true')
-    parser.add_argument('--revision',action='store_true')
-    parser.add_argument('--native',action='store_true')
-    transfer.add_stress_option(parser)
-    parser.set_defaults(directions=False)
-    parser.add_argument('products',nargs='+',choices=scope())
-    args=parser.parse_args()
-    bundle=Path(os.environ['GUIYI_BACKTEST_PLUS_BUNDLE']).parent/'.guiyi-plus-previous'
-    if args.revision:
-        from scripts.research.subing_v5_revision import BUNDLE
-        bundle = BUNDLE
-    failed=[]
-    with bundle_access(bundle):
-        for p in args.products:
-            try:
-                # Plus changes the thread's decimal context. Never carry it over to the next product.
-                with localcontext() as ctx:
-                    ctx.prec = 28
-                    execute(p,scope()[p],bundle,args)
-            except Exception as exc:
-                failed.append(p)
-                tail=traceback.extract_tb(exc.__traceback__)[-1]
-                print('BLOCK',p,type(exc).__name__,Path(tail.filename).name,tail.lineno,
-                      getattr(exc,'code','') or (str(exc)[:88] if type(exc) in (KeyError,ValueError,TypeError,AttributeError) else ''))
-    if failed:
-        raise SystemExit('INCOMPLETE '+','.join(failed))
+if __name__ == '__main__':
+    raise SystemExit("SUBING_STUDY_ARCHIVED · 仅保留历史复核。焦煤 V5 + ATR 见 scripts/research/subing_jm_atr.py")

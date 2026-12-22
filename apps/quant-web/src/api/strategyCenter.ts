@@ -46,6 +46,16 @@ export interface StrategyDetail extends Partial<StrategyProjection> {
   capability_version?: string
   source: string
   input_requirements?: string[]
+  research_focus?: {
+    research_id: string
+    name: string
+    product: string
+    frequency: string
+    scope: string
+    entry_filter: string
+    qualification: string
+    runs: { holdout: string[]; development: string[] }
+  }
   research_notes?: string[]
   allowed_uses?: string[]
   references?: VersionReference[]
