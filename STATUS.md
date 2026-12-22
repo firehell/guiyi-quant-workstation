@@ -1,12 +1,12 @@
 # 归一量化当前状态
 
-北京时间 2026-12-22 13:09 复核正式服务，14:17 从开发版只读核对两户 Paper 和复盘。其余业务数字沿用 12 月 21 日 22:03–22:23 夜盘快照，当时已进入 12 月 22 日交易日。当前 `auto_order=false`。
+北京时间 2026-12-22 15:32 在正式工作站复核发布版本、服务绑定、两户 Paper 和复盘。未另注明的业务数字沿用 12 月 21 日 22:03–22:23 夜盘快照，当时已进入 12 月 22 日交易日。当前 `auto_order=false`。
 
 ## 现在可以做什么
 
-开发版主导航收为看盘、交易、复盘、研究，尚未发布。交易同屏展示两个独立 Paper 账户。复盘默认列出两户未归案成交。
+主导航为看盘、交易、复盘、研究。交易同屏展示苏冰和火天大有两个独立 Paper 账户。复盘默认列出两户未归案成交。
 
-14:17 共 6 笔未归案，均能定位原始成交。12 月 21 日苏冰 JM2705 开平仓和火天 PK2703 可看实月分钟图。12 月 22 日苏冰 V2705、火天 EB2702 和 UR2703 的历史分钟分区尚不可用，待归档后复核。未替用户建立案例或填写判断。
+15:32 两户各 3 笔未归案，6 笔均能定位原始成交。12 月 21 日苏冰 JM2705 开平仓和火天 PK2703 可看实月分钟图。12 月 22 日苏冰 V2705、火天 EB2702 和 UR2703 的历史分钟分区尚不可用，待归档后复核。未替用户建立案例或填写判断。
 
 [半年回看与日常入口](README.md)说明使用顺序。[产品边界](PROJECT_SOURCE.md)说明各页可回答的问题。以下数字只描述本机可读的库和服务，不能外推到其他研究副本、实盘或未来收益。
 
@@ -14,10 +14,10 @@
 
 | 对象 | 已核验的身份 | 现场含义 |
 | --- | --- | --- |
-| GitHub | [工作站 v2.0.122](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.122) 对应 `b26c16d696`，有发布清单 | 已发布，七项服务绑定均已核对。 |
-| 正式 API 和 Web | v2.0.122 · `b26c16d696` · 第 195 代 | 两项运行中。四入口、双户复盘和苏冰目录改动尚未发布。 |
+| GitHub | [工作站 v2.0.123](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.123) 对应 `7f6b709b3e` | [PR #834](https://github.com/firehell/guiyi-quant-workstation/pull/834) 已合入 main，发布清单已读回。 |
+| 正式 API 和 Web | v2.0.123 · `7f6b709b3e` · 第 196 代 | 两项运行中，正式 Web 的 85 个文件与发布清单逐一吻合。 |
 | 行情基础 | `market-foundation/v0.2.50` · `b26c16d696` · 第 195 代 | Market Feed 和盘中行情运行中。盘后、延迟恢复、每周审计等待调度。 |
-| 独立观察 | 苏冰共享 Paper、火天大有 FOUR644 分别读取原账 | 两个模型各有进程、进度和账本，不计入上述七项服务身份。 |
+| 独立观察 | 苏冰共享 Paper 休市等待，火天大有 FOUR644 运行中（4/4） | 切换前后两户的 Run 均未改变。各自进程和账本独立，不计入上述七项服务身份。 |
 
 七项服务与各自绑定吻合。API、Web 和 Runtime 的 HTTP 检查通过。工作站发布与本机交接按[部署说明](deploy/README.md)分开核对。未经实际交接读回，不把后续标签当成本机版本。
 
@@ -31,7 +31,7 @@
 
 | 环节 | 可复查的结果 | 仍不能说明什么 |
 | --- | --- | --- |
-| 策略中心 | 开发版共 6 项。牛哇趋势、震荡、主升浪、双策略，火天大有 60m，苏冰共享 Paper | 正式 v2.0.122 的苏冰入口仍为 V5 历史研究。开发版只保留共享 Paper，V5 原始 Run 留在研究档案。 |
+| 策略中心 | 正式策略库和回测目录均列出 6 项。牛哇趋势、震荡、主升浪、双策略，火天大有 60m，苏冰共享 Paper | 苏冰仅保留 `subing_portfolio`。V5 原始 Run 留在研究档案，不能作为当前账户成交。 |
 | 回测中心 | 当时列出 367 个历史 Run，成功 364、失败 2、取消 1。成功项按策略、品种、信号周期去重后 355 组 | 同组可以多次运行。仅为本库历史样本，不给全部品种的覆盖率或样本外结论。 |
 | 牛哇图表 | 成功 Run 分别为趋势 169、震荡 165、主升浪 15、双策略 15。按频率为 5m 16、15m 116、30m 116、60m 116 | 本库成功列表没有日、周 Run。可见日周 K 线不能填补 Plus 的执行输入。历史期末仓位只属于原 Run。 |
 | 统计与研究 | 9 项因子定义、1 项突破事件。可下钻原始结果与生成假设 | 因子存在、研究任务成功或起草了样本外方案，均不证明已通过独立留出或自然前向验证。 |
@@ -48,7 +48,7 @@
 
 1. 在仓库根目录运行 `./scripts/ops/macos/local-services-status.sh` 查看绑定与进程，再加 `--business` 查看业务状态，对照 `GET /api/runtime/health` 的分项、交易日与覆盖。HTTP 可达只证明接口响应。
 2. 通过 `GET /api/v1/backtests/runs` 分页按 Run 去重，结合 `/api/v1/strategies` 与 `/api/v1/statistics-research/definitions` 查资格和来源。交易复盘按月份读 `/api/v1/trade-journal` 和观察列表。
-3. 开发版 `GET /api/v1/trade-journal/pending` 分别指定 `source=SUBING_PAPER` 和 `source=HTDY_LOCAL_PAPER`。与 `/trade-journal/fills`、苏冰 `/subing-portfolio/status`、火天 `/simulations/htdy-paper/FOUR644` 比对来源、Run、交易日和原始编号。期权账本使用 `app.simulation_center.option_workspace.read_options()` 的只读校验。
+3. 用 `GET /api/v1/trade-journal/pending` 分别指定 `source=SUBING_PAPER` 和 `source=HTDY_LOCAL_PAPER`。与 `/trade-journal/fills`、苏冰 `/subing-portfolio/status`、火天 `/simulations/htdy-paper/FOUR644` 比对来源、Run、交易日和原始编号。期权账本使用 `app.simulation_center.option_workspace.read_options()` 的只读校验。
 
 ## 历史追溯与未决操作
 
