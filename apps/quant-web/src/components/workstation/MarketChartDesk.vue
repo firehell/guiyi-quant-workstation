@@ -66,10 +66,12 @@ function persist(key: string, value: unknown) {
     /* Layout preferences are optional. */
   }
 }
+const moreTools = ref(false)
 const initialDock = read('dock')
 type DeskDock = 'watch' | 'layers' | ''
 const singleDock = ref<DeskDock>(
-  initialDock === 'layers' || initialDock === '' ? initialDock : 'watch',
+  initialDock === 'layers' || initialDock === '' || initialDock === 'watch'
+    ? initialDock : window.matchMedia('(max-width: 660px)').matches ? '' : 'watch',
 )
 const watchDockToggle = ref<HTMLButtonElement>()
 const layerDockToggle = ref<HTMLButtonElement>()
@@ -241,6 +243,10 @@ async function toggleFreeStudy(id: string) {
   await nextTick()
   refreshLayers()
 }
+function toggleTools() {
+  if (drawing.value) pick()
+  moreTools.value = !moreTools.value
+}
 function pick() {
   if (quad.value) return
   drawing.value = !drawing.value
@@ -383,17 +389,22 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
       <button ref="watchDockToggle" type="button" title="打开或收起品种列表（W）"
         :aria-pressed="dock === 'watch'" aria-keyshortcuts="W" @click="toggleDock('watch')"><UiIcon name="sidebar" :size="14" />品种 <kbd>W</kbd></button>
       <button ref="layerDockToggle" type="button" aria-keyshortcuts="I" :aria-pressed="dock === 'layers'" @click="toggleDock('layers')"><UiIcon name="layers" :size="14" />指标 <kbd>I</kbd></button>
-      <button type="button" :disabled="quad" :aria-pressed="drawing" @click="pick">水平线</button>
-      <button v-if="levels.length && !quad" type="button" @click="levels = levels.slice(0, -1)">
-        撤销画线
-      </button>
       <div class="zoom-tools" role="group" aria-label="图表视窗">
         <button type="button" aria-label="缩小" title="缩小" :disabled="quad || !bars.length" @click="session.zoom('out')">−</button>
         <button type="button" aria-label="放大" title="放大" :disabled="quad || !bars.length" @click="session.zoom('in')">＋</button>
         <button type="button" :disabled="quad || !bars.length" @click="session.scrollToLatest()">回到最新</button>
       </div>
-      <button type="button" @click="writePlan">品种观察计划</button>
       <button class="save" type="button" :disabled="busy" @click="capture">保存观察</button>
+      <slot name="actions" :quad="quad" />
+      <RouterLink :to="{ name: 'trade-journal', query: { tab: 'pending', product: identity.symbol.toUpperCase() } }">品种复盘</RouterLink>
+      <button type="button" :aria-expanded="moreTools" aria-controls="chart-more-tools" @click="toggleTools">更多工具</button>
+    </div>
+    <div v-show="moreTools" id="chart-more-tools" class="desk-tools secondary-tools">
+      <button type="button" :disabled="quad" :aria-pressed="drawing" @click="pick">水平线</button>
+      <button v-if="levels.length && !quad" type="button" @click="levels = levels.slice(0, -1)">
+        撤销画线
+      </button>
+      <button type="button" @click="writePlan">品种观察计划</button>
       <button type="button" @click="review">观察回看</button>
     </div>
     <slot name="below-tools" :quad="quad" />
@@ -591,6 +602,9 @@ aside header,
   flex-wrap: wrap;
 }
 .desk-tools { gap: 4px; border-bottom: 1px solid var(--gy-border); background: var(--gy-bg-panel); }
+.secondary-tools { justify-content: flex-end; }
+.desk-tools :deep(a) { font-size: 12px; padding: 5px 7px; white-space: nowrap; color: var(--gy-link); }
+.desk-tools :deep(a:hover) { background: var(--gy-bg-hover); }
 .desk-tools > .zoom-tools { margin-left: auto; gap: 3px; }
 .desk-tools .layout-switch { padding-inline: 6px; border-inline: 1px solid var(--gy-border); }
 .desk-tools button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; }

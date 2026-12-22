@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 
 from guiyi_quant.newow.profile import NEWOW_TREND_D1_PAGE_V2
 
-from app.services.strategy_center.catalog import CATALOG, RETIRED_STRATEGIES, SUBING_V5
+from app.services.strategy_center.catalog import CATALOG, RETIRED_STRATEGIES, SUBING_PORTFOLIO
 
 from .errors import BacktestError as BacktestError
 from .native_products import GUIDED_PRODUCTS, GUIDED_SIGNAL_PERIODS, PRODUCT_LABELS, index_combination_admitted, require_backtest_product, supported_history_window
@@ -160,7 +160,7 @@ class TemplateRequest(BaseModel):
 
 REASONS = {
     "htdy_60m": "HTDY_LOOKBACK_REPAINTS",
-    SUBING_V5: "SUBING_V5_RESEARCH_ONLY",
+    SUBING_PORTFOLIO: "SUBING_PORTFOLIO_PAPER_ONLY",
 }
 
 
@@ -178,8 +178,8 @@ def eligibility() -> list[dict]:
     for strategy in CATALOG.values():
         key = strategy.strategy_id
         links = {}
-        if key == SUBING_V5:
-            links = {"查看苏冰 V5 历史研究": f"/strategies/{key}?tab=detail&section=performance"}
+        if key == SUBING_PORTFOLIO:
+            links = {"查看苏冰共享 Paper": "/research/subing-decision"}
         elif key == "htdy_60m":
             links = {"查看焦煤 60m 历史观察": "/market/chart?view=htdy&symbol=jm&frequency=60m&series_kind=actual_dominant"}
         trend = key == "newow_trend"

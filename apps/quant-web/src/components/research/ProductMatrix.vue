@@ -8,7 +8,7 @@ import PaperReview from './PaperReview.vue'
 import request from '@/api/request'
 
 const endpoint = '/statistics-research/product-matrix'
-const tabs = { htdy: '火天大有 · 60m', subing: '苏冰 V5 · 15m', donchian: 'Donchian · 60m', portfolios: '共享资金', sprint8: '第八批复核', sprint9: '第九批研究', paper: '模拟复盘' }
+const tabs = { htdy: '火天大有 · 60m', subing: '苏冰历史研究', donchian: 'Donchian · 60m', portfolios: '共享资金', sprint8: '资金与成本复核', sprint9: '品种与因子检验', paper: '历史模拟复盘' }
 const groups = { ht: '火天六品种', jm: '苏冰焦煤', both: '共同账户', risk: '共同账户 · 限开' }
 const reasons: Record<string,string> = {
   INDEX_NOT_ADMITTED: '股指组合未获执行资格', LIMIT_ONLY: '仅支持限价委托', ORDER_RULES_UNVERIFIED: '委托规则待核实',
@@ -46,7 +46,7 @@ type Detail = {
   fills: { trading_day: string; modeled_fill_at: string; native_fill_at:string; role:string; contract: string; direction: string; position_effect: string; price: string; quantity: number; fee: string }[]
 }
 const initialTab = useRoute().query.tab
-const tab = ref<keyof typeof tabs>(initialTab === 'paper' || initialTab === 'sprint8' || initialTab === 'sprint9' ? initialTab : 'htdy')
+const tab = ref<keyof typeof tabs>(initialTab === 'subing' || initialTab === 'paper' || initialTab === 'sprint8' || initialTab === 'sprint9' ? initialTab : 'htdy')
 const rows = ref<Row[]>()
 const portfolio = ref<Shared>()
 const version = ref('v1')
@@ -202,7 +202,7 @@ function line(equity: number[]) {
         </template>
         <template v-else>
           <p>每户 100 万，单边 1 跳主检、2 跳压力。各账户独立核算，不同日期及执行规则分开看。点击净损益查原始成交与日结。</p>
-          <p class="research-muted">{{ tab === 'htdy' ? '仅使用当时最近 32 根完成线的末端，滑点独立扣费。' : tab === 'subing' ? '分批平仓按开仓成交合并，多晶硅单列窗口，滑点计入成交价。' : '双向 20/10，12 日短窗仅核验执行流程。滑点计入成交价。' }}</p>
+          <p class="research-muted">{{ tab === 'htdy' ? '仅使用当时最近 32 根完成线的末端，滑点独立扣费。' : tab === 'subing' ? 'V5 是已归档的 15 分钟独立账户研究。结果不计入现役共享 Paper。分批平仓按开仓成交合并，多晶硅单列窗口，滑点计入成交价。' : '双向 20/10，12 日短窗仅核验执行流程。滑点计入成交价。' }}</p>
           <details><summary>评价口径与批量重算</summary>
             <p>优先复验要求两档都盈利、各平仓至少 30 笔、去掉最大盈利后仍为正且前后半段均盈利。已见样本只能用于筛选。缺证不计为零。</p>
             <p>在开发仓库运行以下命令，一次处理三套策略的全部 43 个品种。苏冰 V5 只复核已归档的研究账户。此页只读。</p>

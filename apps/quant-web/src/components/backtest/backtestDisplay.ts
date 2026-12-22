@@ -44,7 +44,7 @@ export const diagnosticLabels: Record<string, string> = {
   MAIN_RISE_REDUCTION_POLICY_UNVERIFIED: '主升浪减仓政策待核验。',
   FUSION_INPUT_AND_EXECUTION_POLICY_UNVERIFIED: '双策略输入版本与融合执行政策待核验。',
   HTDY_LOOKBACK_REPAINTS: '原公式含回看重绘，仅供历史观察，不能用于因果回测。',
-  SUBING_V5_RESEARCH_ONLY: '原版 V5 由回测中心研究入口运行，每边 1 跳。通用新建暂未开放。',
+  SUBING_PORTFOLIO_PAPER_ONLY: '苏冰使用 15 品种共享 Paper 账户，通用回测不支持按单个品种新建。',
   PLUS_LICENSE_NOT_CONFIGURED: '本机 Plus 授权未配置。',
   PLUS_LICENSE_UNVERIFIED: '本机 Plus 授权未通过验证。',
   PLUS_LICENSE_SERVICE_UNREACHABLE: '本机无法连接 Plus 授权服务。',

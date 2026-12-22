@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from pydantic import BeforeValidator
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -15,7 +16,7 @@ from app.db.session import get_db
 from app.trade_journal import TRADE_JOURNAL_CENTER_VERSION
 from app.trade_journal.contracts import (
     CaseCreate, CaseUpdate, Contract, Direction, EventRemoval, Identity, LibraryEntry, LibraryTag, Link, ManualEvent, ObservationDecision, Period, Plan,
-    Product, Source, Summary, Tag,
+    EvidenceIdentity, InboxSource, PaperSource, Product, Source, Summary, Tag,
 )
 from app.trade_journal.observation_links import (
     append_decision, observation_decisions, LinkKind, ObservationTarget, link_observation, linked_observations, observation_candidates, observation_links,
@@ -23,13 +24,27 @@ from app.trade_journal.observation_links import (
 from app.trade_journal.observations import (
     BODY_LIMIT, decode_capture, get_observation, list_observations, write_observation,
 )
-from app.trade_journal.review import case_amounts, case_execution, fill_inbox, list_library, read_calendar, save_entry, save_tag
+from app.trade_journal.review import (
+    case_amounts, case_execution, fill_inbox, linked_paper_evidence, list_library,
+    pending_fills, read_calendar, save_entry, save_tag,
+)
 from app.trade_journal.sources import hidden_comparisons, read_evidence, resolve
 from app.trade_journal.store import JournalError, JournalStore
 
 router = APIRouter(prefix="/api/v1/trade-journal", tags=["trade-journal-center"])
 Database = Annotated[Session, Depends(get_db)]
 Key = Annotated[UUID, Header(alias="Idempotency-Key")]
+PageOffset = Annotated[int, Query(ge=0)]
+PageLimit = Annotated[int, Query(ge=1, le=200)]
+
+
+def iso_day(value):
+    if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
+        raise ValueError("交易日须为 YYYY-MM-DD")
+    return value
+
+
+DayFilter = Annotated[date, BeforeValidator(iso_day)]
 
 
 def ensure_local_origin(request: Request):
@@ -60,12 +75,15 @@ def overview(db: Database, anchor: date, period: Period = "day", product: Produc
              source: Source | Literal["MANUAL"] | None = None, tag: Tag | None = None,
              offset: Annotated[int, Query(ge=0)] = 0, direction: Direction | None = None,
              strategy: Tag | None = None, pnl: Literal["profit", "loss", "zero", "unknown"] | None = None,
-             include_amounts: bool = False):
+             include_amounts: bool = False, scope: EvidenceIdentity | None = None):
     def read():
         validate_anchor(period, anchor)
+        if scope is not None and source in (None, "MANUAL"):
+            raise JournalError("JOURNAL_SOURCE_REQUIRED_FOR_SCOPE", 422)
         with readonly_transaction(db, timeout_seconds=5):
             store = JournalStore(db)
-            result = store.overview(period, anchor, product, source, tag, offset, direction, strategy, bool(pnl))
+            result = store.overview(period, anchor, product, source, tag, offset, direction, strategy,
+                                    bool(pnl), scope=scope)
             if not (pnl or include_amounts):
                 return result
             amounts = case_amounts(store, [row["id"] for row in result["cases"]])
@@ -102,15 +120,21 @@ def update_case(case_id: UUID, data: CaseUpdate, db: Database, key: Key):
     return run(lambda: store.mutate(key, f"case:{case_id}", data, lambda: store.update_case(case_id, data)))
 
 
-def project_timeline(request: Request, events, contract):
+def project_timeline(request: Request, events, contract, direction):
     evidence = {}
     timeline = []
+    paper = linked_paper_evidence(
+        dict(event, contract=contract, direction=direction) for event in events
+        if event["kind"] == "FILL" and not event["removed_at"]
+    )
     hidden = hidden_comparisons(request, {e["scope"] for e in events if e["source"] == "RQALPHA_BACKTEST"})
     for event in events:
         if event["source"] == "RQALPHA_BACKTEST" and event["scope"] in hidden:
             continue
         projection = dict(event)
-        if event["source"] and not event["removed_at"]:
+        if event["id"] in paper:
+            projection.update(paper[event["id"]])
+        elif event["source"] and not event["removed_at"]:
             source, scope, day = event["source"], event["scope"], event["trading_day"]
             group = (source, scope, day)
             if group not in evidence:
@@ -141,7 +165,7 @@ def case_detail(request: Request, case_id: UUID, db: Database):
             case = store.case(case_id)
             plan = store.plan_revision(case["plan_id"], case["plan_version"]) if case["plan_id"] else None
             events = store.timeline(case_id)
-        timeline = project_timeline(request, events, case["contract"])
+        timeline = project_timeline(request, events, case["contract"], case["direction"])
         return {"case": case, "plan": plan, "timeline": timeline, "linked_net": case_execution(timeline)}
     return run(read)
 
@@ -192,8 +216,8 @@ def comparisons(request: Request, db: Database, run_id: Identity, trade_id: Iden
 
 
 @router.get("/evidence")
-def evidence(request: Request, source: Source, trading_day: date, scope: Identity | None = None,
-             contract: Contract | None = None, native_id: Identity | None = None):
+def evidence(request: Request, source: Source, trading_day: date, scope: EvidenceIdentity | None = None,
+             contract: Contract | None = None, native_id: EvidenceIdentity | None = None):
     return run(lambda: read_evidence(request, source, trading_day, scope, contract=contract, native_id=native_id))
 
 
@@ -312,7 +336,7 @@ def record_decision(observation_id: UUID, decision_id: UUID, data: ObservationDe
 
 
 @router.get("/calendar")
-def calendar(db: Database, month: date, source: Literal["SUBING_PAPER", "SIMNOW"], scope: Identity | None = None):
+def calendar(db: Database, month: date, source: InboxSource, scope: EvidenceIdentity | None = None):
     def read():
         validate_anchor("month", month)
         with readonly_transaction(db, timeout_seconds=5):
@@ -341,10 +365,29 @@ def library_tag(preference: LibraryTag, db: Database, key: Key):
 
 
 @router.get("/fills")
-def fills(db: Database, day: date, source: Literal["SUBING_PAPER", "SIMNOW"], scope: Identity | None = None):
+def fills(db: Database, day: date, source: InboxSource, scope: EvidenceIdentity | None = None,
+          native_id: EvidenceIdentity | None = None):
     def read():
         with readonly_transaction(db, timeout_seconds=5):
-            return fill_inbox(JournalStore(db), day, source, scope)
+            return fill_inbox(JournalStore(db), day, source, scope, native_id)
+    return run(read)
+
+
+@router.get("/pending")
+def pending(db: Database, source: PaperSource, product: Product | None = None, day: DayFilter | None = None,
+            offset: PageOffset = 0, limit: PageLimit = 50):
+    def read():
+        with readonly_transaction(db, timeout_seconds=5):
+            return pending_fills(JournalStore(db), source, product, day, offset, limit)
+    return run(read)
+
+
+@router.get("/unreviewed")
+def unreviewed(db: Database, source: Source | Literal["MANUAL"] | None = None, product: Product | None = None,
+               day: DayFilter | None = None, offset: PageOffset = 0, limit: PageLimit = 50):
+    def read():
+        with readonly_transaction(db, timeout_seconds=5):
+            return JournalStore(db).unreviewed(day, product, source, offset, limit)
     return run(read)
 
 

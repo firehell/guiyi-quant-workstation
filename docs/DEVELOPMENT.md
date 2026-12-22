@@ -201,4 +201,4 @@ services/quant-api/.venv/bin/python scripts/run_research.py --frozen-root /priva
 
 #### 研究与发布资料
 
-研究优先跟踪[火天大有共享资金](research/htdy-shared-study.md)和[苏冰 V5](https://github.com/firehell/guiyi-quant-workstation/blob/82236ab79d76da1ad5cb259ec6b90215b994cd2b/docs/research/subing-v5-revision.md)。[牛哇止损研究](research/newow-loss-atr.md)保留独立的验证口径。发布树须使用锁定计算包，核对每个现役组件的源码、消费锁和实际部署身份。共享计算包改变时，按[部署合同](../deploy/README.md)核对行情依赖和交接窗口。
+共享账户见[火天大有共享资金](research/htdy-shared-study.md)和[苏冰共享 Paper](SUBING_DEVELOPMENT_MODEL.md)。[苏冰 V5](research/subing-v5-revision.md)仅供历史核验。[牛哇止损研究](research/newow-loss-atr.md)保留独立的验证口径。发布树须使用锁定计算包，核对每个现役组件的源码、消费锁和实际部署身份。共享计算包改变时，按[部署合同](../deploy/README.md)核对行情依赖和交接窗口。

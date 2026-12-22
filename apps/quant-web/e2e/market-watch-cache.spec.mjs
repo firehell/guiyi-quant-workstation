@@ -48,7 +48,7 @@ const quote = (page, name) => page.getByRole('row').filter({
   has: page.getByRole('button', { name: new RegExp('^' + name) }),
 }).first()
 const marketNav = (page, name) => page.getByRole('navigation', { name: '我的看盘功能导航' }).getByRole('link', { name, exact: true })
-const shellNav = (page, name) => page.getByRole('navigation', { name: '工作站主导航' }).getByRole('link', { name, exact: true })
+const shellNav = (page, name) => page.locator('.ws-mast').getByRole('link', { name, exact: true })
 const homeSocketIndexes = page => page.evaluate(() => window.__marketDetailSockets.flatMap((socket, index) =>
   socket.url.includes('/research/home-live/ws') && !socket.closed ? [index] : []))
 

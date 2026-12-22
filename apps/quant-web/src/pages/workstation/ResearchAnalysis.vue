@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { isRetiredStrategy } from '@/utils/retiredStrategies'
+import { journalFillLink } from '@/utils/journalRoutes'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import request from '@/api/request'
@@ -904,8 +905,7 @@ async function cancel() {
                   <RouterLink v-if="key === 'trade_id' && typeof row.trade_id === 'string' && result.source.run_id"
                     :to="{ name: 'backtests', params: { runId: result.source.run_id }, query: { trade: row.trade_id } }">{{ row.trade_id }}</RouterLink>
                   <RouterLink v-else-if="key === 'native_id' && typeof row.native_id === 'string' && result.source.book === 'SIMNOW' && result.source.scope && result.source.day"
-                    :to="{ name: 'trade-journal', query: { day: result.source.day, tab: 'cases', caseMode: 'fills',
-                      fillSource: 'SIMNOW', fillScope: result.source.scope, fillId: row.native_id } }">{{ row.native_id }}</RouterLink>
+                    :to="journalFillLink('SIMNOW', result.source.scope, result.source.day, row.native_id)">{{ row.native_id }}</RouterLink>
                   <template v-else>{{ sampleValue(row, key) }}</template>
                 </td></tr></tbody>
               </table>

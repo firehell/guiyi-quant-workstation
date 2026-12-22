@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 import importlib.util
 from pathlib import Path
 from threading import Barrier
@@ -120,7 +120,7 @@ def test_plan_version_snapshot_night_note_review_summary_and_retry(client):
                "direction": "LONG", "entry": "等待回抽到区间上沿"}
     key = uuid4()
     saved = put(client, f"/plans/{plan}", initial, key)
-    assert saved.status_code == 200 and saved.json()["component_version"] == "0.2.6"
+    assert saved.status_code == 200 and saved.json()["component_version"] == "0.2.7"
     id = create(client, plan_id=plan, plan_version=1)
     revision = initial | {"expected_version": 1, "entry": "次日版本"}
     assert put(client, f"/plans/{plan}", revision).json()["version"] == 2
@@ -154,6 +154,39 @@ def test_plan_version_snapshot_night_note_review_summary_and_retry(client):
     assert put(client, "/summaries/day/2026-12-01", summary | {"case_ids": []}).status_code == 200
     assert put(client, "/summaries/day/2026-12-01", summary | {"expected_version": 1}).status_code == 409
     assert client.get(BASE, params={"anchor": "2026-12-01"}).json()["summary"]["content"]["missed"] == summary["missed"]
+
+
+@pytest.mark.isolated_postgresql
+def test_overview_matches_source_and_scope_before_pagination(client, owner):
+    engine, schema = owner
+    at = datetime(2026, 11, 30, 1, tzinfo=UTC)
+    # The oldest matching case began last month with an active fill on DAY.
+    rows = [dict(id=uuid4(), event=uuid4(), day=DAY if i else "2026-10-30", at=at + timedelta(seconds=i),
+                 source="SUBING_PAPER" if i < 101 else "SIMNOW", scope="target" if i < 51 or i == 101 else "other",
+                 native_id=str(i), trade_day=DAY) for i in range(102)]
+    with engine.begin() as conn:
+        conn.exec_driver_sql(f'SET LOCAL search_path TO "{schema}"')
+        conn.execute(text("""
+            INSERT INTO trade_journal_cases (id, trading_day, product, contract, direction, title, recorded_at)
+            VALUES (:id, :day, 'RB', 'RB2701', 'LONG', '复盘', :at)
+        """), rows)
+        conn.execute(text("""
+            INSERT INTO trade_journal_events (id, case_id, kind, trading_day, occurred_at, source, scope, native_id)
+            VALUES (:event, :id, 'FILL', :trade_day, :at, :source, :scope, :native_id)
+        """), rows)
+    params = {"anchor": DAY, "source": "SUBING_PAPER", "scope": "target"}
+    assert client.get(BASE, params={"anchor": DAY, "scope": "target"}).status_code == 422
+    assert client.get(BASE, params=params | {"source": "MANUAL"}).status_code == 422
+    first = client.get(BASE, params={"anchor": DAY}).json()
+    assert first["cases"][0]["id"] == str(rows[-1]["id"])
+    by_source = client.get(BASE, params={"anchor": DAY, "source": "SUBING_PAPER"}).json()
+    assert [row["id"] for row in by_source["cases"]] == [str(row["id"]) for row in rows[100:50:-1]]
+    filtered = client.get(BASE, params=params).json()
+    assert [row["id"] for row in filtered["cases"]] == [str(row["id"]) for row in rows[50:0:-1]]
+    assert filtered["next_offset"] == 50
+    last = client.get(BASE, params=params | {"offset": 50}).json()
+    assert [row["id"] for row in last["cases"]] == [str(rows[0]["id"])]
+    assert last["next_offset"] is None
 
 
 @pytest.mark.isolated_postgresql
@@ -319,25 +352,42 @@ def test_retired_tq_archive_reuses_verified_close_today(monkeypatch, tmp_path):
 
 
 @pytest.mark.isolated_postgresql
-def test_subing_source_reads_exact_retained_paper_run(owner, monkeypatch):
+def test_subing_source_reads_exact_retained_paper_run(owner, client, monkeypatch):
     from types import SimpleNamespace
     from sqlalchemy import create_engine
     from app.api import subing_portfolio
     from app.subing_model.store import runs
-    from guiyi_quant.subing_one_lot import EXPANDED_PORTFOLIO_PRODUCTS, portfolio_policy
+    from guiyi_quant.subing_one_lot import EXPANDED_PORTFOLIO_PRODUCTS, PORTFOLIO_PRODUCTS, portfolio_policy
 
     engine, schema = owner
     policy = portfolio_policy(EXPANDED_PORTFOLIO_PRODUCTS)
     kind = subing_portfolio.KIND
-    fill = {"fill_id": "exact-fill", "trading_day": DAY, "contract": "RB2701"}
+    fill = {"fill_id": "exact-fill", "trading_day": DAY, "contract": "RB2701", "action": "OPEN",
+            "side": "LONG", "fill_at": "2026-11-27T21:10:00+08:00", "quantity": 1, "price": "3000", "fee": "3"}
+    other = dict(fill, contract="RB2705", trading_day="2026-12-01")
+    invalid = {
+        "duplicate": other,
+        "missing": {key: value for key, value in other.items() if key != "fill_id"},
+        "blank": dict(other, fill_id=" "),
+        "contract": dict(other, fill_id="second", contract="RB2709"),
+        "day": dict(other, fill_id="second", trading_day="2026-11-27"),
+    }
     with engine.begin() as conn:
         conn.exec_driver_sql(f'SET LOCAL search_path TO "{schema}"')
         runs.create(conn)
-        conn.execute(runs.insert().values(
-            run_id="paper-run", sequence=12, identity={"kind": kind, "policy": policy}, tail_hash="a" * 64,
-            state={"kind": kind, "sequence": 12, "result": {"policy": policy, "daily": {DAY: {}},
-                   "accounts": {"RB2701": {"fills": [fill]}}}},
-        ))
+        for run_id, run_policy in (("paper-run", policy), ("legacy", portfolio_policy(PORTFOLIO_PRODUCTS))):
+            conn.execute(runs.insert().values(
+                run_id=run_id, sequence=12, identity={"kind": kind, "policy": run_policy}, tail_hash="a" * 64,
+                state={"kind": kind, "sequence": 12, "result": {"policy": run_policy, "daily": {DAY: {}},
+                       "accounts": {"RB2701": {"fills": [fill]}}}},
+            ))
+        for name, bad_fill in invalid.items():
+            result = dict(policy=policy, daily={DAY: {}, "2026-12-01": {}},
+                          accounts={"RB2701": {"fills": [fill]}, "RB2705": {"fills": [bad_fill]}})
+            conn.execute(runs.insert().values(
+                run_id=name, sequence=12, identity={"kind": kind, "policy": policy}, tail_hash="a" * 64,
+                state=dict(kind=kind, sequence=12, result=result),
+            ))
 
     def readonly_store(_):
         return SimpleNamespace(engine=create_engine(engine.url, connect_args={"options": f"-c search_path={schema}"}))
@@ -351,6 +401,21 @@ def test_subing_source_reads_exact_retained_paper_run(owner, monkeypatch):
     assert subing_portfolio.read_committed_fills(date.fromisoformat(DAY), "JM2701", "paper-run", None) == (
         "paper-run", True, [],
     )
+    assert subing_portfolio.read_committed_fills(date.fromisoformat(DAY), "RB2701", "legacy", "exact-fill") == (
+        "legacy", True, [fill],
+    )
+    target = create(client)
+    for name in invalid:
+        with pytest.raises(ValueError, match="PORTFOLIO_FILL"):
+            subing_portfolio.read_execution_days(DAY, DAY, name)
+        with pytest.raises(ValueError, match="PORTFOLIO_FILL"):
+            subing_portfolio.read_committed_fills(date.fromisoformat(DAY), "RB2701", name, "exact-fill")
+        rejected = link(client, target, "exact-fill", source="SUBING_PAPER", scope=name)
+        assert rejected.status_code == 503 and rejected.json()["detail"]["code"] == "JOURNAL_SOURCE_UNAVAILABLE"
+    assert case(client, target)["timeline"] == []
+    monkeypatch.setattr(subing_portfolio, "read_registration", lambda _: {"run_id": "legacy"})
+    with pytest.raises(ValueError, match="PORTFOLIO_ACTIVE_SCOPE_UNVERIFIED"):
+        subing_portfolio.read_execution_days(DAY, DAY, None)
 
 
 def _observation_png(color):
@@ -629,3 +694,298 @@ def test_saved_backtest_links_disappear_when_strategy_retires(client, tmp_path):
     assert client.get(BASE + "/comparisons", params=params).json()["items"] == []
     assert case(client, case_id)["timeline"] == []
     assert link(client, case_id, "t1", scope=run, source="RQALPHA_BACKTEST").status_code == 404
+
+
+@pytest.fixture
+def four_book(tmp_path, monkeypatch):
+    """Real disposable FOUR644 journal. Short entry and next-day physical roll exit."""
+    from datetime import datetime, timedelta
+    from decimal import Decimal as D
+    import json
+    import sqlite3
+
+    from app.simulation_center import htdy_paper
+    from app.simulation_center.htdy_forward_store import FOUR_PROFILE, books, stamp
+    from guiyi_quant.htdy_paper import FOUR, ExecutionMinute, Observation
+    from guiyi_quant.htdy_paper.journal import canonical
+    from guiyi_quant.htdy_paper.session import Terms, ROLL_SOURCE
+    from guiyi_quant.paper import FeeSchedule
+
+    monkeypatch.setattr(htdy_paper, "runtime_directory", lambda: tmp_path)
+    monkeypatch.setattr(htdy_paper, "PAGE_SIZE", 1)
+    root = tmp_path / "htdy-four-forward" / "accounts"
+    root.mkdir(mode=0o700, parents=True)
+    first = datetime.fromisoformat("2026-11-27T21:00:00+08:00")
+    second = datetime.fromisoformat("2026-11-30T21:00:00+08:00")
+    profile = dict(id="b" * 32, revision="a" * 40, policy=FOUR_PROFILE,
+                   activated=stamp(first - timedelta(minutes=10)))
+    path = root / "profile.json"
+    path.write_text(canonical(profile))
+    path.chmod(0o600)
+    book = books(root, profile)[FOUR]
+    book.initialize()
+    fees = FeeSchedule(D(0), D(3), D(0), D(4), D(0), D(5), "fees")
+    signals = root / "signals.sqlite"
+    with sqlite3.connect(signals) as db:
+        db.executescript("""
+            CREATE TABLE metadata(profile);
+            CREATE TABLE days(day, scope, settled, qualified, issues);
+            CREATE TABLE bars(day, symbol, period, source, endpoint, price);
+        """)
+        db.execute("INSERT INTO metadata VALUES (?)", (canonical(profile),))
+        for t, name, price in [(first, DAY, D(20000)), (second, "2026-12-01", D(19980))]:
+            day, rolling = date.fromisoformat(name), t == second
+            source = ROLL_SOURCE + "1" * 64 if rolling else "minute:entry"
+            now, end = t + timedelta(seconds=2), t + timedelta(minutes=2)
+            terms = Terms("OI2701", day, t, ROLL_SOURCE + "2" * 64 if rolling else "terms",
+                          1, 10, D(5), D(5), D(".1"), D(18000), D(23000), fees)
+            if rolling:
+                book.commit("roll", "roll_close", now=now, terms=terms, successor="OI2705", expected_end=end)
+            else:
+                signal = Observation(FOUR, "signal:open", "3" * 64, "OI2701", "60m", day, t, now, now, ("sell",))
+                book.commit("plan", "plan", now=now, terms=terms, expected_end=end,
+                            signal=signal, opening_quote=(t, price, "quote"))
+                db.execute("INSERT INTO bars VALUES (?, 'oi', '1m', ?, ?, ?)", (name, source, stamp(end), str(price)))
+            bar = ExecutionMinute("OI2701", day, end, end + timedelta(seconds=1), price, price - 5, price + 5,
+                                  D(20), terms.limit_down, terms.limit_up, terms.tick, 1, terms.multiplier,
+                                  True, source, terms.source_id)
+            book.commit(name, "execute", bar=bar)
+            if not rolling:
+                book.commit("settle", "mark", day=day, at=t + timedelta(hours=18),
+                            marks={"OI2701": (D(19990), D(".1"))}, source_id="settle", settlement=True)
+            scope = dict(contracts={"oi": "OI2705" if rolling else "OI2701"}, sessions={"oi": [stamp(end)]})
+            db.execute("INSERT INTO days VALUES (?,?,?,0,'[]')", (name, json.dumps(scope), int(not rolling)))
+    signals.chmod(0o600)
+    return root, profile["id"]
+
+
+def test_four_native_projection_is_readonly_and_checks_earlier_sources(four_book):
+    import sqlite3
+
+    from app.simulation_center import htdy_paper
+    from app.trade_journal.sources import read_evidence
+
+    root, run_id = four_book
+    files = {p: p.read_bytes() for p in root.iterdir()}
+    account = htdy_paper.read_paper("FOUR644")
+    assert account["day_net"] == "21" and account["metrics"]["net"] == "43"
+    assert account["fill_count"] == 2 and len(account["fills"]) == 1
+    assert account["fills"][0]["role"] == "ROLL_CLOSE"
+    assert account["fills"][0]["signal"] is None
+    view = read_evidence(None, "HTDY_LOCAL_PAPER", date.fromisoformat(DAY), run_id, contract="OI2701", native_id="2")
+    assert view["status"] == "AVAILABLE"
+    item = view["items"][0]
+    assert (item["signal"], item["direction"], item["action"]) == ("signal:open", "SHORT", "OPEN")
+    assert (item["fee"], item["commission"], item["execution_cost"]) == ("28", "3", "25")
+    assert files == {p: p.read_bytes() for p in root.iterdir()}
+    with sqlite3.connect(root / "signals.sqlite") as db:
+        db.execute("UPDATE bars SET source='unbound'")
+    view = read_evidence(None, "HTDY_LOCAL_PAPER", date(2026, 12, 1), run_id, contract="OI2701", native_id="5")
+    assert view["status"] == "UNAVAILABLE" and not view["items"]
+
+
+@pytest.mark.isolated_postgresql
+def test_four_pending_calendar_roll_link_and_cross_month_matching(client, four_book, monkeypatch):
+    from guiyi_quant.htdy_paper.local import LocalPaper
+
+    root, run_id = four_book
+    source, exit_day = "HTDY_LOCAL_PAPER", "2026-12-01"
+    queries = dict(source=source, scope=run_id)
+    before = {p: p.read_bytes() for p in root.iterdir()}
+    summary = client.get(BASE + "/pending", params={"source": source, "limit": 1}).json()
+    assert summary["scope"] == run_id and summary["total"] == summary["matched_total"] == 2
+    assert summary["next_offset"] == 1
+    close = summary["items"][0]
+    assert (close["native_id"], close["contract"], close["direction"], close["action"]) == (
+        "5", "OI2701", "SHORT", "CLOSE")
+    assert close["trading_day"] == exit_day and close["case_id"] is None and close["gross_realized"] is None
+    assert close["occurred_at"].startswith("2026-11-30")
+    assert client.get(BASE + "/pending", params={"source": source, "offset": 1}).json()["items"][0]["native_id"] == "2"
+    assert client.get(BASE + "/pending", params={"source": source, "day": "2026-11-27"}).json()["total"] is None
+    for wrong in ("demo", "A", "f" * 32):
+        response = client.get(BASE + "/fills", params=dict(day=DAY, source=source, scope=wrong)).json()
+        assert response["status"] == "NO_EVIDENCE" and not response["items"]
+    field = dict(product="OI", contract="OI2701", direction="SHORT")
+    owner = create(client, **field)
+    wrong_side = create(client, **dict(field, direction="LONG"))
+    successor = create(client, **dict(field, contract="OI2705"))
+    create(client, trading_day="2026-12-02", **field)
+    assert link(client, owner, " 2", **queries).status_code == 422
+    assert link(client, owner, "2", source=source, scope="f" * 32).status_code == 404
+    for bad_id in ("0", "1", "02", "-2", "5"):
+        assert link(client, owner, bad_id, **queries).status_code == 404
+    assert link(client, wrong_side, "2", **queries).status_code == 409
+    assert link(client, successor, "5", trading_day=exit_day, **queries).status_code == 404
+    assert link(client, owner, "2", **queries).status_code == 200
+    offers = client.get(BASE + "/fills", params=dict(day=exit_day, native_id="5", **queries)).json()
+    assert [row["id"] for row in offers["matching_cases"]] == [owner]
+    assert link(client, owner, "5", trading_day=exit_day, **queries).status_code == 200
+    assert link(client, owner, "5", trading_day=exit_day, **queries).status_code == 409
+    result = client.get(BASE + "/pending", params={"source": source}).json()
+    assert result["status"] == "VERIFIED_EMPTY" and result["matched_total"] == 2 and result["total"] == 0
+    result = client.get(BASE + "/calendar", params=dict(month="2026-12-01", **queries)).json()
+    assert result["days"][exit_day] == dict(fills=1, net=None, status="PNL_UNAVAILABLE")
+    assert [row["id"] for row in result["cases"]] == [owner]
+    result = client.get(BASE, params=dict(source=source, anchor=exit_day, include_amounts=True)).json()
+    assert result["cases"][0]["id"] == owner and result["cases"][0]["net"] is None
+
+    calls, audit = [], LocalPaper.audit
+
+    def counted(book):
+        calls.append(book.path)
+        return audit(book)
+
+    monkeypatch.setattr(LocalPaper, "audit", counted)
+    detail = case(client, owner)
+    assert len(calls) == 1 and detail["linked_net"] is None
+    assert [row["evidence"]["native_id"] for row in detail["timeline"]] == ["2", "5"]
+    event = detail["timeline"][-1]
+    assert put(client, f"/cases/{owner}/events/{event['id']}/removal", {"reason": "更正"}).status_code == 200
+    pending = client.get(BASE + "/pending", params={"source": source}).json()
+    assert pending["total"] == 1 and pending["items"] == [close]
+    assert before == {p: p.read_bytes() for p in root.iterdir()}
+
+
+@pytest.mark.isolated_postgresql
+def test_pending_uses_current_scope_and_all_committed_days_before_paging(client, owner, monkeypatch):
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+    from sqlalchemy import create_engine
+    from app.api import subing_portfolio
+    from app.subing_model.store import runs
+    from guiyi_quant.subing_one_lot import EXPANDED_PORTFOLIO_PRODUCTS, PORTFOLIO_PRODUCTS, portfolio_policy
+
+    engine, schema = owner
+    source = "SUBING_PAPER"
+    binding = dict(run_id="current")
+    start = datetime.fromisoformat("2026-11-27T21:00:00+08:00")
+    fills = [dict(contract="RB2701", fill_id=f"r{i}", trading_day=DAY, decision_id=f"decision{i}",
+                  fill_at=(start + timedelta(seconds=i)).isoformat(), action="OPEN", side="LONG",
+                  fee="0.50", gross_realized="0", price="3050.0", quantity=1) for i in range(205)]
+    closing = dict(fills[0], fill_id="close", action="CLOSE", trading_day="2026-12-01",
+                   fill_at="2026-11-30T21:00:00+08:00", gross_realized="41.00")
+    with engine.begin() as conn:
+        conn.exec_driver_sql(f'SET LOCAL search_path TO "{schema}"')
+        runs.create(conn)
+        for name, products in (("current", EXPANDED_PORTFOLIO_PRODUCTS), ("old", PORTFOLIO_PRODUCTS)):
+            policy = portfolio_policy(products)
+            accounts = {"RB2701": dict(contract="RB2701", run_id=f"{name}:RB2701", fills=[*fills, closing])}
+            result = dict(policy=policy, daily={DAY: {}, "2026-12-01": {}, "2026-12-02": {}},
+                          accounts=accounts, auto_order=False)
+            conn.execute(runs.insert().values(
+                run_id=name, sequence=12, identity={"kind": subing_portfolio.KIND, "policy": policy},
+                tail_hash="a" * 64, state=dict(kind=subing_portfolio.KIND, sequence=12, result=result),
+            ))
+
+    def readonly_store(_):
+        return SimpleNamespace(engine=create_engine(engine.url, connect_args={"options": f"-c search_path={schema}"}))
+
+    monkeypatch.setattr(subing_portfolio, "ModelStore", readonly_store)
+    monkeypatch.setattr(subing_portfolio, "read_private_settings_content", lambda _: b"fixture")
+    monkeypatch.setattr(subing_portfolio, "read_registration", lambda _: binding)
+
+    def pending(**params):
+        response = client.get(BASE + "/pending", params=dict(source=source, **params))
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    for bad in ({"source": "SIMNOW"}, {"source": source, "product": "rb"},
+                {"source": source, "day": "2026-11-30T00:00:00"},
+                {"source": source, "offset": -1}, {"source": source, "limit": 201}, {}):
+        assert client.get(BASE + "/pending", params=bad).status_code == 422
+    assert client.post(BASE + "/pending", params={"source": source}).status_code == 405
+    page = pending()
+    assert page["total"] == page["matched_total"] == 206 and page["next_offset"] == 50
+    assert len(page["items"]) == 50 and page["items"][0]["native_id"] == "close"
+    assert page["items"][1]["decision_id"] == "decision204"
+    assert pending(product="RB", day=DAY)["total"] == 205
+    assert pending(product="RB", offset=205, limit=1)["items"][0]["native_id"] == "r0"
+    assert pending(day="2026-12-02")["status"] == "VERIFIED_EMPTY"
+    assert pending(product="I")["matched_total"] == 0
+    missing = pending(day="2026-11-27")
+    assert missing["total"] is None and missing["matched_total"] is None and missing["status"] == "NO_EVIDENCE"
+    old, current = create(client), create(client)
+    assert link(client, old, "r0", source=source, scope="old").status_code == 200
+    assert pending()["total"] == 206
+    matching = client.get(BASE + "/fills", params=dict(day=DAY, source=source, native_id="r0")).json()
+    assert len(matching["items"]) == 205 and [row["id"] for row in matching["matching_cases"]] == [current]
+    assert link(client, current, "r0", source=source, scope="current").status_code == 200
+    assert link(client, current, "close", source=source, scope="current", trading_day="2026-12-01").status_code == 200
+    assert pending()["total"] == 204
+    assert case(client, current)["linked_net"] == "40.00"
+    results = client.get(BASE, params=dict(anchor=DAY, source=source, include_amounts=True)).json()
+    assert {row["id"]: row["net"] for row in results["cases"]} == {old: "-0.50", current: "40.00"}
+    binding["run_id"] = "old"
+    assert pending()["status"] == "UNAVAILABLE" and pending()["total"] is None
+    assert case(client, old)["linked_net"] == "-0.50"
+
+    def failure(_):
+        raise RuntimeError("private fixture exception")
+
+    monkeypatch.setattr(subing_portfolio, "read_registration", failure)
+    unavailable = pending()
+    assert unavailable["status"] == "UNAVAILABLE" and unavailable["total"] is None
+    assert "private fixture" not in str(unavailable)
+
+
+@pytest.mark.isolated_postgresql
+def test_unreviewed_includes_previous_month_until_all_dimensions_assessed(client):
+    first = create(client, trading_day="2026-10-01")
+    second = create(client, trading_day="2026-12-01")
+    create(client)
+    data = dict(title="跨月案例", closed=True, expected_version=1)
+    assert put(client, f"/cases/{first}", data).status_code == 200
+    partial = dict(dimensions={"entry": {"rating": "MISSED"}})
+    assert put(client, f"/cases/{second}", dict(data, review=partial)).status_code == 200
+    page = client.get(BASE + "/unreviewed", params={"limit": 1}).json()
+    assert page["total"] == 2 and page["next_offset"] == 1 and page["items"][0]["id"] == second
+    page = client.get(BASE + "/unreviewed", params=dict(offset=1, source="MANUAL", product="RB")).json()
+    assert [row["id"] for row in page["items"]] == [first]
+    assert client.get(BASE + "/unreviewed", params=dict(day="2026-12-01")).json()["total"] == 1
+    assert client.get(BASE + "/unreviewed", params=dict(source="HTDY_LOCAL_PAPER")).json()["total"] == 0
+    complete = dict(dimensions={name: {"rating": "MET"} for name in (
+        "market", "entry", "management", "exit", "execution")})
+    assert put(client, f"/cases/{first}", dict(data, expected_version=2, review=complete)).status_code == 200
+    assert client.get(BASE + "/unreviewed").json()["total"] == 1
+    last = client.get(BASE + "/unreviewed", params={"offset": 1}).json()
+    assert last["total"] == 1 and last["items"] == [] and last["next_offset"] is None
+
+
+def test_four_settlement_uses_preceding_equity_and_requires_an_observation(four_book):
+    from datetime import datetime
+    import sqlite3
+
+    from app.simulation_center import htdy_paper
+    from app.simulation_center.htdy_forward_store import books, identity
+
+    root, run_id = four_book
+    book = books(root, identity(root, four=True))["FOUR644"]
+    book.commit("next-settle", "mark", day=date(2026, 12, 1),
+                at=datetime.fromisoformat("2026-12-01T15:30:00+08:00"),
+                marks={}, source_id="second-settlement", settlement=True)
+    with sqlite3.connect(root / "signals.sqlite") as db:
+        db.execute("UPDATE days SET settled=1 WHERE day='2026-12-01'")
+    snapshot = htdy_paper.read_paper("FOUR644")
+    assert snapshot["valuation"] == "SETTLEMENT" and snapshot["day_net"] == "21"
+    with sqlite3.connect(root / "signals.sqlite") as db:
+        db.execute("INSERT INTO days VALUES ('2026-12-02', '{}', 0, 0, '[]')")
+    assert htdy_paper.read_paper("FOUR644")["day_net"] is None
+    assert htdy_paper.read_execution_days("2026-12-02", "2026-12-02", run_id) == (run_id, {})
+
+
+@pytest.mark.parametrize("signed, effect, side, action", [
+    (2, "open", "LONG", "OPEN"), (-2, "close_today", "LONG", "CLOSETODAY"),
+    (-2, "open", "SHORT", "OPEN"), (2, "close", "SHORT", "CLOSE"),
+])
+def test_four_cost_and_position_direction_follow_the_physical_leg(signed, effect, side, action):
+    from app.trade_journal.review import summarize_fills
+    from app.trade_journal.sources import _paper_row
+
+    row = _paper_row("HTDY_LOCAL_PAPER", DAY, dict(
+        contract="OI2701", sequence=1, signed_quantity=signed, trading_day=DAY,
+        fill_at="2026-11-27T21:01:00+08:00", effect=effect, price="20000",
+        commission="3.5", execution_cost="25", fee="28.5",
+    ))
+    assert (row["direction"], row["quantity"], row["action"]) == (side, 2, action)
+    assert summarize_fills([row], "HTDY_LOCAL_PAPER")["net"] is None
+    assert summarize_fills([dict(row, gross_realized="100")], "HTDY_LOCAL_PAPER")["net"] == "71.5"

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { buildNewowFixtureEnvelopeForTest as envelope, installNewowProductFixtures, newowRoute } from './newow-product.helpers.mjs'
 import { detailBar, mockMarketDetail } from './market-detail.helpers.mjs'
 
 function chartBars() {
@@ -14,32 +15,46 @@ function chartBars() {
   return days.map((barEnd, i) => {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0
     close = Math.max(25, close + state % 27 - 13)
-    return { ...detailBar('jm', i, close), open: close, high: close + 1, low: close - 1,
+    return { ...detailBar('rb', i, close), physical_contract: 'RB2605', open: close, high: close + 1, low: close - 1,
       bar_end: barEnd, trading_day: barEnd.slice(0, 10), source_bar_sha256: (i + 1).toString(16).padStart(64, '0') }
   })
 }
 
+function historicalChart(bars, strategy) {
+  const chart = envelope('chart', strategy)
+  const value = chart.chart.value
+  const revision = chart.meta.input_content_sha256
+  const { trading_day, bar_end: cutoff } = bars.at(-1)
+  const base = value.bars[0]
+  value.chart_from = bars[0].trading_day
+  value.chart_through = trading_day
+  value.actions = value.hints = value.price_unavailable_days = []
+  value.bars = bars.map(bar => ({ ...base, bar_end: bar.bar_end, trading_day: bar.trading_day,
+    open: String(bar.open), high: String(bar.high), low: String(bar.low), close: String(bar.close),
+    volume: bar.volume, open_interest: bar.open_interest }))
+  value.frames = bars.map(({ bar_end }) => ({ ...value.frames[0], bar_end, action_ids: [], hint_ids: [] }))
+  if (value.trend_channel) value.trend_channel.points = bars.map(({ bar_end }) => ({ ...value.trend_channel.points[0], bar_end }))
+  const frames = bars.map((bar, i) => ({ ...value.frames[i], product: 'rb', strategy, frequency: '1d',
+    trading_day: bar.trading_day, physical_contract: bar.physical_contract, source_bar_sha256: bar.source_bar_sha256,
+    segment_id: base.segment_id, calculation_segment_id: base.calculation_segment_id,
+    formula_versions: chart.meta.identity.formula_versions, actions: [], hints: [] }))
+  const auxiliaries = Object.fromEntries(['zhaoyao_mirror', 'up_down_energy', 'main_force_control', 'trend_reversal']
+    .map(component => [component, envelope('auxiliary', strategy, '1d', false, null, { component })]))
+  for (const section of [chart, ...Object.values(auxiliaries)]) {
+    section.meta = { ...chart.meta, as_of: cutoff, shared_input_proof: {
+      schema_version: 'newow_shared_input_proof_v1', market_input_sha256: revision, auxiliary_input_sha256: revision,
+    } }
+  }
+  return { source: 'canonical_recompute', trading_day, revision, cutoff, chart, frames, auxiliaries }
+}
+
 async function installSavedChart(page, bars) {
-  await mockMarketDetail(page, { barsPage: () => ({ bars }) })
-  await page.route('**/api/v1/reference-trading/**', route => {
-    const { pathname, searchParams } = new URL(route.request().url())
-    const strategy = searchParams.get('strategy') ?? 'trend'
-    const receipt = 'a'.repeat(64)
-    const source = { stream_id: strategy, revision_id: 'shared-marks', seq: 1, receipt,
-      since: bars[0].trading_day, through: bars.at(-1).trading_day, cutoff: bars.at(-1).bar_end,
-      computed_at: bars.at(-1).bar_end }
-    if (pathname.endsWith('/after-close')) return route.fulfill({ json: { result: source } })
-    if (pathname.endsWith('/trades')) return route.fulfill({ json: { items: [], snapshot: 'fixed-window', seq: 1, revision_id: source.revision_id } })
-    if (pathname.endsWith('/summary')) return route.fulfill({ json: { closed_count: 0, sum_return_percentage_points: '0' } })
-    if (pathname.endsWith('/presentation')) {
-      const frames = bars.map(bar => ({ product: 'jm', strategy: searchParams.get('stream_id'), frequency: '1d',
-        trading_day: bar.trading_day, bar_end: bar.bar_end, physical_contract: bar.physical_contract,
-        source_bar_sha256: bar.source_bar_sha256, calculation_segment_id: 'shared-fixture', formula_versions: ['fixture'],
-        main_state: 'HOLD', main_values: {}, actions: [], hints: [] }))
-      return route.fulfill({ json: { snapshot: 'fixed-window', main_status: 'saved', frames, closed_trades: [] } })
-    }
-    if (pathname.endsWith('/section')) return route.fulfill({ json: { status: 'unavailable', receipt: null, result: null, chart: null } })
-    return route.fallback()
+  await mockMarketDetail(page, { barsPage: () => ({ bars, resolvedContractSegments: [
+    { contract: bars[0].physical_contract, start_trading_day: bars[0].trading_day, end_trading_day: bars.at(-1).trading_day },
+  ] }) })
+  await page.route('**/api/v1/market/newow/historical-chart?**', route => {
+    const strategy = new URL(route.request().url()).searchParams.get('strategy')
+    return route.fulfill({ json: historicalChart(bars, strategy) })
   })
 }
 
@@ -55,7 +70,7 @@ async function observeDrawing(page) {
     for (const method of ['beginPath', 'moveTo', 'lineTo', 'fill', 'fillText']) {
       const original = proto[method]
       proto[method] = function (...args) {
-        if (this.canvas.closest('[data-testid="kline-shell"]')) {
+        if (this.canvas.closest('[data-testid="kline-shell"], [data-testid="newow-product-chart-stage"]')) {
           const seen = window.sharedMarkPaint
           if (method === 'beginPath') paths.set(this, [])
           if (method === 'moveTo' || method === 'lineTo') paths.get(this)?.push(args)
@@ -90,7 +105,7 @@ test('saved workstation draws shared markings on the price canvas and honors bot
   test.skip(process.env.VITE_GUIYI_MARKET_FOUNDATION !== '1', 'Saved chart frames require the market foundation build')
   await installSavedChart(page, chartBars())
   await observeDrawing(page)
-  await page.goto('/market/chart?symbol=jm&view=newow&newow_source=after-market&strategy=trend&frequency=1d&series_kind=actual_dominant')
+  await page.goto('/market/chart?symbol=rb&view=newow&strategy=trend&frequency=1d&series_kind=actual_dominant')
   const shell = page.getByTestId('kline-shell')
   await expect(shell).toBeVisible()
   let width = 1400
@@ -106,8 +121,9 @@ test('saved workstation draws shared markings on the price canvas and honors bot
     expect(await page.evaluate(() => window.sharedMarkPaint.duplicates)).toBe(0)
     await expect(shell.locator('.newow-main-hints span').filter({ hasText: '★' })).toHaveCount(0)
   }
+  await expect(page.getByTestId('newow-auto-source')).toBeVisible()
   await freshPaint(true, true)
-  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('button', { name: '标注设置', exact: true }).click()
   const drawer = page.getByRole('dialog', { name: '图表设置' })
   const stars = drawer.getByRole('checkbox', { name: /抄底逃顶/ })
   const structure = drawer.getByRole('checkbox', { name: /MACD 钝化/ })
@@ -125,29 +141,32 @@ test('saved workstation draws shared markings on the price canvas and honors bot
   await pure.uncheck()
   await freshPaint(true, true)
 
-  // Each strategy reads its own persisted frames. The shared annotations must
+  // Each strategy reads its own recomputed frames. The shared annotations must
   // still be attached to the same actual workstation price-pane renderer.
   await drawer.getByRole('button', { name: '完成' }).click()
-  for (const [name, strategy] of [['震荡', 'oscillation'], ['主升浪', 'main_rise'], ['双策略', 'dual_fusion']]) {
+  for (const [name, strategy] of [['震荡', 'oscillation'], ['主升浪', 'main_rise'], ['双策略', 'trend']]) {
     const read = page.waitForResponse(response => {
       const url = new URL(response.url())
-      return url.pathname.endsWith('/after-close/presentation') && url.searchParams.get('stream_id') === strategy && response.ok()
+      return url.pathname.endsWith('/newow/historical-chart') && url.searchParams.get('strategy') === strategy && response.ok()
     })
     const button = page.getByRole('group', { name: '牛哇策略' }).getByRole('button', { name, exact: true })
     await button.click()
     await read
     await expect(button).toHaveAttribute('aria-pressed', 'true')
-    await expect(page.getByText(/已绑定 90 根权威行情/)).toBeVisible()
+    await expect(page.getByTestId('newow-auto-source')).toContainText('Canonical 历史复算')
     await freshPaint(true, true)
   }
 })
 
 test('preview without a saved chart does not display shared source marks', async ({ page }) => {
   test.skip(process.env.VITE_GUIYI_MARKET_FOUNDATION === '1', 'Preview configuration only')
-  await mockMarketDetail(page)
+  const fixture = await installNewowProductFixtures(page)
   await observeDrawing(page)
-  await page.goto('/market/chart?symbol=jm&view=newow&newow_source=after-market&strategy=trend&frequency=1d&series_kind=actual_dominant')
-  await expect(page.getByText('当前预览未启用牛哇盘后归档。', { exact: true })).toBeVisible()
+  await page.goto(newowRoute('trend', '1d', '&newow_source=after-market'))
+  await expect(page).toHaveURL(url => !url.searchParams.has('newow_source'))
+  await expect(page.getByTestId('newow-product-chart-stage')).toBeVisible()
+  await expect(page.getByTestId('newow-auto-source')).toHaveCount(0)
+  expect(fixture.requests.some(({ url }) => url.pathname.endsWith('/market/newow/historical-chart'))).toBe(false)
   await expect.poll(() => page.evaluate(() => window.sharedMarkPaint.labels)).toBeGreaterThan(0)
   const { star, dull, triangle } = await page.evaluate(() => window.sharedMarkPaint)
   expect([star, dull, triangle]).toEqual([0, 0, 0])

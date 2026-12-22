@@ -1,7 +1,7 @@
 """Project individually owned evidence onto the journal's read interface."""
 
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 import json
 import os
 from pathlib import Path
@@ -11,22 +11,27 @@ from stat import S_ISREG
 
 import psycopg
 from fastapi import HTTPException, Request
+from pydantic import TypeAdapter
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api import subing_portfolio
 from app.backtest_center.store import read_published_runs, read_published_trades, retired_run_ids
 from app.backtest_center.worker import Settings
-from app.simulation_center.store import read_committed_fills
+from app.simulation_center import htdy_paper
+from app.simulation_center.store import read_committed_fills, read_execution_days
 from guiyi_quant.htdy_account_execution.store import LocalStore
 from guiyi_quant.htdy_account_execution.tq_types import TqKqFill
 from guiyi_quant.tq_simulation.gateway import instant_ns
 from guiyi_quant.tq_simulation.manual_reconcile import validate_snapshot
 
-from .contracts import SourceKey
+from .contracts import Contract, PAPER_SOURCES, SourceKey
 from .store import JournalError
 
 _LIMIT = 200
 _ACCOUNT = re.compile(r"^[0-9a-f]{64}$")
+_PHYSICAL = TypeAdapter(Contract)
+_SOURCE_ERRORS = (OSError, RuntimeError, ValueError, TypeError, ArithmeticError, LookupError,
+                  AttributeError, SQLAlchemyError, psycopg.Error, sqlite3.Error, HTTPException)
 
 
 def _amount(value):
@@ -62,6 +67,13 @@ def _result(scope, rows=(), *, status=None, scopes=(), scope_labels=None):
             "scope_labels": scope_labels or {}, "items": list(rows[:_LIMIT]), "has_more": len(rows) > _LIMIT}
 
 
+def _simnow_row(fill):
+    return _row(fill["id"], fill["contract"], fill["occurred_at"],
+                _direction(fill["direction"], fill["offset"] == "OPEN"), fill["offset"],
+                price=fill["price"], fee=fill.get("fee"), quantity=fill["quantity"],
+                **({"attribution": fill["attribution"]} if "attribution" in fill else {}))
+
+
 def _simnow(day, scope, native_id):
     dsn = os.getenv("GUIYI_SIMULATION_READER_DSN")
     if not dsn:
@@ -71,27 +83,72 @@ def _simnow(day, scope, native_id):
         return _result(scope, status="SCOPE_REQUIRED" if scopes else "NO_EVIDENCE", scopes=scopes)
     if not sampled:
         return _result(scope, status="NO_EVIDENCE", scopes=scopes)
-    return _result(scope, [
-        _row(fill["id"], fill["contract"], fill["occurred_at"],
-             _direction(fill["direction"], fill["offset"] == "OPEN"), fill["offset"],
-             price=fill["price"], fee=fill.get("fee"), quantity=fill["quantity"],
-             **({"attribution": fill["attribution"]} if "attribution" in fill else {}))
-        for fill in rows
-    ], scopes=scopes)
+    return _result(scope, [_simnow_row(fill) for fill in rows], scopes=scopes)
 
 
-def _paper(day, scope, native_id, contract):
+def _paper_row(source, day, fill):
+    contract = _PHYSICAL.validate_python(fill["contract"])
+    if fill["trading_day"] != day:
+        raise ValueError("JOURNAL_FILL_DAY_MISMATCH")
+    if source == "HTDY_LOCAL_PAPER":
+        sequence, signed = fill["sequence"], fill["signed_quantity"]
+        if type(sequence) is not int or sequence <= 0 or type(signed) is not int or not signed:
+            raise ValueError("JOURNAL_FILL_INVALID")
+        action = {"open": "OPEN", "close": "CLOSE", "close_today": "CLOSETODAY"}[fill["effect"]]
+        direction = _direction("BUY" if signed > 0 else "SELL", action == "OPEN")
+        details = dict(signal=fill.get("signal"), role=fill.get("role"),
+                       commission=_amount(fill["commission"]), execution_cost=_amount(fill["execution_cost"]))
+        native_id, quantity = str(sequence), abs(signed)
+    else:
+        native_id, quantity = fill["fill_id"], fill["quantity"]
+        direction, action = fill["side"], fill["action"]
+        details = dict(decision_id=fill.get("decision_id"))
+    if (direction not in ("LONG", "SHORT") or type(quantity) is not int or quantity <= 0
+            or not isinstance(native_id, str) or native_id.strip() != native_id or len(native_id) > 256):
+        raise ValueError("JOURNAL_FILL_INVALID")
+    return _row(native_id, contract, fill["fill_at"], direction, action,
+                price=fill["price"], fee=fill["fee"], quantity=quantity, trading_day=day,
+                gross_realized=_amount(fill.get("gross_realized")), **details)
+
+
+def account_days(source, start, end, scope, *, calendar=False):
+    """One bounded owner read per Run. Only observed trading days can be empty."""
+    try:
+        if source in PAPER_SOURCES:
+            owner = htdy_paper if source == "HTDY_LOCAL_PAPER" else subing_portfolio
+            actual, days = owner.read_execution_days(start, end, scope)
+            if not actual or (scope is not None and actual != scope):
+                return scope, [], {}, "NO_EVIDENCE"
+            scope, scopes = actual, [actual]
+        else:
+            dsn = os.getenv("GUIYI_SIMULATION_READER_DSN")
+            if not dsn:
+                return scope, [], {}, "NOT_CONFIGURED"
+            scopes, days = read_execution_days(dsn, start, end, scope)
+            if scope not in scopes:
+                return scope, scopes, {}, "SCOPE_REQUIRED" if scopes else "NO_EVIDENCE"
+        if not calendar:
+            days = {day: [_simnow_row(row) if source == "SIMNOW" else _paper_row(source, day, row)
+                          for row in rows] for day, rows in days.items()}
+        return scope, scopes, days, "AVAILABLE" if days else "NO_EVIDENCE"
+    except _SOURCE_ERRORS as exc:
+        return scope, [], {}, "NO_EVIDENCE" if type(exc) is LookupError else "UNAVAILABLE"
+
+
+def _paper(source, day, scope, native_id, contract):
     if contract is None:
         return _result(scope, status="CONTRACT_REQUIRED")
+    key = day.isoformat()
+    if source == "HTDY_LOCAL_PAPER":
+        scope, scopes, days, status = account_days(source, key, key, scope)
+        if key not in days:
+            return _result(scope, scopes=scopes, status=status)
+        return _result(scope, [item for item in days[key] if item["contract"] == contract
+                               and (native_id is None or native_id == item["native_id"])], scopes=scopes)
     scope, sampled, rows = subing_portfolio.read_committed_fills(day, contract, scope, native_id)
-    if not rows and not sampled:
+    if not sampled:
         return _result(scope, status="NO_EVIDENCE")
-    return _result(scope, [
-        _row(fill["fill_id"], fill["contract"], fill["fill_at"], fill["side"], fill["action"],
-             price=fill["price"], fee=fill["fee"], quantity=fill["quantity"],
-             gross_realized=_amount(fill.get("gross_realized")))
-        for fill in rows
-    ])
+    return _result(scope, [_paper_row(source, key, fill) for fill in rows])
 
 
 def _backtest_path(request):
@@ -187,18 +244,15 @@ def read_evidence(request: Request, source: str, day: date, scope: str | None, *
     try:
         if source == "SIMNOW":
             return _simnow(day, scope, native_id)
-        if source == "SUBING_PAPER":
-            return _paper(day, scope, native_id, contract)
+        if source in PAPER_SOURCES:
+            return _paper(source, day, scope, native_id, contract)
         if source == "TQKQ_HISTORY":
             return _tq_archive(day, scope, native_id)
         if source == "NEWOW_REFERENCE":
             return _result(scope, status="REFERENCE_STRATEGY_RETIRED")
         return _backtest(request, day, scope, native_id, contract)
-    except LookupError as exc:
+    except _SOURCE_ERRORS as exc:
         return _result(scope, status="NO_EVIDENCE" if type(exc) is LookupError else "UNAVAILABLE")
-    except (OSError, RuntimeError, ValueError, TypeError, InvalidOperation, SQLAlchemyError,
-            psycopg.Error, sqlite3.Error, HTTPException):
-        return _result(scope, status="UNAVAILABLE")
 
 
 def resolve(request: Request, key: SourceKey, contract: str):

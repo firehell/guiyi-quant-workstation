@@ -1,9 +1,7 @@
 import { test, expect } from '@playwright/test'
 
 const pages = [
-  ['我的看盘', '/market/chart'], ['运行总览', '/workstation'], ['策略中心', '/strategies'],
-  ['模拟交易', '/simulations'], ['回测中心', '/backtests'], ['研究中心', '/research'],
-  ['交易复盘', '/trade-journal'], ['数据与系统', '/system'],
+  ['看盘', '/market/chart'], ['交易', '/simulations'], ['复盘', '/trade-journal'], ['研究', '/strategies'],
 ]
 async function mockSources(page, readRuntime) {
   await page.route('**/api/**', route => {
@@ -53,7 +51,7 @@ test('system services keeps API and Web alerts and deployment details outside th
 })
 
 for (const [width, height] of [[1366, 768], [1920, 1080]]) {
-  test(`desktop navigates all eight areas and preserves a physical chart at ${width}`, async ({ page }) => {
+  test(`desktop navigates four tasks, research and utilities and preserves a physical chart at ${width}`, async ({ page }) => {
     await mockSources(page)
     const failures = []
     page.on('pageerror', error => failures.push(error.name))
@@ -76,6 +74,16 @@ for (const [width, height] of [[1366, 768], [1920, 1080]]) {
       expect(await page.locator('.ws-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     }
+    const research = page.getByRole('navigation', { name: '研究导航' })
+    await expect(research.getByRole('link')).toHaveText(['策略库', '回测', '验证', '研究档案'])
+    for (const [label, destination] of [['回测', '/backtests'], ['验证', '/backtests?view=experiments'], ['研究档案', '/research']]) {
+      await research.getByRole('link', { name: label, exact: true }).click()
+      await expect(page).toHaveURL(url => url.pathname + url.search === destination)
+      await expect(research.locator('[aria-current=page]')).toHaveText(label)
+      await expect(page).toHaveTitle(`研究 · ${label} · 归一量化`)
+      await expect(nav.locator('[aria-current=page]')).toHaveText('研究')
+    }
+    await page.locator('.ws-mast').getByRole('link', { name: '数据与系统' }).click()
     const system = page.getByRole('main')
     const sections = system.getByRole('navigation', { name: '数据与系统导航' })
     await expect(sections.getByRole('link')).toHaveCount(6)
@@ -86,7 +94,7 @@ for (const [width, height] of [[1366, 768], [1920, 1080]]) {
     const table = system.getByRole('table', { name: '服务运行情况' })
     await expect(table.getByText('盘中行情 Runtime')).toBeVisible()
     await expect(table.getByText(/Quant API|工作台 Web/)).toHaveCount(0)
-    await nav.getByRole('link', { name: '运行总览' }).click()
+    await page.locator('.ws-mast').getByRole('link', { name: '运行总览' }).click()
     const issue = page.getByRole('button', { name: /盘中行情.*live_heartbeat_stale/ })
     await issue.click()
     await page.getByRole('dialog').getByRole('link', { name: /查看原始诊断/ }).click()
@@ -405,18 +413,19 @@ test('research links retain the selected run and case without starting a task', 
     return route.fulfill({ status: 503, json: {} })
   })
   await page.goto('/research/statistics?mode=case&case=case-identity')
-  await expect(page.getByRole('button', { name: '交易案例统计', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  const archives = page.getByRole('combobox', { name: '档案与研究工具' })
+  await expect(archives).toHaveValue('cases')
   await expect(page.getByLabel('案例 ID', { exact: true })).toHaveValue('case-identity')
-  await page.getByRole('button', { name: '策略配对比较' }).click()
+  await archives.selectOption('paired')
   await expect(page).toHaveURL(/statistics\?view=paired$/)
   await expect(page.getByRole('heading', { name: '牛哇趋势与 Donchian 配对比较' })).toBeVisible()
   await page.goBack()
   await expect(page.getByLabel('案例 ID', { exact: true })).toHaveValue('case-identity')
-  await page.getByRole('button', { name: '因子研究', exact: true }).click()
-  await page.getByRole('button', { name: '因子实验', exact: true }).click()
+  await archives.selectOption('panel')
+  await archives.selectOption('factor')
   await expect(page).toHaveURL(/research\?view=factor$/)
   await page.reload()
-  await expect(page.getByRole('button', { name: '因子实验', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(archives).toHaveValue('factor')
   await page.goBack()
   await page.goBack()
   await expect(page.getByLabel('案例 ID', { exact: true })).toHaveValue('case-identity')
@@ -429,7 +438,7 @@ test('research links retain the selected run and case without starting a task', 
 test('trade journal retains the selected week through reload and browser history', async ({ page }) => {
   await mockSources(page)
   await page.goto('/trade-journal?day=2026-11-26')
-  const reviews = page.getByRole('button', { name: '日周复盘', exact: true })
+  const reviews = page.getByRole('button', { name: '复盘总结', exact: true })
   await reviews.click()
   await expect(reviews).toHaveAttribute('aria-pressed', 'true')
   const dayUrl = page.url()
@@ -571,7 +580,8 @@ test('verified SimNow break leaves exceptions and expires when the next session 
   let waiting = true
   const at = '2026-12-15T07:00:06Z'
   await page.route('**/api/v1/strategies/runtime', route => route.fulfill({ json: {
-    domains: { htdy: { status: waiting ? 'WAITING_SESSION' : 'STALE', source_as_of: at } },
+    domains: { htdy: { status: waiting ? 'WAITING_SESSION' : 'STALE', source_as_of: at },
+      subing: { status: 'WAITING_SESSION', domain_status: 'SESSION_BREAK', source_as_of: at } },
   } }))
   await page.route('**/api/v1/simulations**', route => route.fulfill({ json: {
     source: 'SIMNOW_CTP', status: 'AVAILABLE', selected: 'trial-a',
@@ -581,6 +591,7 @@ test('verified SimNow break leaves exceptions and expires when the next session 
   } }))
   await page.goto('/workstation?view=strategy')
   await expect(page.getByRole('row', { name: /火天大有/ })).toContainText('休市等待')
+  await expect(page.getByRole('row', { name: /苏冰/ })).toContainText('时段间休市')
   await page.goto('/workstation?view=account')
   await expect(page.getByRole('row', { name: /SimNow · trial-a/ })).toContainText('休市等待')
   await page.goto('/workstation?view=tasks&section=exceptions')
@@ -739,36 +750,41 @@ for (const kind of ['factor', 'event']) {
   })
 }
 
-test('desktop sidebar keeps its eight links and remembers collapse', async ({ page }) => {
+test('desktop sidebar keeps four task links and remembers collapse', async ({ page }) => {
   await mockSources(page)
   await page.setViewportSize({ width: 1164, height: 1315 })
   await page.goto('/workstation')
   const rail = page.locator('.ws-rail')
   const nav = page.getByRole('navigation', { name: '工作站主导航' })
   const collapse = page.getByRole('button', { name: '收起主导航' })
-  await expect(rail).toHaveCSS('width', '188px')
-  await expect(nav.getByRole('link')).toHaveCount(8)
-  await expect(nav.locator('.ws-nav-group')).toHaveText(['工作台', '量化运行', '研究分析', '基础设施'])
+  await expect(rail).toHaveCSS('width', '112px')
+  await expect(nav.getByRole('link')).toHaveCount(4)
+  await expect(nav.getByRole('link')).toHaveText(['看盘', '交易', '复盘', '研究'])
+  await expect(nav.getByRole('link', { name: '交易' })).toHaveAttribute('href', '/simulations?source=overview')
   await collapse.press('Enter')
   const expand = page.getByRole('button', { name: '展开主导航' })
   await expect(expand).toBeFocused()
   await expect(expand).toHaveAttribute('aria-expanded', 'false')
   await expect(rail).toHaveCSS('width', '64px')
-  await expect(nav.getByRole('link', { name: '运行总览' })).toHaveAttribute('aria-current', 'page')
-  await nav.getByRole('link', { name: '研究中心' }).click()
-  await expect(page).toHaveURL(/\/research$/)
+  await expect(page.locator('.ws-mast').getByRole('link', { name: '运行总览' })).toHaveAttribute('aria-current', 'page')
+  await nav.getByRole('link', { name: '研究' }).click()
+  await expect(page).toHaveURL(/\/strategies$/)
   await page.reload()
   await expect(rail).toHaveCSS('width', '64px')
   await expand.click()
-  await expect(rail).toHaveCSS('width', '188px')
-  await expect(nav.getByRole('link', { name: '研究中心' })).toHaveAttribute('aria-current', 'page')
+  await expect(rail).toHaveCSS('width', '112px')
+  await expect(nav.getByRole('link', { name: '研究' })).toHaveAttribute('aria-current', 'page')
   expect(await page.locator('.ws-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
 
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(rail).toBeHidden()
   const picker = page.getByRole('combobox', { name: '切换页面' })
   await expect(picker).toBeVisible()
-  await picker.selectOption('backtests')
+  await picker.selectOption('simulations')
+  await expect(page).toHaveURL(/\/simulations\?source=overview$/)
+  await expect(picker.locator('option')).toHaveText(['看盘', '交易', '复盘', '研究'])
+  await picker.selectOption('research')
+  await page.getByRole('navigation', { name: '研究导航' }).getByRole('link', { name: '回测' }).click()
   await expect(page).toHaveURL(/\/backtests$/)
   await picker.selectOption('market-chart')
   await expect(page).toHaveURL(/\/market\/chart/)

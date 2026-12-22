@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, type RouteLocationRaw } from 'vue-router'
 import UiIcon from '@/components/common/UiIcon.vue'
-import { readWorkstationHealth } from '@/api/runtime'
+import { useShellHealth } from '@/composables/useShellHealth'
 import { readStrategies, readStrategyRuntime, type StrategyDomain } from '@/api/strategyCenter'
 import { readSimulationWorkspace, simulationAccountLabel, simulationFailureLabel } from '@/api/simulationCenter'
 import { readRuns } from '@/api/backtestCenter'
@@ -16,7 +16,7 @@ import { workstationChartLink } from '@/utils/workstationRoutes'
 import { physicalContract } from '@/utils/workstationAccounts'
 
 const tabs = [
-  ['', '运行概览'], ['strategy', '策略运行'], ['account', '账户概览'], ['tasks', '任务与异常'],
+  ['', '运行概览'], ['strategy', '策略运行'], ['account', 'SimNow 对账'], ['tasks', '任务与异常'],
 ] as const
 const route = useRoute()
 const view = computed(() => tabs.find(([key]) => key === route.query.view)?.[0] ?? '')
@@ -25,7 +25,7 @@ const showStrategyData = computed(() => view.value !== 'account')
 const showIssues = computed(() => route.query.section === 'exceptions')
 const showActions = computed(() => route.query.section === 'actions')
 const tab = (view?: string, section?: string) => ({ name: 'operations', query: { view: view || undefined, section } })
-const healthRead = useWorkstationRead(readWorkstationHealth)
+const healthRead = useShellHealth()
 const directoryRead = useWorkstationRead(readStrategies, showStrategyData)
 const strategyRead = useWorkstationRead(readStrategyRuntime, showStrategyData)
 const simulation = useWorkstationRead(readSimulationWorkspace)
@@ -81,8 +81,8 @@ const tone = (status?: string | null) => {
   if (status && ['AVAILABLE', 'RUNNING', 'SUCCEEDED', 'ok', 'current'].includes(status)) return 'ok'
   return 'muted'
 }
-type RuntimeStrategyDomain = Exclude<StrategyDomain, 'newow' | 'subing'>
-const domainNames: Record<RuntimeStrategyDomain, string> = { htdy: '火天大有' }
+type RuntimeStrategyDomain = Exclude<StrategyDomain, 'newow'>
+const domainNames: Record<RuntimeStrategyDomain, string> = { htdy: '火天大有', subing: '苏冰' }
 
 const strategyRows = computed(() => (Object.keys(domainNames) as RuntimeStrategyDomain[]).map(domain => {
   const fact = strategyRead.value.value?.domains[domain]
@@ -95,6 +95,7 @@ const strategyRows = computed(() => (Object.keys(domainNames) as RuntimeStrategy
 
 const simNow = simulation.value
 const simAccounts = computed(() => simNow.value?.accounts.filter(row => row.status !== 'ARCHIVED' && !row.pilot) ?? [])
+const visibleTabs = computed(() => tabs.filter(([key]) => key !== 'account' || view.value === 'account' || simAccounts.value.length))
 const simSnapshot = computed(() => selectedSim.value ? simNow.value?.readback : undefined)
 const selectedSim = computed(() => simAccounts.value.find(account => account.alias === simNow.value?.selected))
 const simWaiting = computed(() => selectedSim.value?.status === 'WAITING_SESSION' && !!simSnapshot.value)
@@ -257,7 +258,7 @@ function refresh() {
       </div>
     </header>
     <nav class="op-tabs" aria-label="运行总览子页面">
-      <RouterLink v-for="[key, title] in tabs" :key="key" :to="tab(key)" :aria-current="view === key ? 'page' : undefined">
+      <RouterLink v-for="[key, title] in visibleTabs" :key="key" :to="tab(key)" :aria-current="view === key ? 'page' : undefined">
         {{ title }}
       </RouterLink>
     </nav>
@@ -350,8 +351,8 @@ function refresh() {
       </section>
     </template>
 
-    <section v-if="!view || view === 'account'" class="op-card">
-      <header><h2>{{ view ? '账户概览' : '账户快照' }}</h2><RouterLink v-if="!view" :to="tab('account')">查看持仓 ›</RouterLink></header>
+    <section v-if="view === 'account'" class="op-card">
+      <header><h2>SimNow 对账</h2></header>
       <div class="op-scroll"><table aria-label="账户快照">
         <thead><tr><th>账户来源</th><th>状态</th><th>读回时间</th><th>权益（元）</th><th>证据</th></tr></thead>
         <tbody>
@@ -363,8 +364,8 @@ function refresh() {
             <td><RouterLink :to="simEvidence(account.alias)">账户证据</RouterLink></td>
           </tr>
           <tr v-if="!simAccounts.length">
-            <th scope="row">SimNow</th><td colspan="3">{{ simulation.state.value === 'error' ? '账户读取失败' : simulation.state.value === 'loading' ? '正在读取' : simNow?.status === 'NOT_CONFIGURED' ? '读回未配置' : '暂无登记账户' }}</td>
-            <td><RouterLink :to="simLink()">模拟交易</RouterLink></td>
+            <th scope="row">SimNow</th><td colspan="3">{{ simulation.state.value === 'error' ? '账户读取失败' : simulation.state.value === 'loading' ? '正在读取' : simNow?.status === 'NOT_CONFIGURED' ? '读回未配置' : simNow?.accounts.length ? '当前无常规活动账户' : '暂无登记账户' }}</td>
+            <td><RouterLink :to="simLink()">SimNow 账户</RouterLink></td>
           </tr>
         </tbody></table></div>
     </section>

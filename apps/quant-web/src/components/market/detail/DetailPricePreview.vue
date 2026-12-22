@@ -14,7 +14,7 @@ const emit = defineEmits<{ loadEarlier: []; 'focus-resolved': [time: string] }>(
 <template>
   <section class="newow-product-workspace__price-preview" aria-label="价格预览">
     <p role="status">{{ preview.cached.value ? '历史缓存价格预览' : '价格预览' }} · 截止 {{ preview.cutoff.value ?? '读取中' }}</p>
-    <MarketKlineStage :identity-key="axisKey" :bars="preview.bars.value" :mutation="mutation"
+    <MarketKlineStage :newow-price-preview="identity.view === 'newow'" :identity-key="axisKey" :bars="preview.bars.value" :mutation="mutation"
       :series-kind="identity.seriesKind" :period="identity.frequency" :visible-main-indicators="[]"
       range-detector-source-identity="" :range-detector-anchor-time="null"
       :focus-bar-end="identity.focusBarEnd" :marker-selection-enabled="false" :show-derived-markers="false" :volume-scoring="false"

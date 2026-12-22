@@ -148,7 +148,10 @@ function viewLocation(id: string, query: Record<string, string> = {}) {
   if (id === 'paired' || id === 'htdy-portfolios' || id === 'product-matrix') return { name: 'statistics-research', query: { view: id, ...query } }
   return { name: 'research', query: { view: id === 'workspace' ? undefined : id, ...query } }
 }
-function navigate(id: string) { void router.push(viewLocation(id)) }
+function openArchive(event: Event) {
+  const id = (event.target as HTMLSelectElement).value
+  void router.push(viewLocation(id))
+}
 async function beginStudy() {
   analysisQuestion.value = newView.value === 'assistant' ? newQuestion.value.trim() : ''
   newOpen.value = false
@@ -199,17 +202,14 @@ const sideNotes = computed(() => {
   <div class="research-center">
     <main class="research-main">
       <header class="research-heading">
-        <div><h1>研究中心</h1><p>研究任务、实验结果与原始证据</p></div>
+        <h1>{{ view.id === 'oos' ? '样本外方案' : '研究档案' }}</h1>
+        <select aria-label="档案与研究工具" :value="view.id" @change="openArchive">
+          <optgroup v-for="group in researchSections" :key="group.label" :label="group.label">
+            <option v-for="item in group.views" :key="item.id" :value="item.id">{{ item.label }}</option>
+          </optgroup>
+        </select>
         <button class="research-button research-primary" type="button" @click="newOpen = true">＋ 新建研究</button>
       </header>
-      <nav class="research-tabs" aria-label="研究中心栏目">
-        <button v-for="item in researchSections" :key="item.label" type="button" :aria-pressed="section === item"
-          :aria-current="section === item ? 'page' : undefined" @click="navigate(item.views[0]!.id)">{{ item.label }}</button>
-      </nav>
-      <nav class="research-subnav" aria-label="栏目内页面">
-        <button v-for="item in section.views" :key="item.id" type="button" :aria-pressed="view.id === item.id"
-          :aria-current="view.id === item.id ? 'page' : undefined" @click="navigate(item.id)">{{ item.label }}</button>
-      </nav>
 
       <ResearchPairedComparison v-if="view.id === 'paired'" />
       <ProductMatrix v-else-if="view.id === 'product-matrix'" />
@@ -334,14 +334,15 @@ const sideNotes = computed(() => {
             </div>
           </section>
 
-          <section v-if="view.id === 'workspace' || view.id === 'accounts'" class="research-card">
-            <header class="research-card-header"><h2>快捷入口</h2></header>
+          <section v-if="view.id === 'workspace'" class="research-card">
+            <header class="research-card-header"><h2>历史研究</h2></header>
             <div class="research-card-body research-quick">
-              <RouterLink :to="{ name: 'backtests', query: { view: 'archive' } }">牛哇历史实验 P3/P4</RouterLink>
-              <RouterLink :to="{ name: 'subing-decision', query: { mode: 'history' } }">苏冰独立量化回放</RouterLink>
+              <RouterLink :to="{ name: 'backtests', query: { view: 'archive' } }">牛哇历史实验</RouterLink>
+              <RouterLink :to="{ name: 'subing-decision', query: { mode: 'history' } }">苏冰历史回放</RouterLink>
               <RouterLink :to="viewLocation('accounts')">账户成交证据</RouterLink>
               <RouterLink :to="viewLocation('paired')">策略配对比较</RouterLink>
-              <RouterLink :to="viewLocation('oos')">OOS 研究方案</RouterLink>
+              <RouterLink :to="viewLocation('htdy-portfolios')">火天大有组合</RouterLink>
+              <RouterLink :to="viewLocation('product-matrix')">多品种研究</RouterLink>
               <RouterLink :to="viewLocation('report')">研究报告</RouterLink>
             </div>
           </section>

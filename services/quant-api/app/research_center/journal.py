@@ -120,8 +120,8 @@ def journal_input(db, request, case_id):
         plan = store.plan_revision(case["plan_id"], case["plan_version"]) if case["plan_id"] else None
         timeline = store.timeline(case_id)
     active = [event for event in timeline if event["kind"] == "FILL" and not event["removed_at"]]
-    rows, reason = execution_path(project_timeline(request, active, case["contract"]), case["direction"],
-                                  case["contract"])
+    timeline = project_timeline(request, active, case["contract"], case["direction"])
+    rows, reason = execution_path(timeline, case["direction"], case["contract"])
     closed = None if reason else bool(rows and Decimal(rows[-1]["remaining"]) == 0 and case["closed"])
     path = price_path(db, case, rows) if closed else None
     planned_direction = (plan["content"].get("direction") if plan and rows and plan["recorded_at"] <= rows[0]["at"]

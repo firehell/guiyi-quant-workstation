@@ -1,7 +1,7 @@
 .ws-shell {
   --ws-mast-height: 44px;
   --ws-content-height: calc(100dvh - var(--ws-mast-height));
-  --ws-rail-width: var(--gy-sidebar-width);
+  --ws-rail-width: 112px;
   display: grid; grid-template: var(--ws-mast-height) minmax(0, 1fr) / var(--ws-rail-width) minmax(0, 1fr);
   height: 100dvh; min-width: 0; background: var(--gy-bg-app); color: var(--gy-text-primary);
   font: var(--gy-font-size-md)/1.5 var(--gy-font-sans);
@@ -17,7 +17,7 @@
 .ws-mast-right a { color: var(--gy-text-secondary); }
 .ws-mast-right time { font: 12px var(--gy-font-mono); color: var(--gy-text-muted); font-variant-numeric: tabular-nums; }
 .ws-rail { display: flex; flex-direction: column; min-height: 0; padding: 8px; border-right: 1px solid var(--gy-border); background: var(--gy-shell-bg); overflow-y: auto; }
-.ws-rail > nav { display: flex; flex-direction: column; }
+.ws-rail > nav { padding-top: 10px; gap: 4px; display: flex; flex-direction: column; }
 .ws-rail-toggle {
   display: grid;
   place-items: center;
@@ -47,15 +47,12 @@
 .ws-rail a:hover, .ws-rail-toggle:hover, .ws-mast-right a:hover { color: var(--gy-text-primary); background: var(--gy-bg-hover); }
 .ws-rail nav a[aria-current=page] { background: var(--gy-bg-selected); color: var(--gy-link); font-weight: 600; }
 .ws-rail nav a[aria-current=page]::before { position: absolute; left: 0; width: 2px; height: 18px; border-radius: 2px; background: var(--gy-accent); content: ''; }
-.ws-nav-group { margin: 12px 10px 4px; color: var(--gy-text-muted); font-size: var(--gy-font-size-sm); }
-.ws-rail .ws-version { margin-top: auto; padding: 8px 0; text-align: center; font: 10px var(--gy-font-mono); color: var(--gy-text-muted); white-space: nowrap; }
 .ws-shell--rail-collapsed .ws-rail-toggle { align-self: center; }
-.ws-shell--rail-collapsed :is(.ws-nav-label, .ws-nav-group) { display: none; }
+.ws-shell--rail-collapsed .ws-nav-label { display: none; }
 .ws-shell--rail-collapsed .ws-rail nav a { justify-content: center; padding-inline: 0; }
 .ws-shell--rail-collapsed .ws-rail nav { padding-top: 8px; }
 .ws-picker { display: none; }
 .ws-content { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-color: #394a61 transparent; }
-.ws-content--market { scrollbar-gutter: stable; }
 .ws-content table { font-size: var(--gy-font-size-base); font-variant-numeric: tabular-nums; }
 .ws-content a:not([class]) { color: var(--gy-link); }
 .ws-content :is(.strategy-center, .simulation-shell, .research, .operations, .backtest-shell) > main, .ws-content .ws-system {
@@ -84,7 +81,7 @@
 @media(max-width: 720px) {
   .ws-shell { grid-template-columns: minmax(0, 1fr); }
   .ws-rail, .ws-current { display: none; }
-  .ws-picker { display: block; min-width: 95px; padding: 4px 6px; background: var(--gy-bg-panel); border: 1px solid var(--gy-border); border-radius: 4px; color: inherit; }
+  .ws-picker { display: block; min-width: 68px; max-width: 108px; padding: 4px 6px; background: var(--gy-bg-panel); border: 1px solid var(--gy-border); border-radius: 4px; color: inherit; }
   .ws-mast, .ws-mast-right { gap: 9px; }
   .ws-mast-right time { display: none; }
 }
@@ -98,4 +95,24 @@
   .ws-shell:has(#ws-mast-tools:not(:empty)) { --ws-mast-height: 76px; }
   .ws-mast:has(#ws-mast-tools:not(:empty)) { flex-wrap: wrap; align-content: center; row-gap: 3px; }
   #ws-mast-tools { order: 1; flex: 1 0 100%; max-width: none; }
+}
+.ws-mast-right { gap: 12px; white-space: nowrap; }
+.ws-mast-right a { min-height: 30px; padding: 0 5px; border-radius: 4px; }
+.ws-mast-right .ws-status--warn, .ws-mast-right .ws-attention { color: var(--gy-status-warning); }
+.ws-mast-right a[aria-current] { background: var(--gy-bg-selected); color: var(--gy-link); }
+.ws-research { display: flex; gap: 6px; padding: 0 16px; background: var(--gy-bg-panel); border-bottom: 1px solid var(--gy-border); }
+.ws-content .ws-research a { padding: 10px 15px 8px; color: var(--gy-text-secondary); border-bottom: 2px solid transparent; }
+.ws-content .ws-research a:hover, .ws-content .ws-research a[aria-current] { color: var(--gy-link); }
+.ws-content .ws-research a[aria-current] { border-color: var(--gy-accent); font-weight: 600; }
+@media(max-width: 960px) {
+  .ws-mast-right time { display: none; }
+  .ws-mast, .ws-mast-right { gap: 6px; }
+}
+@media(max-width: 540px) {
+  .ws-mast { padding-inline: 6px; }
+  .ws-brand > span + span { display: none; }
+  .ws-research { justify-content: space-evenly; padding: 0; gap: 0; }
+  .ws-content .ws-research a { padding-inline: 6px; }
+  .ws-mast-right { gap: 2px; font-size: 12px; }
+  .ws-mast-right a { padding-inline: 2px; gap: 3px; }
 }

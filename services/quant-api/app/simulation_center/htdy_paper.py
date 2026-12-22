@@ -31,6 +31,8 @@ def _fills(entries):
             commission=str(fill.get("commission", fill["fee"])),
             execution_cost=str(fill.get("execution_cost", 0)),
             known_at=stamp(fill["known_at"]),
+            signal=fill.get("signal"), role=fill.get("role"),
+            **({"gross_realized": str(fill["gross_realized"])} if fill.get("gross_realized") is not None else {}),
         )
 
 
@@ -145,7 +147,39 @@ def four_runtime(root, profile, day, now):
         return unknown
 
 
-def read_paper(group: str, before: int | None = None, *, include_example: bool = False):
+def _verify_fill_sources(db, entries, fills):
+    """The account commits before signals.sqlite. Check every projected leg in one snapshot."""
+    if not fills:
+        return
+    sources = [entries[f["sequence"] - 1][1]["effect"]["source"] for f in fills]
+    minutes = {row["source"]: (row["day"], row["symbol"], row["endpoint"]) for row in db.execute(
+        "SELECT source, day, symbol, endpoint FROM bars WHERE period='1m' "
+        "AND source IN (SELECT value FROM json_each(?))", (json.dumps(sources),)
+    )}
+    scopes = {row["day"]: json.loads(row["scope"]) for row in db.execute(
+        "SELECT day, scope FROM days WHERE day IN (SELECT value FROM json_each(?))",
+        (json.dumps(sorted({f["trading_day"] for f in fills})),)
+    )}
+    for fill, source in zip(fills, sources, strict=True):
+        day, contract, at = fill["trading_day"], fill["contract"], fill["fill_at"]
+        symbol = product(contract)
+        scope = scopes.get(day)
+        require(scope and at in scope["sessions"][symbol], "FORWARD_SOURCE_PENDING")
+        if fill["role"] == "ROLL_CLOSE":
+            # The replayed command contains the old physical minute. The stream
+            # for this symbol already belongs to its successor.
+            event = entries[fill["sequence"] - 1][1]
+            minute = _restore(event["facts"]["bar"])
+            require(fill["effect"] == "close" and minute.contract == contract
+                    and ROLL_EVIDENCE.fullmatch(source) and minute.source_id == source
+                    and event["effect"]["successor"] == scope["contracts"][symbol]
+                    and stamp(minute.bar_end) == at, "FORWARD_SOURCE_PENDING")
+        else:
+            require(scope["contracts"][symbol] == contract
+                    and minutes.get(source) == (day, symbol, at), "FORWARD_SOURCE_PENDING")
+
+
+def _snapshot(group: str, *, include_example: bool = False):
     shared = group in SHARED_LIMITS
     four = group == FOUR
     require(shared or four or group in GROUPS, "FORWARD_GROUP_INVALID")
@@ -158,35 +192,17 @@ def read_paper(group: str, before: int | None = None, *, include_example: bool =
     with closing(open_db(root, profile, readonly=True)) as db:
         db.execute("BEGIN")
         day = db.execute("SELECT day, scope, settled, issues FROM days ORDER BY day DESC LIMIT 1").fetchone()
-        settled = {row["day"]: bool(row["qualified"]) for row in db.execute(
-            "SELECT day, qualified FROM days WHERE settled=1 ORDER BY day"
-        )}
+        days = db.execute("""
+            SELECT day, settled, qualified, EXISTS(
+                SELECT 1 FROM bars WHERE bars.day=days.day AND period='1m'
+            ) AS sampled FROM days ORDER BY day
+        """).fetchall()
+        settled = {row["day"]: bool(row["qualified"]) for row in days if row["settled"]}
+        observed = {row["day"] for row in days if row["settled"] or row["sampled"]}
         require(settled.keys() == totals["daily_equity"].keys(), "FORWARD_SETTLEMENT_MISMATCH")
         kind, marked, endpoints = _valuation(db, state, day, fills, entries)
-        # The host commits a fill before publishing its minute in signals.sqlite.
-        # Never combine a newer book with a still-uncommitted source.
-        if fills:
-            last = fills[-1]
-            event = entries[last["sequence"] - 1][1]
-            if event["effect"].get("role") == "ROLL_CLOSE":
-                # The exact old-contract minute lives in the replayed command, not
-                # in the symbol-indexed stream of the new main contract.
-                minute = _restore(event["facts"]["bar"])
-                row = db.execute("SELECT scope FROM days WHERE day=?", (last["trading_day"],)).fetchone()
-                require(row, "FORWARD_SOURCE_PENDING")
-                scope = json.loads(row["scope"])
-                p = product(last["contract"])
-                require(last["effect"] == "close" and minute.contract == last["contract"]
-                        and ROLL_EVIDENCE.fullmatch(minute.source_id)
-                        and minute.source_id == event["effect"]["source"]
-                        and event["effect"]["successor"] == scope["contracts"][p]
-                        and stamp(minute.bar_end) == last["fill_at"] in scope["sessions"][p],
-                        "FORWARD_SOURCE_PENDING")
-            else:
-                require(db.execute(
-                    "SELECT 1 FROM bars WHERE source=? AND day=? AND symbol=? AND period='1m' AND endpoint=?",
-                    (event["effect"]["source"], last["trading_day"], product(last["contract"]), last["fill_at"]),
-                ).fetchone(), "FORWARD_SOURCE_PENDING")
+        _verify_fill_sources(db, entries, fills if four else fills[-1:])
+        observed.update(fill["trading_day"] for fill in fills)
         # The HTDY example requires one opening and one full closing fill.
         # JM may scale out across multiple closing fills.
         extra = {"example": None if shared else _intraday_example(db, entries, fills)} if include_example else {}
@@ -203,9 +219,16 @@ def read_paper(group: str, before: int | None = None, *, include_example: bool =
             require(ledger.execute("SELECT event_count FROM paper_binding").fetchall() == [(len(entries),)],
                     "FORWARD_SNAPSHOT_CHANGED")
 
-    page = [f for f in reversed(fills) if before is None or f["sequence"] < before]
     with localcontext() as ctx:
         ctx.prec = 38
+        partial = bool(day and "PARTIAL_ACTIVATION_DAY" in json.loads(day["issues"]))
+        day_net = None
+        if (day and marked and day["day"] in observed and not partial
+                and all(row["settled"] for row in days[:-1])):
+            # A settlement already advanced state.previous. Use the preceding
+            # settlement even when displaying a just-settled trading day.
+            opening = Decimal(totals["daily_equity"][days[-2]["day"]]) if len(days) > 1 else CAPITAL
+            day_net = str(marked.equity - opening)
         positions = []
         for lot in (marked or state).positions:
             positions.append(dict(
@@ -218,7 +241,7 @@ def read_paper(group: str, before: int | None = None, *, include_example: bool =
             source="SHARED_LOCAL_PAPER" if shared else "HTDY_LOCAL_PAPER", account=group, run_id=profile["id"], activated=profile["activated"],
             trading_day=day["day"] if day else None, observed_at=stamp(datetime.now(UTC)),
             last_command_at=totals["last_command_at"], capital=str(CAPITAL),
-            partial_day=bool(day and "PARTIAL_ACTIVATION_DAY" in json.loads(day["issues"])),
+            partial_day=partial, day_net=day_net,
             execution_transition_day=bool(day and "PARTIAL_EXECUTION_POLICY_DAY" in json.loads(day["issues"])),
             valuation=kind, metrics=dict(
                 **_returns(marked.equity), floating=str(marked.unrealized), margin=str(marked.margin),
@@ -226,8 +249,27 @@ def read_paper(group: str, before: int | None = None, *, include_example: bool =
             positions=positions, fees=totals["fees"], fill_count=totals["fills"], closed=totals["closed"],
             execution_policy=totals["execution_policy"], commission=totals["commission"],
             execution_cost=totals["execution_cost"],
-            fills=page[:PAGE_SIZE], next_before=page[PAGE_SIZE - 1]["sequence"] if len(page) > PAGE_SIZE else None,
+            fills=fills,
             settlements=[dict(day=d, qualified=settled[d], **_returns(Decimal(value)))
                          for d, value in list(totals["daily_equity"].items())[-60:]],
             frequencies=frequencies(group), **extra,
-        )
+        ), observed
+
+
+def read_paper(group: str, before: int | None = None, *, include_example: bool = False):
+    account, _ = _snapshot(group, include_example=include_example)
+    page = [f for f in reversed(account["fills"]) if before is None or f["sequence"] < before]
+    return dict(account, fills=page[:PAGE_SIZE],
+                next_before=page[PAGE_SIZE - 1]["sequence"] if len(page) > PAGE_SIZE else None)
+
+
+def read_execution_days(start: str, end: str, run_id: str | None):
+    """Read all FOUR644 fills before applying any display pagination."""
+    account, observed = _snapshot(FOUR)
+    if run_id is not None and account["run_id"] != run_id:
+        raise LookupError("FORWARD_RUN_NOT_FOUND")
+    days = {day: [] for day in sorted(observed) if start <= day <= end}
+    for fill in account["fills"]:
+        if fill["trading_day"] in days:
+            days[fill["trading_day"]].append(fill)
+    return account["run_id"], days
