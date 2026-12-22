@@ -28,7 +28,7 @@ test('browse a verified product pair, shared account and original paper settleme
   await view.getByRole('button', { name: /461 日 · 1 跳/ }).click()
   await expect(view.getByRole('img', { name: '日结权益走势' })).toBeVisible()
   await view.getByRole('button', { name: '收起' }).click()
-  for (const [tab, product] of [['火天大有', 'ur'], ['苏冰 V5 · 历史归档', 'jm'], ['Donchian', 'ta']]) {
+  for (const [tab, product] of [['火天大有', 'ur'], ['苏冰历史研究', 'jm'], ['Donchian', 'ta']]) {
     await view.getByRole('button', { name: new RegExp(tab) }).click()
     if (product === 'jm') await expect(view.getByText(/结果不计入现役共享 Paper/)).toBeVisible()
     await view.getByRole('searchbox').fill(product)
@@ -52,19 +52,19 @@ test('browse a verified product pair, shared account and original paper settleme
   }
   await view.getByLabel('初始资金').selectOption('100000')
   await expect(view.getByText(/资金或保证金检查未通过/).first()).toBeVisible()
-  await view.getByRole('button', { name: '模拟复盘' }).click()
+  await view.getByRole('button', { name: '历史模拟复盘' }).click()
   await expect(view.getByRole('region', { name: '火天大有本地模拟复盘' })).toContainText('2026-12-18')
   const review = view.getByRole('region', { name: '火天大有本地模拟复盘' })
   await expect(review.getByRole('table', { name: 'A、B 模拟账户日结' }).locator('tbody tr')).toHaveCount(2)
   await expect(review.getByRole('table', { name: '停用共享账户归档' }).locator('tbody tr')).toHaveCount(2)
   await review.getByRole('button', { name: 'B_SECTOR · 停用归档' }).first().click()
   await expect(review.getByRole('table', { name: 'B_SECTOR 历史日结' })).toBeVisible()
-  await view.getByRole('button', { name: '第八批复核' }).click()
+  await view.getByRole('button', { name: '资金与成本复核' }).click()
   await expect(view.getByRole('table', { name: '第八批回测账户' }).locator('tbody tr')).toHaveCount(2)
   await view.getByRole('combobox', {name:'实验', exact:true}).selectOption('capital')
   await expect(view.getByRole('table', { name: '第八批回测账户' }).locator('tbody tr')).toHaveCount(24)
   if (process.env.PRODUCT_MATRIX_V9) {
-    await view.getByRole('button', { name: '第九批研究' }).click()
+    await view.getByRole('button', { name: '品种与因子检验' }).click()
     const ninth = view.getByRole('region', { name: '第九批研究' })
     const rows = name => ninth.getByRole('table', { name }).locator('tbody tr')
     await expect(rows('第九批品种适配')).toHaveCount(43)
@@ -93,6 +93,6 @@ test('browse a verified product pair, shared account and original paper settleme
     await expect(ninth.getByText(/TA -207.*ZN 778/)).toBeVisible()
   }
   expect(unrelated).toEqual([])
-  await page.getByRole('button', { name: '研究总览', exact: true }).click()
+  await page.getByRole('combobox', { name: '档案与研究工具' }).selectOption('workspace')
   await expect.poll(() => unrelated.slice().sort()).toEqual(['sources','tasks'])
 })

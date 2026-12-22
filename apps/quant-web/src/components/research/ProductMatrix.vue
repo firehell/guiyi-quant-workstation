@@ -8,7 +8,7 @@ import PaperReview from './PaperReview.vue'
 import request from '@/api/request'
 
 const endpoint = '/statistics-research/product-matrix'
-const tabs = { htdy: '火天大有 · 60m', subing: '苏冰 V5 · 历史归档', donchian: 'Donchian · 60m', portfolios: '共享资金', sprint8: '第八批复核', sprint9: '第九批研究', paper: '模拟复盘' }
+const tabs = { htdy: '火天大有 · 60m', subing: '苏冰历史研究', donchian: 'Donchian · 60m', portfolios: '共享资金', sprint8: '资金与成本复核', sprint9: '品种与因子检验', paper: '历史模拟复盘' }
 const groups = { ht: '火天六品种', jm: '苏冰焦煤', both: '共同账户', risk: '共同账户 · 限开' }
 const reasons: Record<string,string> = {
   INDEX_NOT_ADMITTED: '股指组合未获执行资格', LIMIT_ONLY: '仅支持限价委托', ORDER_RULES_UNVERIFIED: '委托规则待核实',

@@ -18,10 +18,6 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'simulations',
         name: 'simulations',
-        beforeEnter: to => {
-          if (to.query.source === 'paper') return { name: 'subing-decision', query: { mode: 'history' }, replace: true }
-          if (to.query.source !== undefined && to.query.source !== 'htdy-paper' && to.query.source !== 'option-paper') return { name: 'simulations', query: { ...to.query, source: undefined }, hash: to.hash, replace: true }
-        },
         component: () => import('@/pages/workstation/SimulationCenterPage.vue'),
         meta: { title: '模拟交易' },
       },
@@ -61,6 +57,13 @@ export const router = createRouter({
 })
 
 router.beforeEach(to => {
+  if (to.name === 'simulations') {
+    if (to.query.source === 'paper') return { name: 'subing-decision', query: { mode: 'history' }, replace: true }
+    if (to.query.source !== undefined && to.query.source !== 'overview' && to.query.source !== 'htdy-paper' && to.query.source !== 'option-paper') return { name: 'simulations', query: { ...to.query, source: undefined }, hash: to.hash, replace: true }
+  }
+  if (to.name === 'backtests' && !to.params.runId && to.query.view === 'htdy-portfolios') {
+    return { name: 'statistics-research', query: to.query, hash: to.hash, replace: true }
+  }
   if (to.name === 'market-chart' && !retiredTradeArchiveIdentity(to.query)) {
     const query = retiredMarketChartQuery(to.query)
     if (JSON.stringify(query) !== JSON.stringify(to.query)) return { name: to.name, query, hash: to.hash, replace: true }

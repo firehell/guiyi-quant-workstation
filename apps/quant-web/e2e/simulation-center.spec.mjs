@@ -8,11 +8,11 @@ test('simulation center reports absent cabinet configuration', async ({ page }) 
     accounts: [], readback: null, equity: [], fills: [], next_fill: null,
   } }))
   await page.goto('/simulations')
-  await expect(page.getByRole('heading', { name: '模拟交易中心' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'SimNow 历史对账' })).toBeVisible()
   await expect(page.getByText('尚未配置 SimNow 账户读回。')).toBeVisible()
   await expect(page.getByRole('navigation', { name: '模拟交易中心导航' }).getByRole('link')).toHaveCount(9)
   await expect(page.getByRole('region', { name: '账户来源与快照' })).toContainText('SimNow 柜台 · VeighNa CTP')
-  await expect(page.getByRole('navigation', { name: '模拟来源' }).getByRole('link')).toHaveText(['火天大有 Paper', '苏冰 Paper', '期权买方', 'SimNow'])
+  await expect(page.getByRole('navigation', { name: '模拟来源' }).getByRole('link')).toHaveText(['全部账户', '苏冰', '火天大有'])
 })
 
 test('account selection only renders that account and native read status', async ({ page }) => {
@@ -135,8 +135,8 @@ test('daily navigation keeps Paper sources separate and reviews the exact overni
   const reads = [], writes = []
   const day = '2026-11-30'
   const fill = { trading_day: day, contract: 'JM2701', fill_at: now, fill_id: 'jm:fill-1', price: '1100', fee: '1', action: 'OPEN' }
-  const portfolio = { run_id: 'paper-run', auto_order: false, trading_day: '2026-12-01', account: {},
-    products: [{ product: 'jm', enabled: true, accounts: [{ contract: 'JM2701', fills: [
+  const portfolio = { run_id: 'paper-run', auto_order: false, trading_day: '2026-12-01', worker_at: now, account: {},
+    products: [{ product: 'jm', enabled: true, accounts: [{ contract: 'JM2701', open_layers: [], summary: { open_quantity: 0 }, fills: [
       fill, { ...fill, fill_id: 'other-contract', contract: 'JM2705' },
       { ...fill, fill_id: 'invalid-date', trading_day: '2026-11-31' }, { ...fill, fill_id: null },
     ] }] }] }
@@ -150,10 +150,10 @@ test('daily navigation keeps Paper sources separate and reviews the exact overni
     if (pathname.endsWith('/subing-portfolio/status')) return route.fulfill({ json: { ...portfolio, status: 'RUNNING' } })
     if (pathname.endsWith('/subing-portfolio/history')) return route.fulfill({ json: { ...portfolio, status: 'HISTORICAL_RESULT' } })
     if (pathname.endsWith('/trade-journal/fills')) {
-      expect(Object.fromEntries(searchParams)).toEqual({ day, source: 'SUBING_PAPER', scope: portfolio.run_id })
+      expect(Object.fromEntries(searchParams)).toEqual({ day, source: 'SUBING_PAPER', scope: portfolio.run_id, native_id: fill.fill_id })
       return route.fulfill({ json: { status: 'AVAILABLE', scope: wrongScope ? 'another-run' : portfolio.run_id,
         scopes: [portfolio.run_id], items: [fill.fill_id, 'unrelated'].map(native_id => ({
-          native_id, occurred_at: now, contract: fill.contract, quantity: 1, price: fill.price, case_id: null,
+          native_id, occurred_at: now, trading_day: day, contract: fill.contract, direction: 'LONG', action: 'OPEN', quantity: 1, price: fill.price, case_id: null,
         })) } })
     }
     if (pathname.endsWith('/trade-journal')) return route.fulfill({ json: { plans: [], cases: [], summary: null, next_offset: null } })
@@ -163,24 +163,27 @@ test('daily navigation keeps Paper sources separate and reviews the exact overni
   await page.goto('/simulations?source=htdy-paper&account=FOUR644')
   const sources = page.getByRole('navigation', { name: '模拟来源' })
   const main = page.getByRole('navigation', { name: '工作站主导航' })
-  await expect(sources.locator('[aria-current=page]')).toHaveText(['火天大有 Paper'])
-  await sources.getByRole('link', { name: '苏冰 Paper' }).click()
+  await expect(sources.locator('[aria-current=page]')).toHaveText(['火天大有'])
+  await sources.getByRole('link', { name: '苏冰' }).click()
   await expect(page).toHaveURL(/\/research\/subing-decision$/)
-  await expect(sources.locator('[aria-current=page]')).toHaveText(['苏冰 Paper'])
-  await expect(main.locator('[aria-current=page]')).toHaveText(['模拟交易'])
+  await expect(sources.locator('[aria-current=page]')).toHaveText(['苏冰'])
+  await expect(main.locator('[aria-current=page]')).toHaveText(['交易'])
+  await expect(page.getByRole('region', { name: '苏冰最近成交' }).getByRole('link', { name: '逐笔复盘' })).toHaveCount(1)
+  await page.getByText('按品种查看决策、行情与交易记录').click()
   await page.getByRole('button', { name: '模型成交' }).click()
-  const review = page.getByRole('link', { name: '逐笔复盘' })
+  const review = page.locator('.records').getByRole('link', { name: '逐笔复盘' })
   await expect(review).toHaveCount(1)
   await page.getByRole('button', { name: '历史回放' }).click()
-  await expect(main.locator('[aria-current=page]')).toHaveText(['研究中心'])
+  await expect(main.locator('[aria-current=page]')).toHaveText(['研究'])
   await expect(page.getByText(/历史结果身份/)).toBeVisible()
-  await expect(review).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '逐笔复盘' })).toHaveCount(0)
   await page.getByRole('button', { name: '持续模型' }).click()
+  await page.getByText('按品种查看决策、行情与交易记录').click()
   await review.click()
   const create = page.getByRole('button', { name: '建案例并归案' })
   await expect(create).toHaveCount(1)
   await expect(page.getByText(/指定成交 jm:fill-1/)).toBeVisible()
-  await expect(main.locator('[aria-current=page]')).toHaveText(['交易复盘'])
+  await expect(main.locator('[aria-current=page]')).toHaveText(['复盘'])
   wrongScope = true
   await page.reload()
   await expect(page.getByText('成交来源与指定账户不一致，无法核对。')).toBeVisible()
@@ -272,6 +275,7 @@ test('shared pilot shows current retry and then its resolved history', async ({ 
 })
 
 test('HTDY Paper separates account, minute valuation, fills and settlement from the cabinet', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(now))
   const reads = []
   let missing = true, settled = true
   await page.route('**/api/v1/simulations**', route => {
@@ -308,11 +312,12 @@ test('HTDY Paper separates account, minute valuation, fills and settlement from 
     } })
   })
   await page.goto('/simulations?source=htdy-paper&view=positions')
+  await expect(page.getByRole('navigation', { name: '模拟交易中心导航' }).getByRole('link')).toHaveText(['账户概览', '持仓', '成交', '绩效'])
   await expect(page.getByRole('status').filter({ hasText: '暂不计算当前权益与收益' })).toBeVisible()
   await expect(page.getByText(/撮合切换日，不计入配对样本/)).toBeVisible()
   const positions = page.getByRole('region', { name: 'Paper 持仓' })
   await expect(positions).toContainText('OI2705')
-  const accounts = page.getByRole('navigation', { name: '本地 Paper 账户' })
+  const accounts = page.getByRole('navigation', { name: '模拟来源' })
   missing = false
   await page.getByRole('button', { name:'刷新', exact:true }).click()
   await expect(positions).toContainText('EB2701')
@@ -323,19 +328,24 @@ test('HTDY Paper separates account, minute valuation, fills and settlement from 
   const paperFills = page.getByRole('region', { name: 'Paper 成交' })
   await expect(paperFills).toContainText('¥ 25.00')
   await expect(paperFills).toContainText('¥ 4.00')
+  await expect(paperFills.getByRole('link', { name: '逐笔复盘' })).toHaveAttribute('href', /day=2026-11-30.*fillSource=HTDY_LOCAL_PAPER.*fillScope=fixture-run.*fillId=4$/)
+  await paperFills.getByText('账本 #4').click()
+  await expect(paperFills.getByText(/账本费用 ¥ 29.00（含独立滑点）/)).toBeVisible()
   await page.getByRole('button', { name: '更早成交' }).click()
   await expect(paperFills).toContainText('已计入成交价')
+  await expect(paperFills.getByRole('link', { name: '逐笔复盘' })).toHaveAttribute('href', /fillId=2$/)
   await expect(page.getByText('买入 · 开仓')).toBeVisible()
-  await expect(accounts.getByRole('link')).toHaveText(['四品种 6/4/4'])
+  await expect(accounts.getByRole('link')).toHaveText(['全部账户', '苏冰', '火天大有'])
+  await expect(page.getByText(/四品种 6\/4\/4 · FOUR644/)).toBeVisible()
   await page.getByRole('link', { name: '绩效', exact: true }).click()
   await page.reload()
   await expect(page.getByText('未计入', { exact: true })).toBeVisible()
   await expect(page.getByText('¥ 50.00', { exact: true })).toBeVisible()
   await expect(page.getByText('¥ -463.00', { exact: true })).toBeVisible()
-  settled = false
-  await accounts.getByText('四品种 6/4/4').click()
   await expect(page.getByRole('region', { name: '前向验证' })).toContainText('距第 5 天还差 5 天')
   await expect(page.getByRole('heading', { name: '每日差异' })).toHaveCount(0)
+  settled = false
+  await page.getByRole('link', { name: '账户概览', exact: true }).click()
   await expect(page.getByText('等待日盘', { exact: true })).toBeVisible()
   await expect(page.getByText('最近心跳', { exact: true })).toBeVisible()
   await page.getByRole("link", { name: "绩效", exact: true }).click()
@@ -345,10 +355,12 @@ test('HTDY Paper separates account, minute valuation, fills and settlement from 
   await page.reload()
   await expect(page.getByText('等待日盘', { exact: true })).toBeVisible()
   expect(reads.every(path => path.startsWith('/api/v1/simulations/htdy-paper/'))).toBe(true)
-  await page.getByRole('link', { name: 'SimNow', exact: true }).click()
+  await page.getByRole('link', { name: '全部账户', exact: true }).click()
+  await page.getByRole('link', { name: 'SimNow 历史对账', exact: true }).click()
   await expect(page.getByText('尚未配置 SimNow 账户读回。')).toBeVisible()
-  await expect(accounts).toHaveCount(0)
-  await page.getByRole('link', { name: '火天大有 Paper' }).click()
+  await expect(accounts.locator('[aria-current=page]')).toHaveCount(0)
+  await page.getByRole('link', { name: '火天大有', exact: true }).click()
+  await page.getByRole('link', { name: '绩效', exact: true }).click()
   await expect(page.getByText('尚无日结记录。')).toBeVisible()
   await expect(page.getByText('尚未配置 SimNow 账户读回。')).toHaveCount(0)
 })
@@ -484,6 +496,8 @@ test('option buyer uses an isolated read-only ledger and clears failed readback'
     } })
   })
   await page.goto('/simulations?source=option-paper')
+  await expect(page.getByRole('navigation', { name: '研究导航' }).locator('[aria-current=page]')).toHaveText('验证')
+  await expect(page).toHaveTitle('研究 · 验证 · 归一量化')
   await expect(page.getByText(/等待首个日结/)).toBeVisible()
   const table = page.getByRole('region', { name: '期权账户对照' })
   await expect(table.locator('tbody tr')).toHaveCount(8)
@@ -494,4 +508,245 @@ test('option buyer uses an isolated read-only ledger and clears failed readback'
   await expect(page.getByText(/期权前瞻账本未能核验/)).toBeVisible()
   await expect(table).toHaveCount(0)
   expect(cabinet).toBe(0)
+})
+
+function subingAccount() {
+  const trading_day = '2026-11-30'
+  const fill = { contract: 'JM2701', fill_id: 'jm:101', fill_at: now, trading_day, quantity: 1,
+    side: 'LONG', order_side: 'BUY', action: 'OPEN', price: '1209.5', fee: '3.1', decision_id: 'jm:99',
+    decision_at: '2026-11-27T21:02:00+08:00', reasons: ['ORIGINAL_ENTRY_FACTS_READY'] }
+  const position = { contract: 'JM2701', direction: 'LONG', quantity: 1, average: '1209.5', today: 1, yesterday: 0,
+    mark: '1210', floating: '30', valuation_at: now }
+  return {
+    run_id: 'subing-15', sequence: 10, status: 'RUNNING', worker_at: now, observed_at: now, auto_order: false, trading_day,
+    day_net: '26.9', products: [], account: {
+      equity: '1000026.9', margin: '9210', policy: { daily_loss_budget: '20000', margin_fraction: '0.7' },
+      pending_exit_contracts: [], valuation_unproven: [],
+    },
+    simulation: {
+      positions: [position], intents: [{ contract: 'JM2701', kind: 'CLOSE', side: 'LONG', at: now, cancel_requested: false }],
+      fills: [fill], risk_records: [{ at: now, reason: 'PORTFOLIO_MARGIN_LIMIT', contract: 'TA2701' }],
+      daily_equity: [], realized: '-3.1', floating: '30',
+    },
+  }
+}
+function fourAccount() {
+  return {
+    source: 'HTDY_LOCAL_PAPER', account: 'FOUR644', run_id: 'forward-644', activated: now, observed_at: now,
+    runtime: { status: 'RUNNING', heartbeat_at: now, ready: 4 }, capital: '200000',
+    trading_day: '2026-12-01', valuation: 'LEDGER', day_net: '-2.25', margin_cap: '0.40',
+    metrics: { equity: '199900', margin: '0', net: '-100', return_pct: '-0.05', floating: '0' },
+    positions: [], pending: 0, rejected: 2, margin_rejections: 1, fill_count: 1, settlements: [],
+    fills: [{ sequence: 39, trading_day: '2026-11-30', contract: 'OI2705', signed_quantity: -6, effect: 'close',
+      price: '8670', commission: '12', fee: '72', execution_cost: '60', execution_policy: 'htdy_independent_cost_v2',
+      fill_at: now, known_at: now, role: 'ROLL_CLOSE', signal: null }],
+  }
+}
+
+test('transaction overview reads both forward accounts independently without loading cabinet, options or comparison', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(now))
+  const reads = []
+  const subing = subingAccount()
+  const four = fourAccount()
+  let subingFailed = false
+  let release
+  const slow = new Promise(resolve => { release = resolve })
+  await page.route('**/api/v1/**', async route => {
+    const { pathname, search } = new URL(route.request().url())
+    expect(route.request().method()).toBe('GET')
+    reads.push(pathname + search)
+    if (pathname.endsWith('/subing-portfolio/status')) return subingFailed
+      ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: subing })
+    if (pathname.endsWith('/htdy-paper/FOUR644')) {
+      await slow
+      return route.fulfill({ json: four })
+    }
+    return route.abort()
+  })
+  await page.goto('/simulations?source=overview')
+  const a = page.getByRole('region', { name: '苏冰模拟账户' })
+  const b = page.getByRole('region', { name: '火天大有模拟账户' })
+  await expect(a).toContainText('¥ 1,000,026.90')
+  await expect(b).toContainText('正在读取账户')
+  release()
+  await expect(a).toContainText('¥ 26.90')
+  await expect(a).toContainText('¥ 9,210.00')
+  await expect(a).toContainText('保证金超限')
+  await expect(a).toContainText('JM2701')
+  await expect(a).toContainText('1 / 1')
+  await expect(b).toContainText('¥ 199,900.00')
+  await expect(b).toContainText('¥ -2.25')
+  await expect(b).toContainText('0 / 0')
+  await expect(b).toContainText('开仓保证金上限 40.00%')
+  await expect(b).toContainText('OI2705')
+  await expect(b).toContainText('最近心跳')
+  await expect(a.getByRole('link', { name: '苏冰账户详情' })).toHaveAttribute('href', '/research/subing-decision')
+  await expect(b.getByRole('link', { name: '火天大有账户详情' })).toHaveAttribute('href', '/simulations?source=htdy-paper&account=FOUR644')
+  await expect(page.getByRole('link', { name: '期权买方' })).toHaveCount(0)
+  const bounds = await Promise.all([a.boundingBox(), b.boundingBox()])
+  expect(bounds[0].y).toEqual(bounds[1].y)
+  expect(bounds[0].x + bounds[0].width).toBeLessThan(bounds[1].x)
+  expect(reads.sort()).toEqual(['/api/v1/simulations/htdy-paper/FOUR644', '/api/v1/subing-portfolio/status?simulation_days=20'])
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  expect(await page.locator('.ws-content').evaluate(el => el.scrollWidth)).toBe(390)
+  subingFailed = true
+  await a.getByRole('button', { name: '刷新苏冰' }).click()
+  await expect(a.getByRole('alert')).toContainText('读取或核验失败')
+  await expect(a).not.toContainText('1,000,026.90')
+  await expect(b).toContainText('¥ 199,900.00')
+  await b.getByRole('link', { name: '火天大有账户详情' }).click()
+  await expect(page.getByRole('heading', { name: '火天大有模拟账户' })).toBeVisible()
+  await expect(page.getByLabel('Paper 账户摘要')).toContainText('¥ -2.25')
+})
+
+test('overview flags stale heartbeats and unproven marks and refuses crossed account identities', async ({ page }) => {
+  const subing = subingAccount()
+  const four = fourAccount()
+  subing.status = 'STALE_OR_STOPPED'
+  subing.account.valuation_unproven = ['JM2701']
+  four.runtime.status = 'STALE'
+  four.valuation = 'MISSING'
+  await page.route('**/api/v1/subing-portfolio/status?*', route => route.fulfill({ json: subing }))
+  await page.route('**/api/v1/simulations/htdy-paper/FOUR644', route => route.fulfill({ json: four }))
+  await page.goto('/simulations?source=overview')
+  const a = page.getByRole('region', { name: '苏冰模拟账户' })
+  const b = page.getByRole('region', { name: '火天大有模拟账户' })
+  await expect(a).toContainText('已停止或状态过期')
+  await expect(b).toContainText('心跳已超时')
+  for (const card of [a, b]) {
+    await expect(card).toContainText('估值待核验')
+    await expect(card).toContainText('仅看最近快照')
+    await expect(card.locator('dd').first()).toHaveText('—')
+    await expect(card.locator('dd').nth(1)).toHaveText('—')
+    await expect(card.locator('dd').nth(2)).toHaveText('—')
+    await expect(card).not.toContainText('运行中')
+  }
+  subing.auto_order = true
+  four.account = 'A'
+  await a.getByRole('button').click()
+  await b.getByRole('button').click()
+  await expect(a.getByRole('alert')).toBeVisible()
+  await expect(b.getByRole('alert')).toBeVisible()
+  await expect(page.locator('.paper-card dd')).toHaveCount(0)
+  subing.auto_order = false
+  subing.run_id = null
+  subing.status = 'WAITING_EXECUTION_FACTS'
+  subing.account = {}
+  delete subing.simulation
+  await a.getByRole('button').click()
+  await expect(a).toContainText('等待当日执行事实')
+  await expect(a).toContainText('尚未建账')
+  await expect(a).not.toContainText('暂无成交')
+  await expect(a).not.toContainText('0 / 0')
+})
+
+test('shared Paper details keep the decision, risk, valuation and fill tied to the selected account', async ({ page }) => {
+  const row = subingAccount()
+  const fill = row.simulation.fills[0]
+  row.simulation.fills.push({ ...fill, fill_id: 'jm:102', trading_day: null }, { ...fill, fill_id: null },
+    { ...fill, fill_id: 'jm:103', trading_day: '2026-11-31' })
+  await page.route('**/api/v1/subing-portfolio/status**', route => {
+    if (route.request().url().endsWith('?simulation_days=20')) return route.fulfill({ json: row })
+    const { simulation, ...normal } = row
+    return route.fulfill({ json: { ...normal, account: { ...normal.account,
+      daily: { '2026-11-30': { day_start: '1000000', equity: normal.account.equity, margin: '9210', halted: false } } } } })
+  })
+  await page.goto('/research/subing-decision?view=positions')
+  const tabs = page.getByRole('navigation', { name: '模拟交易中心导航' })
+  await expect(tabs.getByRole('link')).toHaveText(['账户概览', '持仓', '成交', '绩效'])
+  await expect(page.getByLabel('苏冰持仓')).toContainText('JM2701')
+  await expect(page.getByLabel('苏冰持仓')).toContainText('1 / 0')
+  await expect(page.getByLabel('苏冰持仓')).toContainText('¥ 30.00')
+  await page.getByText('风控记录 · 最近 50 条').click()
+  await expect(page.getByText(/TA2701.*保证金超限/)).toBeVisible()
+  await tabs.getByRole('link', { name: '成交' }).click()
+  const table = page.getByLabel('苏冰成交')
+  await table.getByText('查看决策').first().click()
+  await expect(table.getByText('决策编号 jm:99').first()).toBeVisible()
+  await expect(table.getByText('原首仓事实齐全').first()).toBeVisible()
+  const link = table.getByRole('link', { name: '逐笔复盘' })
+  await expect(link).toHaveCount(1)
+  await expect(link).toHaveAttribute('href', /day=2026-11-30.*tab=cases.*caseMode=fills.*fillSource=SUBING_PAPER.*fillScope=subing-15.*fillId=jm(%3A|:)101$/)
+  row.account.valuation_unproven = ['JM2701']
+  await tabs.getByRole('link', { name: '绩效' }).click()
+  await expect(page.getByLabel('苏冰组合账目')).toContainText('估值待核验')
+  await expect(page.getByLabel('共享账户摘要')).not.toContainText('1,000,026.90')
+  row.status = 'SCOPE_HANDOFF_PENDING'
+  await tabs.getByRole('link', { name: '成交' }).click()
+  await expect(page.getByText(/范围交接未完成/)).toBeVisible()
+  await expect(link).toHaveCount(0)
+})
+
+test('FOUR644 overnight rollover review requires original run, positive sequence and valid trading day', async ({ page }) => {
+  const row = fourAccount()
+  const fill = row.fills[0]
+  row.fills.push({ ...fill, trading_day: '2026-11-31', sequence: 30 }, { ...fill, sequence: 0 },
+    { ...fill, sequence: -1 }, { ...fill, sequence: 1.5 }, { ...fill, sequence: 9007199254740992 },
+    { ...fill, sequence: 17, trading_day: null }, { ...fill, sequence: 11, contract: 'RB2701' })
+  let requested
+  await page.route('**/api/v1/**', route => {
+    const { pathname, searchParams } = new URL(route.request().url())
+    expect(route.request().method()).toBe('GET')
+    if (pathname.endsWith('/htdy-paper/FOUR644')) return route.fulfill({ json: row })
+    if (pathname.endsWith('/trade-journal/fills')) {
+      requested = Object.fromEntries(searchParams)
+      return route.fulfill({ json: { status: 'AVAILABLE', scope: row.run_id, scopes: [row.run_id], items: [{
+        trading_day: fill.trading_day, native_id: '39', occurred_at: fill.fill_at, contract: fill.contract, action: 'CLOSE',
+        direction: 'LONG', quantity: 6, fee: fill.fee, commission: fill.commission, execution_cost: fill.execution_cost, case_id: null,
+      }] } })
+    }
+    if (pathname.endsWith('/trade-journal')) return route.fulfill({ json: { plans: [], cases: [], summary: null, next_offset: null } })
+    if (pathname.endsWith('/library')) return route.fulfill({ json: { entries: [], tags: [] } })
+    return route.fulfill({ status: 503, json: {} })
+  })
+  await page.goto('/simulations?source=htdy-paper&account=FOUR644&view=fills')
+  const table = page.getByLabel('Paper 成交')
+  await table.getByText('账本 #39').click()
+  await expect(table.locator('details[open]').getByText('换月平仓')).toBeVisible()
+  const link = table.getByRole('link', { name: '逐笔复盘' })
+  await expect(link).toHaveCount(1)
+  await link.click()
+  await expect(page.getByText('指定成交 39')).toBeVisible()
+  await expect(page.getByText(/成交费用 72 元/)).toBeVisible()
+  expect(requested).toEqual({ day: fill.trading_day, source: 'HTDY_LOCAL_PAPER', scope: row.run_id, native_id: '39' })
+})
+
+test('an older fill page from another run cannot replace the selected FOUR644 ledger', async ({ page }) => {
+  const initial = fourAccount()
+  initial.next_before = 39
+  await page.route('**/api/v1/simulations/htdy-paper/FOUR644**', route => {
+    const before = new URL(route.request().url()).searchParams.get('before')
+    return route.fulfill({ json: before ? {
+      ...initial, run_id: 'another-run', fills: [{ ...initial.fills[0], sequence: 1 }], next_before: null,
+    } : initial })
+  })
+  await page.goto('/simulations?source=htdy-paper&account=FOUR644&view=fills')
+  const link = page.getByRole('link', { name: '逐笔复盘' })
+  await expect(link).toHaveAttribute('href', /fillScope=forward-644.*fillId=39$/)
+  await page.getByRole('button', { name: '更早成交' }).click()
+  await expect(page.getByRole('alert')).toContainText('账本无法读取或核验')
+  await expect(link).toHaveCount(0)
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(link).toHaveAttribute('href', /fillScope=forward-644.*fillId=39$/)
+})
+
+test('an open FOUR644 detail downgrades an expired heartbeat and recovers on a fresh read', async ({ page }) => {
+  await page.clock.install({ time: new Date(now) })
+  const account = fourAccount()
+  let count = 0
+  await page.route('**/api/v1/simulations/htdy-paper/FOUR644*', route => {
+    count++
+    return route.fulfill({ json: account })
+  })
+  await page.goto('/simulations?source=htdy-paper&account=FOUR644&view=positions')
+  await expect(page.getByText('当前空仓。')).toBeVisible()
+  await page.clock.fastForward(91000)
+  await expect(page.getByText('心跳已超时')).toBeVisible()
+  await expect(page.getByText('当前空仓。')).toHaveCount(0)
+  await expect(page.getByText('账本快照为空仓。')).toBeVisible()
+  expect(count).toBeGreaterThan(1)
+  account.runtime.heartbeat_at = new Date(Date.parse(now) + 91000).toISOString()
+  await page.clock.fastForward(11000)
+  await expect(page.getByText('当前空仓。')).toBeVisible()
 })

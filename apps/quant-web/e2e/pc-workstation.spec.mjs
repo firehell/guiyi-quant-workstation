@@ -132,6 +132,17 @@ test('Free, HTDY and Newow apply their specified colors on one price chart', asy
       volume: volume.data().map(point => point.color) }
   })
   await expect(chart.locator('[data-kline-count]')).toHaveAttribute('data-kline-count', '2')
+  const review = page.getByRole('link', { name: '品种复盘' })
+  await expect(review).toHaveAttribute('href', '/trade-journal?tab=pending&product=JM')
+  const more = page.getByRole('button', { name: '更多工具' })
+  const plan = page.getByRole('button', { name: '品种观察计划' })
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
+  await expect(plan).toBeHidden()
+  await more.click()
+  await expect(plan).toBeVisible()
+  await more.click()
+  await expect(plan).toBeHidden()
+  await expect(page.getByRole('link', { name: '新建回测' })).toHaveCount(0)
   const initial = await readColors()
   expect(initial).toMatchObject({
     up: '#f93c37', down: '#35c45f', priceLine: '#5e738d', volume: ['#a13131', '#2b8247'],
@@ -139,6 +150,7 @@ test('Free, HTDY and Newow apply their specified colors on one price chart', asy
   for (const name of ['火天大有', newowTab, '自由看盘']) {
     await page.getByRole('tab', { name, exact: true }).click()
     await expect(page.getByRole('tab', { name, exact: true })).toHaveAttribute('aria-selected', 'true')
+    if (name !== newowTab) await expect(page.getByRole('link', { name: '新建回测' })).toHaveCount(0)
     const expected = name === newowTab ? {
       ...initial, up: '#f74244', down: '#38c679', volume: ['#a73d48', '#2e855b'],
     } : initial
@@ -226,7 +238,7 @@ test('operations lists only SimNow activity and remembers the chart of the held 
   const fixture = await fixtures(page, { simnowActivity: true })
   await page.goto('/workstation')
   await expect(page.getByRole('heading', { name: '运行总览' })).toBeVisible()
-  await page.getByRole('link', { name: '账户概览', exact: true }).click()
+  await page.getByRole('link', { name: 'SimNow 对账', exact: true }).click()
   await page.getByRole('link', { name: '待处理动作', exact: true }).click()
   const account = page.getByRole('table', { name: '账户快照' })
   const activity = page.getByRole('table', { name: '账户活动' })
@@ -267,10 +279,10 @@ test('operations lists only SimNow activity and remembers the chart of the held 
   await expect(strip).not.toBeVisible()
   fixture.setStale()
   await page.getByRole('link', { name: '运行总览', exact: true }).click()
-  await page.getByRole('link', { name: '账户概览', exact: true }).click()
+  await page.getByRole('link', { name: 'SimNow 对账', exact: true }).click()
   await expect(account.getByRole('row', { name: /SimNow · fixture-simnow/ })).toContainText('读回已过期')
   await expect(page.getByText('SimNow · 最近快照 · 待核验')).toBeVisible()
-  await page.getByRole('link', { name: '我的看盘', exact: true }).click()
+  await page.getByRole('link', { name: '看盘', exact: true }).click()
   await expect(page).toHaveURL(/view=free.*contract=JM2601/)
 })
 
@@ -359,8 +371,9 @@ test('strategy and indicator changes preserve a panned chart, requests and Paper
   await expect(page).toHaveURL(/contract=RB2601/)
   await expect.poll(async () => (await reading(page)).points).toEqual([])
   await expect(page.getByRole('region', { name: '只读委托与成交' }).locator('li')).toHaveCount(0)
-  await page.getByRole('link', { name: '研究中心', exact: true }).click()
-  await expect(page.getByRole('link', { name: '牛哇历史实验 P3/P4' })).toHaveAttribute('href', /backtests.*view=archive/)
+  await page.getByRole('link', { name: '研究', exact: true }).click()
+  await page.getByRole('link', { name: '研究档案', exact: true }).click()
+  await expect(page.getByRole('link', { name: '牛哇历史实验' })).toHaveAttribute('href', /backtests.*view=archive/)
   await page.getByRole('link', { name: '苏冰历史回放' }).click()
   await expect(page.getByRole('button', { name: '历史回放' })).toHaveAttribute('aria-pressed', 'true')
 })

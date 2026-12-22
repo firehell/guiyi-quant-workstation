@@ -5,7 +5,7 @@ import request from '@/api/request'
 import DataSystemAssets from '@/components/workstation/DataSystemAssets.vue'
 import DataSystemCoverage from '@/components/workstation/DataSystemCoverage.vue'
 import DataSystemMaintenance from '@/components/workstation/DataSystemMaintenance.vue'
-import { readWorkstationHealth } from '@/api/runtime'
+import { useShellHealth } from '@/composables/useShellHealth'
 import { readStrategies } from '@/api/strategyCenter'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
 import { isAppService, listedService, tableService } from '@/utils/operationsProgress'
@@ -14,7 +14,7 @@ import { marketCenterVersion } from '@/utils/workstationRoutes'
 import { workstationUiVersion } from '@/utils/workstationNavigation'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 
-const { value: health, state: healthState, refresh: refreshHealth } = useWorkstationRead(readWorkstationHealth)
+const { value: health, state: healthState, refresh: refreshHealth } = useShellHealth()
 const { value: api, state: apiState, refresh: refreshApi } = useWorkstationRead(signal =>
   request.get<unknown, { version: string; status: string; preview?: boolean; checkout_commit?: string }>('/api/health', { signal }))
 const { value: strategies, state: strategyState, refresh: refreshStrategies } = useWorkstationRead(readStrategies)

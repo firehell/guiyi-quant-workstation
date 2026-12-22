@@ -22,6 +22,10 @@ async function loadPage() {
     return moduleUrl(code)
   }
   const portfolio = compile('components/subing/SubingPortfolioWorkbench.vue', {
+    './SubingAccountRecords.vue': stub,
+    '@/api/subingPortfolio': new URL('../src/api/subingPortfolio.ts', import.meta.url).href,
+    '@/pages/workstation/paperSnapshot': new URL('../src/pages/workstation/paperSnapshot.ts', import.meta.url).href,
+    '@/utils/marketDisplay': new URL('../src/utils/marketDisplay.ts', import.meta.url).href,
     './SubingReplayChart.vue': stub,
     './SubingTradeComparison.vue': compile('components/subing/SubingTradeComparison.vue', {
       './labels': new URL('../src/components/subing/labels.ts', import.meta.url).href,
@@ -31,6 +35,7 @@ async function loadPage() {
     '@/utils/journalRoutes': new URL('../src/utils/journalRoutes.ts', import.meta.url).href,
   })
   return (await import(compile('pages/research/SubingDecisionPage.vue', {
+    '../workstation/paperSnapshot': new URL('../src/pages/workstation/paperSnapshot.ts', import.meta.url).href,
     '@/components/subing/SubingPortfolioWorkbench.vue': portfolio,
     '../workstation/SimulationSources.vue': stub,
     'vue-router': moduleUrl(`import { reactive } from '${vue}';
@@ -40,6 +45,11 @@ async function loadPage() {
   }))).default
 }
 async function flush() { await new Promise(resolve => setImmediate(resolve)); await nextTick() }
+async function pageApp() {
+  const app = createRenderer(nodeOperations()).createApp(await loadPage())
+  app.component('RouterLink', defineComponent({ setup: (_, { slots }) => () => h('a', slots.default?.()) }))
+  return app
+}
 function textOf(node: TestNode): string { return node.type === '#comment' ? '' : node.text + node.children.map(textOf).join(' ') }
 function click(root: TestNode, title: string) {
   const button = findNode(root, node => node.type === 'button' && textOf(node) === title)
@@ -51,9 +61,9 @@ test('mount and switching use only shared APIs, show 15 active products and pres
   const calls: string[] = [], original = globalThis.fetch
   globalThis.fetch = async input => {
     const url = String(input); calls.push(url)
-    return new Response(JSON.stringify({status:url.endsWith('history')?'NOT_REGISTERED':'NOT_STARTED', products:[],account:{},auto_order:false}))
+    return new Response(JSON.stringify({status:url.endsWith('history')?'NOT_REGISTERED':'NOT_STARTED', run_id:null,products:[],account:{},auto_order:false}))
   }
-  const app = createRenderer(nodeOperations()).createApp(await loadPage()), root = element('root')
+  const app = await pageApp(), root = element('root')
   try {
     app.mount(root); await flush()
     assert.deepEqual(calls, ['/api/v1/subing-portfolio/status'])
@@ -96,7 +106,7 @@ test('shared equity, physical positions and historical cursor retain returned fa
       ...(history?{index:0,length:2,window:['2026-10-01','2026-11-01']}:{}),
     }))
   }
-  const app = createRenderer(nodeOperations()).createApp(await loadPage()), root = element('root')
+  const app = await pageApp(), root = element('root')
   try {
     app.mount(root); await flush()
     assert.ok(textOf(root).includes('98,765')); assert.ok(textOf(root).includes('15,000'))

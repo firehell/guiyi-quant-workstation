@@ -29,7 +29,7 @@ import { recordingStateLabel } from '@/utils/newowRecording'
 import { useNewowHistoricalChart, useHistoricalStatus } from '@/composables/useNewowHistoricalChart'
 import { useWorkstationChartPanes } from '@/composables/useWorkstationChartPanes'
 import { useNewowBacktestFills } from '@/composables/useNewowBacktestFills'
-import { isRegisteredNewowBacktest, type NewowFillSelection } from '@/utils/newowBacktestFills'
+import { isRegisteredNewowBacktest, newowBacktestStrategyId, type NewowFillSelection } from '@/utils/newowBacktestFills'
 import type { KlineBarWindow } from '@/types/market'
 import MarketKlineStage from '@/components/market/detail/MarketKlineStage.vue'
 import DetailPricePreview from '@/components/market/detail/DetailPricePreview.vue'
@@ -313,6 +313,13 @@ const fillSelection = computed<NewowFillSelection | null>(() => {
     && !candidatePreview.enabled && !minuteView.value && !pureNewow.value && !id.newowTest && id.frequency !== '1m'
     && !route.query.ref_trade && fillViewport.value && chartBars.value.length
     ? { product: id.symbol, strategy: savedStrategy.value, frequency: id.frequency } : null
+})
+const chartBacktest = computed(() => {
+  const id = explicitIdentity.value
+  if (!id || id.seriesKind !== 'actual_dominant' || historyMode.value || id.newowTest || candidatePreview.enabled || route.query.ref_trade) return
+  const selection: NewowFillSelection = { product: id.symbol, frequency: id.frequency, strategy: savedStrategy.value }
+  if (id.view !== 'newow' || !newowAfterMarketOnly.value || !isRegisteredNewowBacktest(selection)) return
+  return { name: 'backtests', query: { view: 'new', ...selection, strategy: newowBacktestStrategyId(selection.strategy) } }
 })
 const chartFills = useNewowBacktestFills(
   () => fillSelection.value, () => chartBars.value, () => fillViewport.value,
@@ -782,11 +789,6 @@ onUnmounted(() => chartSession.dispose())
         :dual="savedStrategy === 'dual_fusion'" :oscillation="savedStrategy === 'oscillation' || savedStrategy === 'dual_fusion'"
         :track-controls="!!displayChart"
         @close="settingsOpen = false" @reset="resetNewowSettings" />
-      <NewowDetailDialog v-if="settingsOpen && flexibleView && chartStudyContext" :open="settingsOpen" :identity-key="identityKey" title="图表设置" wide @close="settingsOpen = false">
-        <p class="dialog-context">{{ selectedProductName }} · {{ marketFrequencyLabel(routeResult.identity.frequency) }} · {{ flexibleView === 'free' ? '自由看盘' : '火天大有' }}</p>
-        <GenericChartSettings :profile="flexibleView" :settings="preferences[flexibleView]" :macd="chartStudyContext.talibMacd" @update="updateGenericSettings" @toggle-macd="chartStudyContext.toggleMacd()" />
-        <template #footer><div class="dialog-footer"><button type="button" @click="resetGenericSettings">恢复默认</button><button type="button" @click="settingsOpen = false">完成</button></div></template>
-      </NewowDetailDialog>
       <NewowDetailDialog v-if="sourceOpen && routeResult.identity.view !== 'free'" :open="sourceOpen" :identity-key="identityKey" title="行情来源" @close="sourceOpen = false">
         <dl class="source-facts">
           <dt>行情来源</dt><dd>{{ chartSourceLabel }}</dd>
@@ -814,6 +816,9 @@ onUnmounted(() => chartSession.dispose())
             <DetailChartToolbar :identity="routeResult.identity" :disabled="quad" :frequencies="isNewowView ? newowOpenFrequencies : undefined" :show-reference-prices="false"
               @select="selectIdentity({ ...routeResult.identity, frequency: $event, focusBarEnd: undefined })" />
           </template>
+          <template #actions="{ quad }">
+            <RouterLink v-if="!quad && chartBacktest" :to="chartBacktest">新建回测</RouterLink>
+          </template>
           <template #below-tools="{ quad }">
             <div v-if="!quad && routeResult.identity.view !== 'free'" class="chart-source-bar"><span class="source-dot" aria-hidden="true" /><strong>{{ chartSourceLabel }}</strong>
               <span v-if="lastChartBar">{{ lastChartBar.physicalContract }} · {{ formatBeijingInstant(lastChartBar.time) }}</span>
@@ -826,7 +831,7 @@ onUnmounted(() => chartSession.dispose())
             <WorkstationChartSettings v-if="routeResult.identity.view === 'newow' && newowAfterMarketOnly" v-model="workstationLayers" :strategy="savedStrategy" />
             <GenericChartSettings v-else-if="flexibleView && chartStudyContext" :profile="flexibleView" :settings="preferences[flexibleView]" :macd="chartStudyContext.talibMacd"
               @update="updateGenericSettings" @toggle-macd="chartStudyContext.toggleMacd()" />
-            <button v-if="flexibleView || newowAfterMarketOnly" type="button" class="settings-link" @click="settingsOpen = true">图表详细设置</button>
+            <button v-if="flexibleView && chartStudyContext" type="button" class="settings-link" @click="resetGenericSettings">恢复默认</button>
           </template>
         <section
           class="market-detail-page__workspace"
@@ -1028,7 +1033,6 @@ onUnmounted(() => chartSession.dispose())
             :identity="routeResult.identity" :historical="!!newowHistoricalAsOf" />
         </section>
         </MarketChartDesk>
-        <RouterLink v-if="explicitIdentity?.view === 'newow'" :to="{ name: 'backtests', query: { view: 'archive', product: explicitIdentity.symbol, strategy: explicitIdentity.strategy, frequency: explicitIdentity.frequency } }">牛哇历史实验 P3/P4</RouterLink>
       <section v-if="showAccountExecutions" class="execution-details" aria-label="只读委托与成交">
         <h2>只读委托与成交</h2>
         <p>苏冰模型成交。图点按原始时间与价格定位，坐标缺乏依据时保留记录。</p>
@@ -1063,8 +1067,7 @@ onUnmounted(() => chartSession.dispose())
 .source-facts dt, .dialog-context { color:var(--gy-text-muted); font-size:12px; }
 .source-facts dd { margin:0; overflow-wrap:anywhere; }
 .dialog-context { margin:0 0 12px; }
-.dialog-footer { display:flex; align-items:center; justify-content:space-between; width:100%; gap:12px; }
-.dialog-footer button, .settings-link { cursor:pointer; padding:5px 10px; border:1px solid var(--gy-border); border-radius:4px; background:var(--gy-bg-panel); color:inherit; }
+.settings-link { cursor:pointer; padding:5px 10px; border:1px solid var(--gy-border); border-radius:4px; background:var(--gy-bg-panel); color:inherit; }
 .dialog-footer button:last-child { background:var(--gy-accent); color:var(--gy-text-on-accent); }
 .chart-source-bar .repaint-label { color: var(--gy-status-warning); }
 .chart-context-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr)); gap:6px; padding:6px; background:var(--gy-bg-app); }

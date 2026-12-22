@@ -7,12 +7,12 @@ const periodQueries = new Map<string, JournalPeriodQuery>()
 
 <script setup lang="ts">
 import { traceLabel } from '@/utils/simulationAttribution'
-import { isJournalDay } from '@/utils/journalRoutes'
+import { fillActions, isCalendarSource, isJournalDay, journalAccounts } from '@/utils/journalRoutes'
 import { computed, nextTick, onMounted, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import {
   readCalendar, readCase, readEvidence, readJournal, readLibrary, readPlanRevisions, writeJournal,
-  type AssessmentKey, type Detail, type Direction, type EvidenceList, type FilterSource,
+  type ArchiveTarget, type AssessmentKey, type Detail, type Direction, type EvidenceList, type FilterSource,
   type Period, type Plan, type PlanFields, type Rating, type Source, type SummaryFields,
   type TimelineRow, type Workspace, type CalendarSource, type JournalCalendar, type JournalLibrary as JournalLibraryData,
 } from '@/api/tradeJournal'
@@ -21,10 +21,11 @@ import JournalObservations from './JournalObservations.vue'
 import JournalCaseReplay from './JournalCaseReplay.vue'
 import JournalLibrary from './JournalLibrary.vue'
 import JournalFillInbox from './JournalFillInbox.vue'
+import JournalPending from './JournalPending.vue'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 
 const sources: Record<FilterSource, string> = {
-  MANUAL: '人工记录', SIMNOW: 'SimNow 原生仿真', SUBING_PAPER: '苏冰共享 Paper',
+  MANUAL: '人工记录', ...journalAccounts,
   TQKQ_HISTORY: '快期 TQKQ 历史', NEWOW_REFERENCE: '牛哇参考交易', RQALPHA_BACKTEST: 'RQAlpha Plus 回测',
 }
 const evidenceSources = (Object.keys(sources) as FilterSource[]).filter((key): key is Source => key !== 'MANUAL' && key !== 'NEWOW_REFERENCE')
@@ -34,9 +35,7 @@ const sourceStatuses: Record<string, string> = {
   SCOPE_REQUIRED: '请选择来源身份后查询', CONTRACT_REQUIRED: '需要物理合约',
 }
 const actions: Record<string, string> = {
-  OPEN: '开仓', ADD: '加仓', REDUCE: '减仓', STOP: '止损', TAKE_PROFIT: '止盈', CLOSE: '平仓', NOTE: '备注',
-  CLOSETODAY: '平今', CLOSEYESTERDAY: '平昨', CLOSED: '已结束', ROLLOVER_INTERRUPTED: '换月中断',
-  DATA_CONFLICT: '数据冲突', BUY: '买入', SELL: '卖出', ENTER: '开仓', EXIT: '退出',
+  ...fillActions, NOTE: '备注', CLOSED: '已结束', ROLLOVER_INTERRUPTED: '换月中断', DATA_CONFLICT: '数据冲突',
 }
 const dimensions: [AssessmentKey, string][] = [
   ['market', '行情判断'], ['entry', '入场质量'], ['management', '持仓管理'], ['exit', '止盈止损'], ['execution', '执行与心理'],
@@ -61,20 +60,26 @@ const router = useRouter()
 const journalRoot = ref<HTMLElement>()
 const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)
 const caseId = computed(() => typeof route.params.caseId === 'string' ? route.params.caseId : undefined)
-const tabs = [
-  ['overview', '复盘总览'], ['plans', '交易计划'], ['cases', '交易案例'],
-  ['observations', '观察笔记'], ['reviews', '日周复盘'], ['library', '经验库'],
-] as const
-type Tab = typeof tabs[number][0]
+const tabs = [['pending', '待复盘'], ['cases', '交易案例'], ['reviews', '复盘总结']] as const
+type Tab = typeof tabs[number][0] | 'overview' | 'plans' | 'observations' | 'library'
 const tab = computed<Tab>(() => {
   if (caseId.value) return 'cases'
   if (route.query.observation) return 'observations'
-  const active = tabs.find(([key]) => route.query.tab === key)
-  return active?.[0] ?? 'overview'
+  const value = route.query.tab
+  if (value === 'overview' || value === 'plans' || value === 'observations' || value === 'library') return value
+  // Original dated calendar and SimNow account links do not have a tab parameter.
+  if (value === undefined && (route.query.day || route.query.source || route.query.scope)) return 'overview'
+  return tabs.find(([key]) => value === key)?.[0] ?? 'pending'
 })
+const mainTab = computed(() => ['overview', 'library', 'reviews'].includes(tab.value) ? 'reviews'
+  : tab.value === 'pending' ? 'pending' : 'cases')
 function selectTab(value: Tab) {
-  const { observation: _observation, ...query } = periodQuery(selectedDay.value)
-  void router.push({ name: 'trade-journal', query: { ...query, tab: value } })
+  if (value === 'pending') {
+    void router.push({ name: 'trade-journal' })
+    return
+  }
+  const { observation, caseMode, fillSource, fillScope, fillId, product, pendingSource, ...query } = periodQuery(selectedDay.value)
+  void router.push({ name: 'trade-journal', query: { ...query, tab: value, caseOffset: undefined } })
 }
 const detailTabs = [
   ['plan', '事前计划'], ['replay', '行情回放'], ['timeline', '执行时间线'],
@@ -95,7 +100,7 @@ const selectedDay = computed({
     if (day === '') return ''
     return isJournalDay(day) ? day : today
   },
-  set(day: string) { void router.push({ name: 'trade-journal', query: { ...periodQuery(day), caseOffset: undefined } }) },
+  set(day: string) { void router.push({ name: 'trade-journal', query: { ...periodQuery(day), caseOffset: undefined, fillId: undefined } }) },
 })
 const period = computed<Period>({
   get: () => route.query.period === 'month' ? 'month' : route.query.period === 'week' ? 'week' : 'day',
@@ -119,12 +124,20 @@ const anchor = computed(() => {
   return day.toISOString().slice(0, 10)
 })
 const version = ref('')
+const caseListMode = computed(() => route.query.caseMode === 'fills' ? 'fills' : 'cases')
+const fillBrowser = computed(() => tab.value === 'cases' && !caseId.value && caseListMode.value === 'fills')
+const focusedFill = computed(() => fillBrowser.value && route.query.fillId !== undefined)
+const backToList = computed(() => {
+  const query = periodQuery(selectedDay.value)
+  if (query.tab === 'pending' && !route.query.day) query.day = undefined
+  return { name: 'trade-journal', query }
+})
 const product = ref('')
 const tag = ref('')
 const filterDirection = ref<Direction | ''>('')
 const tagPreferences = shallowRef<JournalLibraryData['tags']>([])
-watch(tab, async (value, _, cleanup) => {
-  if (value !== 'cases') return
+watch([tab, fillBrowser], async ([value, browser], _, cleanup) => {
+  if (value !== 'cases' || browser) return
   const abort = new AbortController()
   cleanup(() => abort.abort())
   try {
@@ -143,7 +156,8 @@ const revisions = shallowRef<Plan[]>([])
 const revisionOwner = ref('')
 const revisionError = ref('')
 const filterSource = ref<FilterSource | ''>('')
-const calendarSource = computed<CalendarSource>(() => route.query.source === 'SIMNOW' ? 'SIMNOW' : 'SUBING_PAPER')
+const calendarSource = computed(() => route.query.source === undefined ? 'SUBING_PAPER'
+  : isCalendarSource(route.query.source) ? route.query.source : undefined)
 const calendarScope = computed(() => typeof route.query.scope === 'string' ? route.query.scope : '')
 const calendar = shallowRef<JournalCalendar>()
 const calendarError = ref('')
@@ -161,19 +175,16 @@ const calendarDates = computed(() => {
 })
 const accountDay = computed(() => calendar.value?.days[selectedDay.value])
 const accountCases = computed(() => calendar.value?.cases.filter(row => row.day === selectedDay.value) ?? [])
-const overviewCases = computed(() => calendar.value?.scope
-  ? workspace.value?.cases.filter(row => accountCases.value.some(item => item.id === row.id)) ?? []
-  : workspace.value?.cases ?? [])
+const overviewCases = computed(() => workspace.value?.cases ?? [])
 const pendingCases = computed(() => calendar.value?.scope
-  ? accountCases.value.filter(row => row.closed && !row.reviewed).length
-  : workspace.value?.next_offset === null ? overviewCases.value.filter(row => row.closed && !row.reviewed).length : null)
+  ? accountCases.value.filter(row => row.closed && !row.reviewed).length : null)
 function moveMonth(delta: number) {
   const date = new Date(month.value + 'T00:00:00Z')
   date.setUTCMonth(date.getUTCMonth() + delta)
   selectedDay.value = date.toISOString().slice(0, 10)
 }
 function selectAccount(source: CalendarSource, scope?: string) {
-  void router.push({ query: { ...periodQuery(selectedDay.value), source, scope } })
+  void router.push({ query: { ...periodQuery(selectedDay.value), source, scope, caseOffset: undefined } })
 }
 function pnl(value: string | null | undefined) {
   if (value == null) return '—'
@@ -187,11 +198,20 @@ watch([month, calendarSource, calendarScope, calendarRetry, tab], async (_, __, 
   const abort = new AbortController()
   cleanup(() => abort.abort())
   calendar.value = undefined
+  if (!calendarSource.value) {
+    calendarLoading.value = false
+    calendarError.value = '交易日历来源无效，请重新选择。'
+    return
+  }
   calendarLoading.value = true
   calendarError.value = ''
   try {
     const result = await readCalendar(month.value, calendarSource.value, calendarScope.value, abort.signal)
     if (abort.signal.aborted) return
+    if (calendarScope.value && result.scope !== calendarScope.value) {
+      calendarError.value = '交易日历账户与指定账户不一致。'
+      return
+    }
     calendar.value = result
     if (!route.query.day && result.latest_day && result.latest_day !== selectedDay.value) {
       void router.replace({ query: periodQuery(result.latest_day) })
@@ -207,13 +227,14 @@ const workspace = shallowRef<Workspace>()
 const detail = shallowRef<Detail>()
 const offset = computed(() => {
   const raw = route.query.caseOffset
-  if (tab.value !== 'cases' || typeof raw !== 'string' || !/^\d+$/.test(raw)) return 0
+  if (!['cases', 'overview'].includes(tab.value) || typeof raw !== 'string' || !/^\d+$/.test(raw)) return 0
   const value = Number(raw)
   return Number.isSafeInteger(value) && value % 50 === 0 ? value : 0
 })
 const loading = ref(false)
 const detailLoading = ref(false)
 const saving = ref(false)
+const pendingRevision = ref(0)
 const overviewError = ref('')
 const detailError = ref('')
 const formError = ref('')
@@ -224,7 +245,7 @@ let sourceRequest: AbortController | undefined
 
 const planEditor = ref<{ id: string; version: number; day: string; product: string; content: PlanFields; chartContext?: string }>()
 const sourceChart = ref('')
-const archiveEventId = ref('')
+const archiveTarget = shallowRef<ArchiveTarget>()
 const caseEditor = ref<{ id: string; day: string; title: string; contract: string; direction: Direction; plan: string; strategy: string }>()
 const summary = reactive<SummaryFields>({ environment: '', observations: '', missed: '', execution: '', next_action: '', case_ids: [] })
 const summaryVersion = ref(0)
@@ -238,9 +259,8 @@ const removal = ref<{ row: TimelineRow; reason: string }>()
 const correctedEvent = shallowRef<{ caseId: string; row: TimelineRow }>()
 const history = ref(false)
 const manualDialog = ref<HTMLDialogElement>()
-const caseListMode = computed(() => route.query.caseMode === 'fills' ? 'fills' : 'cases')
 function selectCaseListMode(value: 'cases' | 'fills') {
-  void router.push({ query: { ...route.query, caseMode: value === 'fills' ? value : undefined } })
+  void router.push({ query: { ...route.query, caseMode: value === 'fills' ? value : undefined, fillId: undefined } })
 }
 const evidenceSearch = reactive({ source: 'SIMNOW' as Source, scope: '', day: today, nativeId: '', manualId: '' })
 const evidence = shallowRef<EvidenceList>()
@@ -291,7 +311,8 @@ const comparisons = computed(() => detail.value?.timeline.filter(row => row.kind
 const manualCandidates = computed(() => timeline.value.filter(row => row.manual && row.kind !== 'NOTE' &&
   !row.removed_at && row.trading_day === evidenceSearch.day && !timeline.value.some(link => !link.removed_at && link.replaces_manual === row.id)))
 const isExecutionSource = computed(() => evidenceSearch.source !== 'RQALPHA_BACKTEST')
-const casePlans = computed(() => workspace.value?.plans.filter(plan => plan.trading_day === caseEditor.value?.day) ?? [])
+const casePlans = computed(() => workspace.value?.plans.filter(plan => plan.trading_day === caseEditor.value?.day &&
+  (!archiveTarget.value || !plan.product || archiveTarget.value.fill.contract.replace(/\d+$/, '') === plan.product)) ?? [])
 const caseNames = reactive<Record<string, string>>({})
 
 function message(error: unknown) {
@@ -324,22 +345,29 @@ function resetSummary(value?: Workspace['summary']) {
 
 async function loadWorkspace(preserve = false) {
   listRequest?.abort()
+  overviewError.value = ''
+  if (tab.value === 'pending' || (tab.value === 'overview' && !calendar.value?.scope)) {
+    workspace.value = undefined
+    loading.value = false
+    return
+  }
   if (!anchor.value) { workspace.value = undefined; loading.value = false; return }
   const controller = new AbortController()
   listRequest = controller
   loading.value = true
-  overviewError.value = ''
   try {
     const response = await readJournal({
       anchor: tab.value === 'overview' ? selectedDay.value : anchor.value,
       period: tab.value === 'overview' ? 'day' : period.value,
       product: tab.value === 'cases' ? String(route.query.caseProduct ?? '') || undefined : undefined,
       tag: tab.value === 'cases' ? String(route.query.caseTag ?? '') || undefined : undefined,
-      source: tab.value === 'cases' ? String(route.query.caseSource ?? '') || undefined : undefined,
+      source: tab.value === 'overview' ? calendarSource.value :
+        tab.value === 'cases' ? String(route.query.caseSource ?? '') || undefined : undefined,
+      scope: tab.value === 'overview' ? calendar.value?.scope ?? undefined : undefined,
       direction: tab.value === 'cases' ? String(route.query.caseDirection ?? '') || undefined : undefined,
       strategy: tab.value === 'cases' ? String(route.query.caseStrategy ?? '') || undefined : undefined,
       pnl: tab.value === 'cases' ? String(route.query.casePnl ?? '') || undefined : undefined,
-      include_amounts: tab.value === 'cases' || tab.value === 'overview' ? 'true' : undefined,
+      include_amounts: (tab.value === 'cases' && caseListMode.value === 'cases') || tab.value === 'overview' ? 'true' : undefined,
       offset: offset.value,
     }, controller.signal)
     if (controller.signal.aborted) return
@@ -377,6 +405,10 @@ async function loadDetail(preserve = false) {
   try {
     const response = await readCase(id, controller.signal)
     if (controller.signal.aborted) return
+    if (response.case.id !== id) {
+      detailError.value = '案例身份不一致，无法核对。'
+      return
+    }
     if (preserve && detail.value?.case.version !== response.case.version) {
       detailError.value = '案例已在其他窗口更新，请重新打开后再编辑。'
       return
@@ -385,7 +417,11 @@ async function loadDetail(preserve = false) {
     version.value = response.component_version
     if (!preserve) {
       resetCaseForm(response)
-      manual.day = evidenceSearch.day = response.case.trading_day
+      manual.day = response.case.trading_day
+      const execution = response.timeline.find(row => row.kind === 'FILL' && !row.removed_at)
+      evidenceSearch.source = execution?.source ?? 'SIMNOW'
+      evidenceSearch.scope = execution?.scope ?? ''
+      evidenceSearch.day = isJournalDay(route.query.day) ? route.query.day : response.case.trading_day
     }
   } catch (error) {
     if (!controller.signal.aborted) detailError.value = message(error)
@@ -394,7 +430,7 @@ async function loadDetail(preserve = false) {
   }
 }
 
-watch([selectedDay, period, tab, offset, () => route.query.caseProduct, () => route.query.caseTag,
+watch([selectedDay, period, tab, caseListMode, offset, () => calendar.value?.scope, () => route.query.caseProduct, () => route.query.caseTag,
   () => route.query.caseSource, () => route.query.caseDirection, () => route.query.caseStrategy, () => route.query.casePnl], () => {
   product.value = String(route.query.caseProduct ?? '')
   tag.value = String(route.query.caseTag ?? '')
@@ -443,19 +479,24 @@ async function commit(path: string, body: object) {
   operationKeys.set(command, key)
   const result = await writeJournal(path, body, key)
   operationKeys.delete(command)
+  // The user can return to the queue while a write is in flight.
+  if (tab.value === 'pending') pendingRevision.value++
   return result
 }
 
-async function save(work: () => Promise<void>, done: string) {
+async function save(work: () => Promise<void>, done: string, destinationCase?: string) {
+  const origin = route.fullPath
   if (saving.value) return
   saving.value = true
   formError.value = notification.value = ''
   correctedEvent.value = undefined
   try {
     await work()
-    notification.value = done
+    if (!formError.value && (route.fullPath === origin || (destinationCase && caseId.value === destinationCase))) {
+      notification.value = done
+    }
   } catch (error) {
-    formError.value = message(error)
+    if (route.fullPath === origin) formError.value = message(error)
   } finally {
     saving.value = false
   }
@@ -505,29 +546,45 @@ function savePlan() {
 
 function createCase(plan?: Plan) {
   planEditor.value = undefined
+  archiveTarget.value = undefined
   caseEditor.value = {
     id: crypto.randomUUID(), day: plan?.trading_day ?? selectedDay.value, title: '', contract: '', strategy: '',
     direction: plan?.content.direction === 'SHORT' ? 'SHORT' : 'LONG', plan: plan ? plan.id + ':' + plan.version : '',
   }
 }
 
-watch(() => route.query.archiveId, id => {
-  const { archiveContract, archiveDirection } = route.query
-  if (caseId.value || typeof id !== 'string' || typeof archiveContract !== 'string'
-    || (archiveDirection !== 'LONG' && archiveDirection !== 'SHORT')) return
+function beginArchive(target: ArchiveTarget) {
   createCase()
   if (!caseEditor.value) return
-  caseEditor.value.contract = archiveContract
-  caseEditor.value.direction = archiveDirection
-  archiveEventId.value = crypto.randomUUID()
-})
-function clearArchiveQuery() {
-  const { archiveSource, archiveScope, archiveId, archiveContract, archiveDirection, ...query } = route.query
-  return query
+  archiveTarget.value = target
+  const { contract, direction, trading_day } = target.fill
+  Object.assign(caseEditor.value, { day: trading_day, contract, direction, title: contract + (direction === 'LONG' ? ' 多头' : ' 空头') })
+  void nextTick(() => journalRoot.value?.querySelector<HTMLInputElement>('#case-title')?.select())
 }
 function cancelCreateCase() {
   caseEditor.value = undefined
-  if (route.query.archiveId) void router.replace({ query: clearArchiveQuery() })
+  archiveTarget.value = undefined
+}
+watch(() => route.fullPath, () => {
+  if (archiveTarget.value) cancelCreateCase()
+})
+
+async function archiveFill(id: string, target: ArchiveTarget) {
+  const { source, scope, fill } = target
+  const link = { source, scope, native_id: fill.native_id, trading_day: fill.trading_day }
+  const identity = JSON.stringify([id, link])
+  const linkId = evidenceEvents.get(identity) ?? crypto.randomUUID()
+  evidenceEvents.set(identity, linkId)
+  await commit('/cases/' + id + '/links/' + linkId, link)
+  evidenceEvents.delete(identity)
+}
+
+function linkExisting(target: ArchiveTarget, id: string) {
+  const origin = route.fullPath
+  void save(async () => {
+    await archiveFill(id, target)
+    if (origin === route.fullPath) await router.push({ name: 'trade-journal', params: { caseId: id }, query: route.query })
+  }, '成交已归入案例', id)
 }
 
 function saveCase() {
@@ -535,30 +592,27 @@ function saveCase() {
   if (!row) return
   const [plan, planVersion] = row.plan.split(':')
   const contract = row.contract.trim().toUpperCase()
+  const target = archiveTarget.value
+  const origin = route.fullPath
   void save(async () => {
     await commit('/cases/' + row.id + '/create', {
       trading_day: row.day, title: row.title, contract, product: contract.replace(/[0-9]+$/, ''),
       direction: row.direction, strategy: row.strategy.trim() || null, plan_id: plan || null, plan_version: planVersion ? Number(planVersion) : null,
     })
-    const { archiveSource, archiveScope, archiveId } = route.query
-    if (typeof archiveId === 'string' && typeof archiveScope === 'string' &&
-      (archiveSource === 'SIMNOW' || archiveSource === 'SUBING_PAPER')) {
+    if (target) {
       try {
-        await commit('/cases/' + row.id + '/links/' + archiveEventId.value, {
-          source: archiveSource, scope: archiveScope, native_id: archiveId, trading_day: row.day,
-        })
+        await archiveFill(row.id, target)
       } catch {
-        const query = clearArchiveQuery()
-        await router.push({ name: 'trade-journal', params: { caseId: row.id }, query })
-        caseEditor.value = undefined
-        formError.value = '案例已建立，成交关联未完成。可在成交记录中重试。'
+        if (origin === route.fullPath) await router.push({ name: 'trade-journal', params: { caseId: row.id }, query: route.query })
+        if (caseId.value === row.id || origin === route.fullPath) formError.value = '案例已建立，成交关联未完成。可在成交记录中重试。'
         return
       }
     }
-    caseEditor.value = undefined
+    if (origin !== route.fullPath) return
+    cancelCreateCase()
     await loadWorkspace(true)
-    await router.push({ name: 'trade-journal', params: { caseId: row.id }, query: clearArchiveQuery() })
-  }, '案例已建立')
+    if (origin === route.fullPath) await router.push({ name: 'trade-journal', params: { caseId: row.id }, query: route.query })
+  }, target ? '案例已建立，成交已归案' : '案例已建立', row.id)
 }
 
 function saveCaseReview() {
@@ -611,6 +665,7 @@ async function searchEvidence() {
   const query = currentSourceQuery.value
   evidenceLoading.value = true
   evidenceError.value = ''
+  sourceQueryIdentity.value = ''
   selectedEvidence.value = []
   try {
     const found = await readEvidence({
@@ -618,6 +673,11 @@ async function searchEvidence() {
       contract: detail.value?.case.contract, native_id: evidenceSearch.nativeId.trim() || undefined,
     }, controller.signal)
     if (controller.signal.aborted || query !== currentSourceQuery.value) return
+    if (found.status === 'AVAILABLE' && (!found.scope ||
+      (evidenceSearch.scope.trim() && found.scope !== evidenceSearch.scope.trim()))) {
+      evidenceError.value = '证据与指定账户不一致，无法关联。'
+      return
+    }
     evidence.value = found
     if (found.scope && !evidenceSearch.scope) evidenceSearch.scope = found.scope
     sourceQueryIdentity.value = currentSourceQuery.value
@@ -725,7 +785,7 @@ function replacement(row: TimelineRow) {
 
 const journalViewKey = computed(() => {
   const { day: _day, period: _period, tab: _tab, ...query } = route.query
-  return JSON.stringify([caseId.value ?? '', selectedDay.value, period.value, _tab ?? 'overview',
+  return JSON.stringify([caseId.value ?? '', selectedDay.value, period.value, _tab ?? tab.value,
     Object.entries(query).sort(([left], [right]) => left.localeCompare(right))])
 })
 let scrollObserver: ResizeObserver | undefined
@@ -775,7 +835,7 @@ onScopeDispose(() => {
   <main ref="journalRoot" class="journal">
     <header class="heading">
       <div>
-        <RouterLink v-if="caseId" class="back" :to="{ name: 'trade-journal', query: periodQuery(selectedDay) }">← 交易复盘</RouterLink>
+        <RouterLink v-if="caseId" class="back" :to="backToList">← 交易复盘</RouterLink>
         <h1>交易复盘</h1>
         <RouterLink v-if="sourceChart" class="back" :to="sourceChart">返回原看盘视窗</RouterLink>
         <div v-if="detail" class="case-meta">
@@ -789,9 +849,19 @@ onScopeDispose(() => {
       <small v-if="version" class="version">v{{ version }}</small>
     </header>
 
-    <nav class="main-tabs" aria-label="交易复盘栏目">
-      <button v-for="[key, label] in tabs" :key="key" type="button" :aria-pressed="tab === key" @click="selectTab(key)">{{ label }}</button>
-    </nav>
+    <div class="workspace-links">
+      <nav class="main-tabs" aria-label="交易复盘栏目">
+        <button v-for="[key, label] in tabs" :key="key" type="button" :aria-pressed="mainTab === key" @click="selectTab(key)">{{ label }}</button>
+      </nav>
+      <div v-if="mainTab === 'reviews'" class="buttons">
+        <button type="button" :aria-pressed="tab === 'overview'" @click="selectTab('overview')">交易日历</button>
+        <button type="button" :aria-pressed="tab === 'library'" @click="selectTab('library')">经验库</button>
+      </div>
+      <div v-else class="buttons">
+        <button type="button" :aria-pressed="tab === 'plans'" @click="selectTab('plans')">交易计划</button>
+        <button type="button" :aria-pressed="tab === 'observations'" @click="selectTab('observations')">观察笔记</button>
+      </div>
+    </div>
 
     <div v-if="notification" class="buttons">
       <p class="notice" role="status">{{ notification }}</p>
@@ -799,18 +869,19 @@ onScopeDispose(() => {
     </div>
     <p v-if="formError" class="error" role="alert">{{ formError }}</p>
 
-    <template v-if="!caseId">
-      <section v-if="tab !== 'library'" class="toolbar" aria-label="复盘周期">
-        <div v-if="tab !== 'overview'" class="segments">
+    <JournalPending v-if="tab === 'pending'" :key="pendingRevision" @version="version = $event" />
+    <template v-else-if="!caseId">
+      <section v-if="tab !== 'library' && !focusedFill" class="toolbar" aria-label="复盘周期">
+        <div v-if="tab !== 'overview' && !fillBrowser" class="segments">
           <button type="button" :aria-pressed="period === 'day'" @click="period = 'day'">交易日</button>
           <button type="button" :aria-pressed="period === 'week'" @click="period = 'week'">交易周</button>
           <button type="button" :aria-pressed="period === 'month'" @click="period = 'month'">交易月</button>
         </div>
         <label class="inline">选择日期<input v-model="selectedDay" type="date"></label>
-        <span v-if="period === 'week' && anchor" class="quiet">周起始 {{ anchor }}</span>
-        <div v-if="tab === 'plans' || tab === 'cases'" class="toolbar-actions">
+        <span v-if="period === 'week' && anchor && !fillBrowser" class="quiet">周起始 {{ anchor }}</span>
+        <div v-if="tab === 'plans' || (tab === 'cases' && !fillBrowser)" class="toolbar-actions">
           <button v-if="tab === 'plans'" type="button" :disabled="!selectedDay || saving" @click="editPlan()">新建计划</button>
-          <button v-if="tab === 'cases'" type="button" class="primary" :disabled="!selectedDay || saving" @click="createCase()">新建案例</button>
+          <button v-if="tab === 'cases' && caseListMode === 'cases'" type="button" class="primary" :disabled="!selectedDay || saving" @click="createCase()">新建案例</button>
         </div>
       </section>
 
@@ -819,14 +890,15 @@ onScopeDispose(() => {
 
       <template v-if="tab === 'overview'">
         <div class="section-heading overview-heading">
-          <h2>复盘总览</h2>
+          <h2>账户日历</h2>
           <div class="buttons">
             <label class="inline">成交来源
               <select :value="calendarSource" @change="selectAccount(($event.target as HTMLSelectElement).value as CalendarSource)">
-                <option value="SUBING_PAPER">苏冰共享 Paper</option><option value="SIMNOW">SimNow</option>
+                <option v-if="!calendarSource" disabled value="">请选择来源</option>
+                <option v-for="(label, key) in journalAccounts" :key="key" :value="key">{{ label }}</option>
               </select>
             </label>
-            <label v-if="calendar?.scopes.length" class="inline">账户
+            <label v-if="calendarSource && calendar?.scopes.length" class="inline">账户
               <select :value="calendar.scope ?? ''" @change="selectAccount(calendarSource, ($event.target as HTMLSelectElement).value || undefined)">
                 <option v-if="!calendar.scope" value="">选择账户</option>
                 <option v-for="scope in calendar.scopes" :key="scope" :value="scope">{{ scope }}</option>
@@ -838,7 +910,7 @@ onScopeDispose(() => {
         <p v-if="calendarError" class="error" role="alert">{{ calendarError }} <button type="button" @click="calendarRetry++">重试</button></p>
         <p v-else-if="calendarLoading" class="quiet" role="status">正在读取账户交易日历…</p>
         <div class="summary-strip panel">
-          <div><span>当日已实现净盈亏</span><strong :class="pnlColor(accountDay?.net)">{{ pnl(accountDay?.net) }} <small>元</small></strong><small>{{ accountDay?.net != null ? '按已归集成交计算，已扣手续费' : '盈亏证据未提供' }}</small></div>
+          <div><span>当日已实现净盈亏</span><strong :class="pnlColor(accountDay?.net)">{{ pnl(accountDay?.net) }} <small>元</small></strong><small>{{ accountDay?.net == null ? '盈亏证据未提供' : calendarSource === 'HTDY_LOCAL_PAPER' ? '已扣手续费及独立滑点' : '按已归集成交计算，已扣手续费' }}</small></div>
           <div><span>成交笔数</span><strong>{{ accountDay?.fills ?? '—' }}</strong><small>含尚未归案的原生成交</small></div>
           <div><span>交易案例</span><strong>{{ calendar?.scope ? accountCases.length : workspace?.next_offset === null ? overviewCases.length : '—' }}</strong><small>{{ calendar?.scope ? '所选账户' : '全部日志案例' }}</small></div>
           <div><span>待复盘案例</span><strong class="pending">{{ pendingCases ?? '—' }}</strong><small>已结案且五维评价未完成</small></div>
@@ -864,13 +936,18 @@ onScopeDispose(() => {
           <div>
             <section class="panel">
               <div class="section-heading"><h2>当日案例</h2><small>{{ selectedDay }}</small></div>
-              <p v-if="!overviewCases.length" class="quiet">{{ loading ? '正在读取案例…' : '暂无归档案例。' }}</p>
+              <p v-if="loading || calendarLoading" class="quiet">正在读取案例…</p>
+              <p v-else-if="!calendar?.scope || overviewError" class="quiet">所选账户的案例待核验。</p>
+              <p v-else-if="!overviewCases.length" class="quiet">暂无归档案例。</p>
               <article v-for="row in overviewCases" :key="row.id" class="plan-row">
                 <RouterLink :to="{ name: 'trade-journal', params: { caseId: row.id }, query: periodQuery(selectedDay) }">{{ row.title }}</RouterLink>
                 <p v-if="row.net != null" :class="pnlColor(row.net)">{{ pnl(row.net) }} 元 · 关联成交净额</p>
                 <p class="quiet">{{ row.contract }} · {{ row.direction === 'LONG' ? '多' : '空' }} · {{ row.reviewed ? '已复盘' : row.closed ? '待复盘' : '进行中' }}</p>
               </article>
-              <button v-if="workspace?.next_offset != null" type="button" @click="selectTab('cases')">查看案例列表</button>
+              <div v-if="offset || workspace?.next_offset != null" class="buttons">
+                <button type="button" :disabled="!offset || loading" @click="pageBy(-50)">上一页</button>
+                <button type="button" :disabled="workspace?.next_offset == null || loading" @click="pageBy(50)">下一页</button>
+              </div>
             </section>
             <section class="panel">
               <h2>盘后待办</h2>
@@ -905,19 +982,20 @@ onScopeDispose(() => {
 
       <form v-if="caseEditor && (tab === 'cases' || tab === 'plans')" class="panel editor" @submit.prevent="saveCase">
         <h2>新建交易案例</h2>
+        <p v-if="archiveTarget" class="quiet">将归入 {{ sources[archiveTarget.source] }} · {{ archiveTarget.scope }} · 成交 {{ archiveTarget.fill.native_id }}</p>
         <div class="grid compact">
-          <label>案例标题<input v-model="caseEditor.title" maxlength="160" required></label>
+          <label>案例标题<input id="case-title" v-model="caseEditor.title" maxlength="160" required></label>
           <label>策略<input v-model="caseEditor.strategy" maxlength="40" placeholder="可选"></label>
-          <label>交易日<input v-model="caseEditor.day" type="date" required></label>
-          <label>物理合约<input v-model="caseEditor.contract" required pattern="[a-zA-Z]{1,3}[0-9]{1,2}(0[1-9]|1[0-2])" placeholder="如 RB2701"></label>
-          <label>持仓方向<select v-model="caseEditor.direction"><option value="LONG">多头</option><option value="SHORT">空头</option></select></label>
+          <label>交易日<input v-model="caseEditor.day" type="date" required :disabled="!!archiveTarget"></label>
+          <label>物理合约<input v-model="caseEditor.contract" required pattern="[a-zA-Z]{1,3}[0-9]{1,2}(0[1-9]|1[0-2])" placeholder="如 RB2701" :disabled="!!archiveTarget"></label>
+          <label>持仓方向<select v-model="caseEditor.direction" :disabled="!!archiveTarget"><option value="LONG">多头</option><option value="SHORT">空头</option></select></label>
           <label>关联计划<select v-model="caseEditor.plan"><option value="">计划外交易</option><option v-for="plan in casePlans" :key="plan.id" :value="plan.id + ':' + plan.version">{{ plan.content.title }} · 第 {{ plan.version }} 版</option></select></label>
         </div>
-        <div class="buttons"><button type="submit" class="primary" :disabled="saving">建立案例</button><button type="button" @click="cancelCreateCase">取消</button></div>
+        <div class="buttons"><button type="submit" class="primary" :disabled="saving">{{ archiveTarget ? '确认建立案例并归案' : '建立案例' }}</button><button type="button" :disabled="saving" @click="cancelCreateCase">取消</button></div>
       </form>
 
-      <div v-if="workspace">
-        <section v-if="tab === 'plans'" class="panel">
+      <div>
+        <section v-if="workspace && tab === 'plans'" class="panel">
           <h2>交易计划</h2>
           <p v-if="!workspace.plans.length" class="quiet">该周期还没有交易计划。</p>
           <article v-for="plan in workspace.plans" :key="plan.id" class="plan-row">
@@ -938,15 +1016,13 @@ onScopeDispose(() => {
           </article>
         </section>
         <section v-if="tab === 'cases'" class="panel">
-          <h2>交易案例</h2>
-          <div class="buttons case-modes">
+          <div v-if="!focusedFill" class="buttons case-modes">
             <button type="button" :aria-pressed="caseListMode === 'cases'" @click="selectCaseListMode('cases')">已归档案例</button>
             <button type="button" :aria-pressed="caseListMode === 'fills'" @click="selectCaseListMode('fills')">成交归集</button>
           </div>
-          <template v-if="caseListMode === 'fills'">
-            <JournalFillInbox :day="selectedDay" />
-          </template>
-          <template v-else>
+          <JournalFillInbox v-if="caseListMode === 'fills'" :day="selectedDay" :busy="saving || !!archiveTarget"
+            @create="beginArchive" @link="linkExisting" />
+          <template v-else-if="workspace">
           <form class="filter" @submit.prevent="filters">
             <label>品种<input v-model="product" placeholder="全部" pattern="[a-zA-Z]{1,3}"></label>
             <label>来源<select v-model="filterSource"><option value="">全部</option><option v-for="(label, key) in sources" :key="key" :value="key">{{ label }}</option></select></label>
@@ -963,7 +1039,10 @@ onScopeDispose(() => {
             <tbody><tr v-for="row in workspace.cases" :key="row.id">
               <td><RouterLink :to="{ name: 'trade-journal', params: { caseId: row.id }, query: periodQuery(selectedDay) }">{{ row.title }}</RouterLink><small>{{ row.trading_day }}{{ row.strategy ? ' · ' + row.strategy : '' }}</small></td>
               <td>{{ row.contract }} {{ row.direction === 'LONG' ? '多' : '空' }}</td>
-              <td>{{ row.reviewed ? '已复盘' : row.closed ? '待复盘' : '进行中' }}</td>
+              <td>
+                <RouterLink v-if="row.closed && !row.reviewed" :to="{ name: 'trade-journal', params: { caseId: row.id }, query: { ...periodQuery(selectedDay), caseView: 'review' } }">已结案待评价</RouterLink>
+                <template v-else>{{ row.reviewed ? '已复盘' : '进行中' }}</template>
+              </td>
               <td :class="pnlColor(row.net)">{{ pnl(row.net) }}</td>
               <td>{{ row.tags.map(tagLabel).join('、') || '—' }}</td>
             </tr></tbody>
@@ -1008,7 +1087,7 @@ onScopeDispose(() => {
         <div :class="{ overview: detailTab === 'replay', 'calendar-layout': detailTab === 'replay' }">
           <section v-if="detailTab === 'replay'" class="panel">
             <div class="section-heading"><h2>行情回放</h2></div>
-            <JournalCaseReplay :detail="detail" :at="replayAt" :events="replayTimeline" />
+            <JournalCaseReplay :contract="detail.case.contract" :plan="detail.plan" :at="replayAt" :events="replayTimeline" />
             <div class="segments">
               <button type="button" :disabled="!entryEvent" :aria-pressed="replayMode === 'entry'" @click="replayMode = 'entry'">开仓时</button>
               <button type="button" :disabled="!lastOperation" :aria-pressed="replayMode === 'latest'" @click="replayMode = 'latest'">{{ lastOperation && positionAfter.get(lastOperation.id) === 0 ? '平仓时' : '最近操作' }}</button>
@@ -1046,7 +1125,9 @@ onScopeDispose(() => {
                 <RouterLink v-if="row.source === 'SIMNOW' && row.scope && row.evidence && !scopedReplay"
                   :to="{ name: 'simulation-evidence', query: { source: 'simnow', account: row.scope, fill: row.native_id } }">核对该笔柜台成交</RouterLink>
                 <p v-if="row.evidence" class="quiet">{{ row.scope }} · {{ row.native_id }}</p>
-                <p v-if="row.evidence">成交价 {{ row.evidence.price ?? '未提供' }} · {{ row.evidence.quantity ?? '—' }} 手 · 手续费 {{ row.evidence.fee ?? '未提供' }}<template v-if="!scopedReplay && row.evidence.gross_realized != null"> · 毛实现盈亏 {{ row.evidence.gross_realized }}</template></p>
+                <p v-if="row.evidence?.decision_id">决策 {{ row.evidence.decision_id }}</p>
+                <p v-if="row.evidence?.signal">信号 {{ row.evidence.signal }} {{ row.evidence.role }}</p>
+                <p v-if="row.evidence">成交价 {{ row.evidence.price ?? '未提供' }} · {{ row.evidence.quantity ?? '—' }} 手 · {{ row.source === 'HTDY_LOCAL_PAPER' ? '成交费用（含独立滑点）' : '手续费' }} {{ row.evidence.fee ?? '未提供' }}<template v-if="!scopedReplay && row.evidence.gross_realized != null"> · 毛实现盈亏 {{ row.evidence.gross_realized }}</template></p>
                 <p v-else-if="row.evidence_status" class="quiet">{{ sourceStatuses[row.evidence_status] ?? row.evidence_status }} · {{ row.native_id }}</p>
                 <p v-if="row.removed_at" class="quiet">已撤销 {{ formatBeijingInstant(row.removed_at) }} · {{ row.removal_reason }}</p>
                 <button v-else-if="detailTab === 'timeline' && !replacement(row)" class="quiet-button" type="button" @click="removal = { row, reason: '' }">撤销记录</button>
@@ -1059,12 +1140,12 @@ onScopeDispose(() => {
           <div class="section-heading"><h2>成交记录</h2><button type="button" @click="manualDialog?.showModal()">添加人工记录</button></div>
           <p v-if="!activeOperations.length" class="quiet">暂无成交或人工操作。</p>
           <div v-else class="table-scroll"><table>
-            <thead><tr><th>发生时间</th><th>来源</th><th>操作</th><th>手数</th><th>价格</th><th>手续费（元）</th><th>案例内持仓（手）</th></tr></thead>
+            <thead><tr><th>发生时间</th><th>来源</th><th>操作</th><th>手数</th><th>价格</th><th>成交费用（元）</th><th>案例内持仓（手）</th></tr></thead>
             <tbody><tr v-for="row in activeOperations" :key="row.id">
               <td>{{ formatBeijingInstant(row.occurred_at) }}</td><td>{{ row.source ? sources[row.source] : sources.MANUAL }}</td>
               <td>{{ actions[row.evidence?.action ?? row.kind] ?? row.evidence?.action ?? row.kind }}</td>
               <td>{{ row.evidence?.quantity ?? row.manual?.quantity ?? '—' }}</td><td>{{ row.evidence?.price ?? row.manual?.price ?? '—' }}</td>
-              <td>{{ row.evidence?.fee ?? row.manual?.fee ?? '未提供' }}</td>
+              <td>{{ row.evidence?.fee ?? row.manual?.fee ?? '未提供' }}<small v-if="row.source === 'HTDY_LOCAL_PAPER'">含独立滑点</small></td>
               <td>{{ positionAfter.get(row.id) ?? '—' }}</td>
             </tr></tbody>
           </table></div>
@@ -1126,7 +1207,7 @@ onScopeDispose(() => {
                 <label v-if="evidenceSearch.source !== 'TQKQ_HISTORY'">
                   {{ evidenceSearch.source === 'SIMNOW' ? '账户' : 'Run ID' }}
                   <input v-model="evidenceSearch.scope" maxlength="256" list="journal-source-scopes"
-                    :placeholder="evidenceSearch.source === 'SUBING_PAPER' ? '留空查当前持续 Paper' : '留空查询可选来源'">
+                    :placeholder="['SUBING_PAPER','HTDY_LOCAL_PAPER'].includes(evidenceSearch.source) ? '留空查当前持续 Paper' : '留空查询可选来源'">
                   <datalist id="journal-source-scopes"><option v-for="scope in evidence?.scopes ?? []" :key="scope" :value="scope" :label="evidence?.scope_labels[scope]" /></datalist>
                 </label>
                 <label>{{ isExecutionSource ? '成交 ID' : '回测交易 ID' }}<input v-model="evidenceSearch.nativeId" maxlength="256" placeholder="可选"></label>
@@ -1197,7 +1278,7 @@ p { margin: 7px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .back { display: block; padding-bottom: 8px; font-size: 13px; }
 a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .toolbar, .buttons, .section-heading, .inline, .checks, .reference { display: flex; align-items: center; gap: 9px; }
-.toolbar { gap: 16px; margin: 0 0 18px; }
+.toolbar { gap: 16px; margin: 0 0 18px; flex-wrap: wrap; }
 .toolbar-actions { display: flex; gap: 8px; margin-left: auto; }
 .section-heading { justify-content: space-between; gap: 14px; }
 .section-heading h2 { margin: 0; }
@@ -1216,7 +1297,8 @@ a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px
 .editor h2 { margin-bottom: 0; }
 .editor > button { justify-self: start; }
 label { display: grid; gap: 5px; font-size: 13px; color: var(--subtle); min-width: 0; }
-label.inline { display: flex; }
+label.inline { display: flex; white-space: nowrap; max-width: 100%; }
+label.inline select, label.inline input[type=date] { width: auto; min-width: 0; }
 label.finish { align-self: end; margin-bottom: 8px; }
 input, textarea, select, button { font: inherit; color: inherit; }
 input:not([type="checkbox"]), textarea, select { width: 100%; box-sizing: border-box; min-height: 34px; background: var(--gy-bg-panel); border: 1px solid var(--gy-border-strong); border-radius: 5px; padding: 6px 8px; color: var(--ink); }
@@ -1250,7 +1332,10 @@ dd { margin: 3px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .evidence-list { display: grid; gap: 8px; margin-top: 12px; }
 .evidence-choice { align-items: flex-start; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .heading { border-bottom: 0; padding-bottom: 0; margin-bottom: 12px; }
-.main-tabs { border-bottom: 1px solid var(--line); display: flex; gap: 18px; overflow: auto; margin-bottom: 18px; }
+.workspace-links { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+.workspace-links .buttons button { border: none; background: transparent; color: var(--subtle); font-size: 13px; padding-inline: 6px; }
+.workspace-links .buttons button:hover, .workspace-links .buttons button[aria-pressed=true] { background: var(--gy-bg-selected); color: var(--accent); }
+.main-tabs { display: flex; gap: 18px; overflow: auto; }
 .main-tabs button { border: 0; background: none; white-space: nowrap; border-radius: 0; border-bottom: 2px solid transparent; padding: 6px 0 9px; color: var(--subtle); }
 .main-tabs [aria-pressed=true] { color: var(--accent); border-bottom-color: var(--gy-accent); }
 .summary-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 14px 0; }
@@ -1280,5 +1365,5 @@ dd { margin: 3px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .manual-dialog { width: min(560px, calc(100% - 24px)); padding: 20px; border: 1px solid var(--gy-border-strong); border-radius: var(--gy-radius-md); background: var(--gy-bg-overlay); color: var(--ink); }
 .manual-dialog::backdrop { background: #030810ab; }
 @media(max-width: 1060px) { .calendar-layout { grid-template-columns: minmax(0, 1fr); } }
-@media(max-width: 640px) { .journal { padding-inline: 12px; } .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 8px; } .calendar-day { padding: 3px; } .weekday { padding: 3px; } .calendar-layout > .panel { padding: 12px; } }
+@media(max-width: 640px) { .journal { padding-inline: 12px; } .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 8px; } .calendar-day { padding: 3px; } .weekday { padding: 3px; } .panel { padding: 12px; } .workspace-links { padding-bottom: 8px; } .toolbar { gap: 8px; } }
 </style>

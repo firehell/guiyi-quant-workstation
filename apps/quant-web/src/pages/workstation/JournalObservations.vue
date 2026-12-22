@@ -91,7 +91,7 @@ watch(() => [selectedId.value, detailRetry.value], async (_, __, cleanup) => {
 function close() {
   if (props.chartProduct) { inlineId.value = ''; return }
   const { observation: _observation, ...query } = route.query
-  void router.push({ query })
+  void router.push({ query: { ...query, tab: 'observations' } })
 }
 </script>
 

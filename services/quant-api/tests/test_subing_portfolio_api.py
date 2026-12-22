@@ -142,6 +142,7 @@ def test_simulation_projection_preserves_execution_and_withholds_unproven_valuat
     day = "2026-11-30"
     previous = "2026-11-27"
     fill = dict(contract="JM2701", fill_id="paper:fill:1", trading_day=day, gross_realized="22.11",
+                decision_at="2026-11-27T21:00:00+08:00", decision_id="original", reasons=["ENTRY"],
                 fee="0.15", fill_at="2026-11-27T21:01:00+08:00")
     result = dict(equity="101.15", cash="100", valuation_unproven=["JM2701"],
                   daily={previous: {"equity": "99"}, day: {"equity": "101.15"}},
@@ -160,6 +161,9 @@ def test_simulation_projection_preserves_execution_and_withholds_unproven_valuat
     assert projection["intents"][0]["cancel_requested"] is True
     assert projection["realized"] == "21.96"
     assert [fill["fill_id"] for fill in projection["fills"]] == ["paper:fill:1", "paper:fill:2"]
+    assert [row["trading_day"] for row in projection["fills"]] == [day, previous]
+    for key in ("decision_id", "decision_at", "reasons"):
+        assert projection["fills"][0][key] == fill[key]
     assert projection["floating"] is None
     assert [row["equity"] for row in projection["daily_equity"]] == [None, None]
     result["daily"][day]["day_start"] = "100"
@@ -170,3 +174,32 @@ def test_simulation_projection_preserves_execution_and_withholds_unproven_valuat
     proven = api.simulation_projection(result, 20, day)
     assert proven["floating"] == "1.15"
     assert [row["equity"] for row in proven["daily_equity"]] == [None, "101.15"]
+
+
+def test_simulation_projection_checks_entire_run_before_truncating_fills():
+    day = "2026-11-30"
+    first = dict(contract="RB2701", fill_id="duplicate", trading_day=day, fill_at="2026-11-30T09:00:00+08:00")
+    fills = [first] + [dict(first, fill_id=f"later-{i}", fill_at="2026-11-30T09:10:00+08:00") for i in range(100)]
+    second = dict(first, contract="RB2705")
+    result = dict(daily={day: {}}, accounts={"RB2701": {"fills": fills}, "RB2705": {"fills": [second]}})
+    with pytest.raises(ValueError, match="PORTFOLIO_FILL_IDENTITY_INVALID"):
+        api.simulation_projection(result, 5, day)
+    second["fill_id"] = "unique"
+    assert len(api.simulation_projection(result, 5, day)["fills"]) == 100
+    second["contract"] = "RB2701"
+    with pytest.raises(ValueError, match="PORTFOLIO_FILL_CONTRACT_MISMATCH"):
+        api.simulation_projection(result, 5, day)
+    second.update(contract="RB2705", trading_day="2026-12-01")
+    with pytest.raises(ValueError, match="PORTFOLIO_FILL_IDENTITY_INVALID"):
+        api.simulation_projection(result, 5, day)
+
+
+def test_simulation_projection_retains_empty_and_unidentified_rows_for_display_only():
+    result = {"accounts": {"RB2701": {}}}
+    assert api.simulation_projection(result, 5, None)["fills"] == []
+    result["accounts"]["RB2701"]["fills"] = [{"fill_at": "2026-11-30T09:00:00+08:00"}]
+    row, = api.simulation_projection(result, 5, None)["fills"]
+    assert row["fill_id"] is None and row["trading_day"] is None
+    result["accounts"]["RB2701"]["run_id"] = "unrelated:RB2701"
+    with pytest.raises(ValueError, match="PORTFOLIO_ACCOUNT_MISMATCH"):
+        api.simulation_projection(result, 5, None, run_id="paper-run")

@@ -16,6 +16,8 @@ import { returnCurveLayout } from '@/utils/returnCurveLayout'
 import OptionPaperWorkspace from './OptionPaperWorkspace.vue'
 import HtdyPaperWorkspace from './HtdyPaperWorkspace.vue'
 import SimulationSources from './SimulationSources.vue'
+import PaperAccountCard from './PaperAccountCard.vue'
+import { accountViews } from './paperSnapshot'
 
 const tabs = [
   ['overview', '账户概览'], ['accounts', '账户管理'], ['deployments', '策略运行'],
@@ -44,8 +46,10 @@ const view = computed(() => route.query.view === 'records' ? 'positions'
   : tabs.find(([key]) => key === route.query.view)?.[0] ?? 'overview')
 const account = computed(() => typeof route.query.account === 'string' ? route.query.account : undefined)
 const options = computed(() => route.query.source === 'option-paper')
-const paper = computed(() => options.value || route.query.source === 'htdy-paper')
-const sharedView = computed(() => ['positions', 'fills', 'performance'].includes(view.value) ? view.value : undefined)
+const overview = computed(() => route.query.source === 'overview')
+const cabinet = computed(() => route.query.source === undefined)
+const sharedView = computed(() => route.query.view === 'comparison' ? 'performance'
+  : accountViews.find(([key]) => key !== 'overview' && key === view.value)?.[0])
 const days = computed<SimulationDays>(() => route.query.days === '5' ? 5 : 20)
 const refresh = ref(0)
 const workspace = shallowRef<SimulationWorkspace>()
@@ -93,19 +97,19 @@ const snapshotStatus = computed(() => {
   if (selected.value?.status !== 'OBSERVING') return '最新柜台状态待确认，显示最后完整读回'
   return '已取得完整柜台读回'
 })
-watch([account, days, refresh, paper], async ([alias, window, , isPaper], previous, cleanup) => {
+watch([account, days, refresh, cabinet], async ([alias, window, , isCabinet], previous, cleanup) => {
   const abort = new AbortController()
   cleanup(() => { abort.abort(); pageRequest?.abort() })
   pageRequest?.abort()
   loadingPage.value = pageError.value = error.value = false
-  if (!previous || alias !== previous[0] || isPaper !== previous[3]) {
+  if (!previous || alias !== previous[0] || isCabinet !== previous[3]) {
     workspace.value = undefined
     fills.value = []
     cursor.value = null
     workingOrdersOnly.value = false
     dialog.value?.close()
   }
-  if (isPaper) {
+  if (!isCabinet) {
     evidenceRequest?.abort()
     loading.value = false
     return
@@ -272,14 +276,32 @@ onScopeDispose(() => evidenceRequest?.abort())
 
 <template>
   <main class="simulation-workspace">
-    <header class="sim-header">
-      <h1>模拟交易中心</h1>
-      <SimulationSources :active="options ? 'options' : paper ? 'htdy' : 'simnow'" :view="sharedView" />
-    </header>
-
-    <OptionPaperWorkspace v-if="options" />
-    <HtdyPaperWorkspace v-else-if="paper" :view="route.query.view === 'comparison' ? 'comparison' : sharedView ?? 'overview'" />
+    <template v-if="overview">
+      <header class="sim-header">
+        <h1>模拟账户</h1>
+        <small>两个账户独立记账，金额不合计</small>
+      </header>
+      <div class="paper-grid">
+        <PaperAccountCard source="subing" />
+        <PaperAccountCard source="htdy" />
+      </div>
+      <p class="sim-line"><small>— 表示暂无可核验数据</small><span class="sim-spacer" />
+        <RouterLink :to="{ name: 'simulations' }">SimNow 历史对账</RouterLink>
+      </p>
+    </template>
+    <template v-else-if="options">
+      <header class="sim-header">
+        <h1>期权买方验证</h1>
+        <RouterLink :to="{ name: 'backtests', query: { view: 'experiments' } }">返回研究验证</RouterLink>
+      </header>
+      <OptionPaperWorkspace />
+    </template>
+    <template v-else-if="route.query.source === 'htdy-paper'">
+      <SimulationSources active="htdy" :view="sharedView"><h1>火天大有模拟账户</h1></SimulationSources>
+      <HtdyPaperWorkspace :view="route.query.view === 'comparison' ? 'comparison' : sharedView ?? 'overview'" />
+    </template>
     <template v-else>
+    <SimulationSources active="simnow" :view="sharedView"><h1>SimNow 历史对账</h1></SimulationSources>
     <nav class="sim-tabs" aria-label="模拟交易中心导航">
       <RouterLink v-for="[key, label] in tabs" :key="key"
         :to="{ query: { ...route.query, view: key === 'overview' ? undefined : key } }"

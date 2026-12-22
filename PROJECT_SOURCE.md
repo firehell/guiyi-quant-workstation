@@ -8,18 +8,16 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## 个人工作台
 
-打开工作台进入看盘。主导航和页面选择器共用八个入口，深链接保留原来的查询身份。主图使用深色图表。指标计算使用 Quant Core，图层使用 Quant Chart，人工观察保存在交易复盘中心。详见[工作台交互合同](openspec/specs/workstation-ui/spec.md)。
+主导航和页面选择器共用四个入口。打开工作台回到最近的有效图表。查看账户、定位成交和打开旧书签保留各自的来源身份。详见[工作台交互合同](openspec/specs/workstation-ui/spec.md)。
 
-| 使用场景 | 入口 | 唯一职责 |
+| 入口 | 默认页面 | 常用操作 |
 | --- | --- | --- |
-| 日常使用 | 我的看盘 `/market/chart` | 核对已完成行情、指标、当时可见的证据，保存观察 |
-| 日常使用 | 模拟交易 | 按来源、账户、交易日查持仓、成交、估值与核验进度 |
-| 日常使用 | 交易复盘 `/trade-journal` | 由本人写计划、归案、复核执行并总结经验 |
-| 策略研究 | 策略中心 `/strategies` | 查策略身份、公式、资格与已有证据 |
-| 策略研究 | 回测中心 `/backtests` | 运行历史实验，保存输入、交易、成本和结果 |
-| 策略研究 | 研究中心 `/research` | 对比既有结果、研究事件与因子、提出并验证假设 |
-| 运行维护 | 运行总览 `/workstation` | 聚合任务进度、覆盖与异常，回到来源核对 |
-| 运行维护 | 数据与系统 `/system` | 核对资产、质量、服务身份、维护与日志 |
+| 看盘 | 图表工作台 `/market/chart` | 切品种与周期、核对来源、保存观察。更多工具中有画线、品种计划和观察回看 |
+| 交易 | 两户同屏 `/simulations?source=overview` | 分别核对苏冰、火天大有的账户概览、持仓、成交和绩效 |
+| 复盘 | 待复盘 `/trade-journal` | 跨交易日查未归案成交，再处理交易案例和复盘总结 |
+| 研究 | 策略库 `/strategies` | 回测 `/backtests`、验证 `/backtests?view=experiments`、研究档案 `/research` |
+
+顶栏运行状态进入 `/workstation` 查看进度与异常，设置进入 `/system` 核对资产、质量、服务身份、维护与日志。图表沿用 Quant Chart，指标计算沿用 Quant Core。人工观察由交易复盘中心保存。
 
 ## Market Web
 
@@ -56,20 +54,20 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## 模拟交易中心
 
-主导航「模拟交易」进入 `/simulations?source=htdy-paper&account=FOUR644`。来源切换只改变查看对象，不启动任务或改变账户。每个来源独立显示账户、时点、估值和缺项。
+交易页分别读取两个前向 Paper 账户，各自显示时点、估值和缺项，不合计资金。打开详情或切换来源只改变查看对象。
 
 | 来源 | 入口与边界 |
 | --- | --- |
-| [火天大有 Paper](docs/research/htdy-paper.md) | FOUR644 独立前向账户。按日结和完整交易日看进度，另列同期回测差异。A、B、B_SECTOR 封存。 |
+| [火天大有 Paper](docs/research/htdy-paper.md) | `/simulations?source=htdy-paper&account=FOUR644` 独立前向账户。按日结和完整交易日看进度，另列同期回测差异。A、B、B_SECTOR 封存。 |
 | [苏冰 Paper](docs/SUBING_DEVELOPMENT_MODEL.md) | `/research/subing-decision` 的持续模型。可按实际成交交易日、Run 和原始成交编号进入复盘。 |
-| [期权买方](docs/research/option-buyer-tools.md) | `/simulations?source=option-paper` 只读核验独立前瞻账本，分别核对选合约、盘口深度、退出及费用。 |
+| [期权买方](docs/research/option-buyer-tools.md) | 研究 → 验证 → `/simulations?source=option-paper` 只读核验独立前瞻账本，分别核对选合约、盘口深度、退出及费用。 |
 | [SimNow](openspec/specs/simulation-center/spec.md) | 保留 `/simulations` 和原账户深链接，读取登记、柜台原件与权益采样。共享焦煤试点已退役。 |
 
 账户走势可选近7天、近30天或完整留存历史；近期窗口按北京时间自然日筛选。默认聚焦波动，仅收起末尾连续相同的留存值，保留实际时间轴、最后变化与最新留存时点；可切换完整时间查看不变尾段。不更改账户事实，不跨缺失净收益或跨日净收益边界拼接曲线。
 
 ## 交易日志与复盘中心
 
-`/trade-journal` 支持计划与版本、观察笔记、人工归案、操作时间线、五维案例、日周月复盘和经验库。SimNow 与苏冰 Paper 的逐笔入口只定位原始成交。建案例、关联同一持仓方向的开平记录和写下个人判断均由用户操作。已保存的快期历史证据保持原来源。牛哇参考交易与回测结果仅作研究对照。见[交易日志与复盘合同](openspec/specs/trade-journal-center/spec.md)。
+`/trade-journal` 支持计划与版本、观察笔记、人工归案、操作时间线、五维案例、日周月复盘和经验库。苏冰 Paper 与火天 FOUR644 各按现役 Run 列未归案成交，可筛到账户、品种和交易日。来源缺证据时保留原因。逐笔定位使用苏冰原成交编号、火天原账本序号或 SimNow 原生身份。火天费用已含滑点，缺少逐笔已实现毛利时不计算案例净损益。建案例、关联同一持仓方向的开平记录和写下个人判断均由用户操作。已保存的快期历史证据保持原来源。牛哇参考交易与回测结果仅作研究对照。见[交易日志与复盘合同](openspec/specs/trade-journal-center/spec.md)。
 
 ## 统计与研究中心
 

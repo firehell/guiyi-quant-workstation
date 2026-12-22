@@ -11,7 +11,7 @@ import '@/styles/marketHome.css'
 import MarketHomeHeader from '@/components/market/MarketHomeHeader.vue'
 import { normalizeProductOptions } from '@/utils/productSearch'
 import { getMarketProductDirectory, normalizeMarketProductDirectory } from '@/api/market'
-import { getRuntimeHealth } from '@/api/runtime'
+import { useShellHealth } from '@/composables/useShellHealth'
 import { useMarketHome } from '@/composables/useMarketHome'
 import { useMarketHomeLive } from '@/composables/useMarketHomeLive'
 import { loadMarketHomePreferences, saveMarketHomePreferences } from '@/utils/marketHomePreferences'
@@ -33,9 +33,10 @@ watch(panel, research.clearStatus)
 const cardReloadSequence = ref(0)
 const dailyReadRevision = ref(0)
 const scanner = ref<{ revalidate(): void } | null>(null)
+const health = useShellHealth()
 const home = useMarketHome({
   fetchDirectory: getMarketProductDirectory,
-  fetchRuntime: getRuntimeHealth,
+  fetchRuntime: health.refresh,
   overviewCacheKey: homeCacheNamespace,
   persistence: homeSnapshotCache,
   validateDirectory: normalizeMarketProductDirectory,
@@ -119,6 +120,12 @@ function restorePageScroll() {
 watch([sector, compactDensity], () => saveMarketHomePreferences({
   ...initialPreferences, sector: sector.value, compactDensity: compactDensity.value,
 }))
+
+// A saved sector can disappear when the operational universe changes.
+watch([directoryStatus, home.directory.data], ([status, directory]) => {
+  if (status === 'ready' && directory?.items.length && sector.value &&
+    !directory.items.some(item => item.sector === sector.value)) sector.value = ''
+}, { immediate: true })
 
 onMounted(() => {
   void research.restore()

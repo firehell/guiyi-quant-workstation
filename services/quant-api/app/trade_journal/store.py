@@ -22,6 +22,12 @@ _CASES_IN_PERIOD = '''
 '''
 
 
+REVIEWED = """
+    (SELECT COUNT(*)=5 FROM jsonb_each(COALESCE(c.review->'dimensions', '{}'::jsonb)) AS a
+     WHERE a.value->>'rating' <> 'UNASSESSED')
+"""
+
+
 def period_end(period, anchor):
     if period == "month":
         return anchor.replace(day=monthrange(anchor.year, anchor.month)[1])
@@ -219,24 +225,29 @@ class JournalStore:
             raise JournalError("JOURNAL_EVENT_NOT_ACTIVE", 404)
         return row
 
-    def overview(self, period, anchor, product, source, tag, offset, direction=None, strategy=None, all_cases=False):
-        end = period_end(period, anchor)
-        plans = self.many("""
-            SELECT p.id, p.trading_day, p.product, p.version, r.content
-            FROM trade_journal_plans p JOIN trade_journal_plan_revisions r
-                ON r.plan_id=p.id AND r.version=p.version
-            WHERE p.trading_day BETWEEN :anchor AND :end
-                AND (CAST(:product AS text) IS NULL OR p.product IS NULL OR p.product=:product)
-            ORDER BY p.trading_day, p.product NULLS FIRST, p.id
-        """, anchor=anchor, end=end, product=product)
-        cases = self.many(f"""
-            SELECT c.id, c.title, c.trading_day, c.product, c.contract, c.direction,
-                c.closed, to_jsonb(c)->>'strategy' AS strategy, (
-                    SELECT COUNT(*)=5 FROM jsonb_each(COALESCE(c.review->'dimensions', '{{}}'::jsonb)) AS a
-                    WHERE a.value->>'rating' <> 'UNASSESSED'
-                ) AS reviewed, c.tags
+    def matching_cases(self, source, scope, day, fill):
+        return self.many("""
+            SELECT c.id, c.title, c.trading_day, c.closed
             FROM trade_journal_cases c
-            WHERE {_CASES_IN_PERIOD}
+            WHERE c.contract=:contract AND c.direction=:direction AND c.trading_day<=:day
+              AND NOT EXISTS (
+                SELECT 1 FROM trade_journal_events e
+                WHERE e.case_id=c.id AND e.kind='FILL' AND e.removed_at IS NULL
+                  AND (e.source<>:source OR e.scope<>:scope)
+              )
+            ORDER BY c.trading_day DESC, c.recorded_at DESC, c.id
+        """, contract=fill["contract"], direction=fill["direction"], day=day, source=source, scope=scope)
+
+    def _cases(self, anchor, end, product, source, *, scope=None, tag=None, direction=None, strategy=None,
+               limit=None, offset=0, unreviewed=False):
+        projection = "false AS reviewed, COUNT(*) OVER () AS total" if unreviewed else f"{REVIEWED} AS reviewed"
+        review_filter = f"AND c.closed AND NOT {REVIEWED}" if unreviewed else ""
+        return self.many(f"""
+            SELECT c.id, c.title, c.trading_day, c.product, c.contract, c.direction,
+                c.closed, to_jsonb(c)->>'strategy' AS strategy, {projection}, c.tags
+            FROM trade_journal_cases c
+            WHERE (CAST(:anchor AS date) IS NULL OR {_CASES_IN_PERIOD})
+                {review_filter}
                 AND (CAST(:product AS text) IS NULL OR c.product=:product)
                 AND (CAST(:tag AS text) IS NULL OR :tag=ANY(c.tags))
                 AND (CAST(:direction AS text) IS NULL OR c.direction=:direction)
@@ -250,10 +261,37 @@ class JournalStore:
                     OR EXISTS (
                         SELECT 1 FROM trade_journal_events e
                         WHERE e.case_id=c.id AND e.source=:source AND e.removed_at IS NULL
+                          AND (CAST(:scope AS text) IS NULL OR e.scope=:scope)
                     )
                 )
             ORDER BY c.trading_day DESC, c.recorded_at DESC, c.id LIMIT :limit OFFSET :offset
-        """, anchor=anchor, end=end, product=product, source=source, tag=tag, offset=0 if all_cases else offset, direction=direction, strategy=strategy, limit=None if all_cases else 51)
+        """, anchor=anchor, end=end, product=product, source=source, scope=scope, tag=tag, offset=offset,
+             direction=direction, strategy=strategy, limit=limit)
+
+    def unreviewed(self, day, product, source, offset, limit):
+        rows = self._cases(day, day, product, source, unreviewed=True, offset=offset, limit=limit)
+        counted = rows
+        if not rows and offset:
+            # A page can disappear when the last case receives its final rating.
+            counted = self._cases(day, day, product, source, unreviewed=True, limit=1)
+        total = counted[0]["total"] if counted else 0
+        for row in rows:
+            del row["total"]
+        return {"items": rows, "total": total, "next_offset": offset + limit if offset + limit < total else None}
+
+    def overview(self, period, anchor, product, source, tag, offset, direction=None, strategy=None,
+                 all_cases=False, *, scope=None):
+        end = period_end(period, anchor)
+        plans = self.many("""
+            SELECT p.id, p.trading_day, p.product, p.version, r.content
+            FROM trade_journal_plans p JOIN trade_journal_plan_revisions r
+                ON r.plan_id=p.id AND r.version=p.version
+            WHERE p.trading_day BETWEEN :anchor AND :end
+                AND (CAST(:product AS text) IS NULL OR p.product IS NULL OR p.product=:product)
+            ORDER BY p.trading_day, p.product NULLS FIRST, p.id
+        """, anchor=anchor, end=end, product=product)
+        cases = self._cases(anchor, end, product, source, scope=scope, tag=tag, direction=direction, strategy=strategy,
+                            offset=0 if all_cases else offset, limit=None if all_cases else 51)
         return {"plans": plans, "cases": cases if all_cases else cases[:50], "next_offset": offset + 50 if not all_cases and len(cases) > 50 else None,
                 "summary": self.one("SELECT * FROM trade_journal_summaries WHERE period=:period AND anchor=:anchor",
                                     period=period, anchor=anchor)}

@@ -22,7 +22,7 @@
 | Runtime | 受监督的行情接收、消费、盘后维护与审计。模型进程另核对 | 扩大范围、恢复旧参考流或晋升策略 |
 | 维护工具 | guiyi CLI、部署入口和有界修复脚本复用领域服务 | 另建行情 resolver 或绕过维护锁 |
 
-[正式应用路由](../services/quant-api/app/main.py)决定 HTTP 开放面。[工作站导航](../apps/quant-web/src/utils/workstationNavigation.ts)按使用场景组织页面，不改变后端领域归属。代码库中保留的研究实现、历史 reader 或恢复工具不代表已注册产品能力。
+[正式应用路由](../services/quant-api/app/main.py)决定 HTTP 开放面。[工作站导航](../apps/quant-web/src/utils/workstationNavigation.ts)按看盘、交易、复盘、研究组织页面。交易读两个独立 Paper 来源，复盘按原 Run 和成交身份引用证据，领域归属及账本权限保持不变。代码库中保留的研究实现、历史 reader 或恢复工具不代表已注册产品能力。
 
 ## Dependency graph
 

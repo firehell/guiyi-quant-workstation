@@ -1,27 +1,21 @@
 """Read-only account projections and user-authored review material."""
 
-from datetime import datetime
-import os
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
-import psycopg
-from sqlalchemy.exc import SQLAlchemyError
-
-from app.api import subing_portfolio
-from app.simulation_center.store import read_execution_days
-
-from .sources import _direction, _row
-from .store import JournalError, encode, period_end
+from .contracts import OPENING_ACTIONS, PAPER_SOURCES
+from .sources import account_days
+from .store import REVIEWED, JournalError, encode, period_end
 
 
 def summarize_fills(rows, source):
     if not rows:
         return {"status": "OBSERVED_EMPTY", "fills": 0, "net": None}
     fees = [row.get("fee") for row in rows]
-    gross = [
-        0 if row.get("action", row.get("offset")) in {"OPEN", "ADD"} else row.get("gross_realized")
-        for row in rows
-    ]
+    # FOUR644 fee already includes slippage. Without a native gross amount even
+    # an opening leg cannot establish a journal P&L.
+    gross = [0 if source == "SUBING_PAPER" and row.get("action") in OPENING_ACTIONS
+             else row.get("gross_realized") for row in rows]
     if source == "SIMNOW" or any(value is None for value in (*fees, *gross)):
         return {"status": "PNL_UNAVAILABLE", "fills": len(rows), "net": None}
     try:
@@ -35,26 +29,9 @@ def summarize_fills(rows, source):
 
 def read_calendar(store, month, source, scope):
     end = period_end("month", month)
-    scopes, days, status = [], {}, "NO_EVIDENCE"
-    try:
-        if source == "SUBING_PAPER":
-            scope, days = subing_portfolio.read_execution_days(month.isoformat(), end.isoformat(), scope)
-            scopes = [scope] if scope else []
-        else:
-            dsn = os.getenv("GUIYI_SIMULATION_READER_DSN")
-            if dsn:
-                scopes, days = read_execution_days(dsn, month.isoformat(), end.isoformat(), scope)
-                if scope not in scopes:
-                    status = "SCOPE_REQUIRED" if scopes else "NO_EVIDENCE"
-            else:
-                status = "NOT_CONFIGURED"
-    except (OSError, LookupError, RuntimeError, ValueError, SQLAlchemyError, psycopg.Error):
-        status = "UNAVAILABLE"
-
-    counts = store.many("""
-        SELECT DISTINCT activity.day, c.id, c.closed,
-            (SELECT count(*)=5 FROM jsonb_each(coalesce(c.review->'dimensions', '{}'::jsonb)) AS a
-                WHERE a.value->>'rating' <> 'UNASSESSED') AS reviewed
+    scope, scopes, days, status = account_days(source, month.isoformat(), end.isoformat(), scope, calendar=True)
+    counts = store.many(f"""
+        SELECT DISTINCT activity.day, c.id, c.closed, {REVIEWED} AS reviewed
         FROM trade_journal_cases c
         JOIN LATERAL (
             SELECT c.trading_day AS day
@@ -70,7 +47,7 @@ def read_calendar(store, month, source, scope):
         ORDER BY activity.day, c.id
     """, start=month, end=end, source=source, scope=scope)
 
-    return {"scope": scope, "scopes": scopes, "status": "AVAILABLE" if days else status,
+    return {"scope": scope, "scopes": scopes, "status": status,
             "days": {day: summarize_fills(rows, source) for day, rows in days.items()},
             "cases": counts, "latest_day": max(days, default=None)}
 
@@ -127,78 +104,108 @@ def save_tag(store, preference):
     """, **preference.model_dump())
 
 
-def fill_inbox(store, day, source, scope):
-    key = day.isoformat()
-    scopes, days, status = [], {}, "NO_EVIDENCE"
-    try:
-        if source == "SUBING_PAPER":
-            scope, days = subing_portfolio.read_execution_days(key, key, scope)
-            scopes = [scope] if scope else []
-        else:
-            dsn = os.getenv("GUIYI_SIMULATION_READER_DSN")
-            if not dsn:
-                status = "NOT_CONFIGURED"
+def _same_fill(link, item):
+    return (item["trading_day"] == link["trading_day"].isoformat()
+            and item["contract"] == link["contract"]
+            and item["direction"] == link["direction"]
+            and datetime.fromisoformat(item["occurred_at"]) == link["occurred_at"])
+
+
+def _inbox(store, day, source, scope, product=None):
+    start, end = (day, day) if day else (date.min, date.max)
+    scope, scopes, days, status = account_days(source, start.isoformat(), end.isoformat(), scope)
+    items = [dict(item, trading_day=key, case_id=None) for key, rows in days.items() for item in rows
+             if product is None or item["contract"].rstrip("0123456789") == product]
+    if items:
+        # The active assignment key is (source, scope, native_id). Verify its
+        # trading day, physical leg and timestamp before hiding an assigned fill.
+        by_id = {item["native_id"]: item for item in items}
+        if len(by_id) != len(items):
+            raise JournalError("JOURNAL_FILL_IDENTITY_CONFLICT", 503)
+        links = store.many("""
+            SELECT e.native_id, e.case_id, e.trading_day, e.occurred_at, c.contract, c.direction
+            FROM trade_journal_events e JOIN trade_journal_cases c ON c.id=e.case_id
+            WHERE e.kind='FILL' AND e.removed_at IS NULL AND e.source=:source AND e.scope=:scope
+                AND e.native_id=ANY(:ids)
+        """, source=source, scope=scope, ids=list(by_id))
+        for link in links:
+            item = by_id[link["native_id"]]
+            if not _same_fill(link, item):
+                raise JournalError("JOURNAL_FILL_LINK_UNVERIFIED", 503)
+            item["case_id"] = link["case_id"]
+    elif status == "AVAILABLE":
+        status = "VERIFIED_EMPTY"
+    return {"status": status, "scope": scope, "scopes": scopes, "items": items}
+
+
+def _fill_order(item):
+    return datetime.fromisoformat(item["occurred_at"]), item["native_id"]
+
+
+def fill_inbox(store, day, source, scope, native_id=None):
+    result = _inbox(store, day, source, scope)
+    result["items"].sort(key=_fill_order)
+    if native_id is not None:
+        match = next((row for row in result["items"] if row["native_id"] == native_id), None)
+        result["matching_cases"] = (
+            store.matching_cases(source, result["scope"], day, match) if match and not match["case_id"] else []
+        )
+    return result
+
+
+def pending_fills(store, source, product, day, offset, limit):
+    result = _inbox(store, day, source, None, product)
+    response = dict(source=source, scope=result["scope"], status=result["status"],
+                    items=[], total=None, matched_total=None, next_offset=None)
+    if result["status"] not in ("AVAILABLE", "VERIFIED_EMPTY"):
+        return response
+    pending = sorted((row for row in result["items"] if row["case_id"] is None), key=_fill_order, reverse=True)
+    return dict(response, status="AVAILABLE" if pending else "VERIFIED_EMPTY",
+                items=pending[offset:offset + limit], total=len(pending), matched_total=len(result["items"]),
+                next_offset=offset + limit if offset + limit < len(pending) else None)
+
+
+def linked_paper_evidence(links):
+    """Batch all linked trading days for each owner, without a UI page limit."""
+    groups = {}
+    for link in links:
+        if link["source"] in PAPER_SOURCES:
+            groups.setdefault((link["source"], link["scope"]), []).append(link)
+    results = {}
+    for (source, scope), group in groups.items():
+        dates = [link["trading_day"].isoformat() for link in group]
+        _, _, days, status = account_days(source, min(dates), max(dates), scope)
+        index = {row["native_id"]: row for rows in days.values() for row in rows}
+        for link in group:
+            item = index.get(link["native_id"])
+            if item and _same_fill(link, item):
+                results[link["id"]] = {"evidence_status": "AVAILABLE", "evidence": item}
             else:
-                scopes, days = read_execution_days(dsn, key, key, scope)
-                if scope not in scopes and scopes:
-                    status = "SCOPE_REQUIRED"
-    except (OSError, LookupError, RuntimeError, ValueError, SQLAlchemyError, psycopg.Error):
-        status = "UNAVAILABLE"
-    if key not in days:
-        return {"status": status, "scope": scope, "scopes": scopes, "items": []}
-    links = store.many("""
-        SELECT native_id, case_id FROM trade_journal_events
-        WHERE kind='FILL' AND removed_at IS NULL AND source=:source AND scope=:scope AND trading_day=:day
-    """, source=source, scope=scope, day=day)
-    by_id = {row["native_id"]: row["case_id"] for row in links}
-    items = []
-    for fill in days[key]:
-        if source == "SUBING_PAPER":
-            item = _row(fill["fill_id"], fill["contract"], fill["fill_at"], fill["side"], fill["action"],
-                        price=fill["price"], fee=fill["fee"], quantity=fill["quantity"])
-        else:
-            item = _row(fill["id"], fill["contract"], fill["occurred_at"],
-                        _direction(fill["direction"], fill["offset"] == "OPEN"), fill["offset"],
-                        price=fill["price"], fee=fill.get("fee"), quantity=fill["quantity"],
-                        **({"attribution": fill["attribution"]} if "attribution" in fill else {}))
-        if item:
-            items.append({**item, "case_id": by_id.get(item["native_id"])})
-    items.sort(key=lambda item: (datetime.fromisoformat(item["occurred_at"]), item["native_id"]))
-    return {"status": "AVAILABLE" if items else "VERIFIED_EMPTY", "scope": scope, "scopes": scopes, "items": items}
+                results[link["id"]] = {"evidence_status": "NO_EVIDENCE" if status == "AVAILABLE" else status}
+    return results
 
 
 def case_amounts(store, case_ids):
-    """Project amounts only when every linked Paper fill is available."""
     if not case_ids:
         return {}
     links = store.many("""
-        SELECT case_id, source, scope, trading_day, native_id
-        FROM trade_journal_events
-        WHERE case_id=ANY(:ids) AND kind='FILL' AND removed_at IS NULL
-        ORDER BY trading_day, native_id
+        SELECT e.id, e.case_id, e.source, e.scope, e.trading_day, e.native_id,
+               e.occurred_at, e.kind, e.removed_at, c.contract, c.direction
+        FROM trade_journal_events e JOIN trade_journal_cases c ON c.id=e.case_id
+        WHERE e.case_id=ANY(:ids) AND e.kind='FILL' AND e.removed_at IS NULL
+        ORDER BY e.trading_day, e.native_id
     """, ids=case_ids)
-    groups = {}
+    evidence = linked_paper_evidence(links)
+    cases = {}
     for link in links:
-        if link["source"] == "SUBING_PAPER":
-            groups.setdefault(link["scope"], []).append(link)
-    found = {}
-    for scope, group in groups.items():
-        start = group[0]["trading_day"].isoformat()
-        end = group[-1]["trading_day"].isoformat()
-        try:
-            _, days = subing_portfolio.read_execution_days(start, end, scope)
-        except (OSError, LookupError, RuntimeError, ValueError, SQLAlchemyError):
-            continue
-        owned = {(day, row["fill_id"]): row for day, rows in days.items() for row in rows}
-        for link in group:
-            row = owned.get((link["trading_day"].isoformat(), link["native_id"]))
-            found.setdefault(link["case_id"], []).append(row)
-    return {case_id: summarize_fills(rows, "SUBING_PAPER")["net"]
-            for case_id, rows in found.items() if all(row is not None for row in rows)}
+        cases.setdefault(link["case_id"], []).append({**link, **evidence.get(link["id"], {})})
+    return {case_id: case_execution(events) for case_id, events in cases.items()}
 
 
 def case_execution(events):
     active = [row for row in events if row["kind"] == "FILL" and not row["removed_at"]]
-    if not active or any(row.get("evidence") is None or row["source"] != "SUBING_PAPER" for row in active):
+    if not active or any(row.get("evidence") is None for row in active):
         return None
-    return summarize_fills([row["evidence"] for row in active], "SUBING_PAPER")["net"]
+    if len({(row["source"], row["scope"]) for row in active}) != 1 or active[0]["source"] not in PAPER_SOURCES:
+        return None
+    return summarize_fills([row["evidence"] for row in active], active[0]["source"])["net"]

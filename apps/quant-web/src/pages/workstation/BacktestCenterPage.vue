@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { isRetiredStrategy } from '@/utils/retiredStrategies'
-import { computed, defineAsyncComponent, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { previewOnly } from '@/components/backtest/backtestDisplay'
 import BacktestWorkbench from '@/components/backtest/BacktestWorkbench.vue'
@@ -14,7 +14,6 @@ import BacktestExperiments from '@/components/backtest/BacktestExperiments.vue'
 import BacktestRolloverEvidence from '@/components/backtest/BacktestRolloverEvidence.vue'
 import './backtestCenter.css'
 
-const HtdyPortfolios = defineAsyncComponent(() => import('@/components/research/HtdyPortfolios.vue'))
 const route = useRoute()
 const router = useRouter()
 const archivedRun = computed(() => typeof route.query.archive_run === 'string' && /^[0-9a-f]{64}$/.test(route.query.archive_run) ? route.query.archive_run : '')
@@ -23,15 +22,11 @@ const runId = computed(() => typeof route.params.runId === 'string' ? route.para
 const archivedProduct = ref(typeof route.query.product === 'string' && /^[a-z]{1,12}$/.test(route.query.product) ? route.query.product : 'fu')
 const archivedStrategy = ref(route.query.strategy === 'oscillation' || route.query.strategy === 'dual_fusion' ? route.query.strategy : 'trend')
 const archivedFrequency = ref(backtestFrequencies.find(frequency => frequency === route.query.frequency) ?? '5m')
-const views = [
-  ['workbench', '工作台'], ['new', '新建回测'], ['experiments', '实验与验证'], ['htdy-portfolios', '火天大有组合'],
-] as const
-const pages = ['workbench', 'htdy-portfolios', 'new', 'config', 'experiments', 'validation', 'rollover', 'archive'] as const
+const pages = ['workbench', 'new', 'config', 'experiments', 'validation', 'rollover', 'archive'] as const
 const view = computed(() => route.query.view === undefined ? 'workbench' : pages.find(key => key === route.query.view))
 const unavailable = computed(() => !view.value || (Array.isArray(route.query.strategy)
   ? route.query.strategy.some(isRetiredStrategy) : isRetiredStrategy(route.query.strategy)))
-const secondary = { 'htdy-portfolios': 'htdy-portfolios', workbench: 'workbench', new: 'new', config: 'new', experiments: 'experiments', validation: 'experiments', rollover: 'experiments', archive: 'workbench' } as const
-const selected = computed(() => view.value && !unavailable.value ? secondary[view.value] : undefined)
+const validation = computed(() => !runId.value && ['experiments', 'validation', 'rollover'].includes(view.value ?? ''))
 const advancedValidation = computed(() => route.query.mode === 'advanced' || !!route.query.experiment)
 const runExperiment = computed(() => view.value === 'validation' ? !advancedValidation.value : !!route.query.source_run)
 </script>
@@ -40,25 +35,18 @@ const runExperiment = computed(() => view.value === 'validation' ? !advancedVali
   <div class="backtest-shell">
     <main class="backtest-center">
       <div class="bt-heading">
-        <h1>回测中心</h1>
-        <RouterLink v-if="!unavailable && !runId && view === 'workbench'" class="bt-button bt-primary" :to="{ name: 'backtests', query: { view: 'new' } }">新建回测</RouterLink>
-        <RouterLink v-else-if="runId" class="bt-button" :to="{ name: 'backtests' }">返回工作台</RouterLink>
+        <h1>{{ validation ? '实验与验证' : view === 'archive' ? '牛哇历史实验' : '回测中心' }}</h1>
+        <RouterLink v-if="!unavailable && !runId && (view === 'workbench' || (view === 'new' && route.query.source_run))" class="bt-button bt-primary" :to="{ name: 'backtests', query: { view: 'new' } }">新建回测</RouterLink>
+        <RouterLink v-else-if="runId || view === 'new' || view === 'config'" class="bt-button" to="/backtests">返回工作台</RouterLink>
       </div>
-      <nav class="bt-tabs bt-main-navigation" aria-label="回测中心导航">
-        <RouterLink v-for="[key, label] in views" :key="key"
-          :to="{ name: 'backtests', query: key === 'workbench' ? {} : { view: key } }"
-          :aria-current="selected === key && !runId ? 'page' : undefined">{{ label }}</RouterLink>
-      </nav>
       <p v-if="previewOnly" class="bt-note">开发预览只读，可查看资格、回放和历史记录。提交核验、保存和执行操作未开放。</p>
       <p v-if="unavailable" class="bt-alert" role="alert">该回测页面或策略已不可用。</p>
       <BacktestRunDetails v-else-if="runId" :key="runId" :run-id="runId" />
       <BacktestWorkbench v-else-if="view === 'workbench'" />
-      <HtdyPortfolios v-else-if="view === 'htdy-portfolios'" />
       <BacktestSelectionForm v-else-if="view === 'new'" />
       <BacktestConfiguration v-else-if="view === 'config'" />
       <section v-else-if="view === 'archive'" class="bt-panel" aria-label="P3/P4 历史实验">
-        <h2>牛哇历史实验 P3/P4</h2>
-        <p>开源 RQAlpha 历史结果，保留当时的输入和资格。</p>
+        <p>P3/P4 · 开源 RQAlpha 历史结果，保留当时的输入和资格。</p>
         <form class="bt-tabs" @submit.prevent="router.replace({ name: 'backtests', query: { view: 'archive', archive_run: archiveLookup || undefined } })">
           <label>按 Run ID 查询 <input v-model.trim="archiveLookup" pattern="[0-9a-f]{64}" maxlength="64" /></label>
           <button type="submit">查询</button>
@@ -77,6 +65,8 @@ const runExperiment = computed(() => view.value === 'validation' ? !advancedVali
           <RouterLink :to="{ name: 'backtests', query: { view: 'validation' } }" :aria-current="view === 'validation' && !advancedValidation ? 'page' : undefined">固定样本外</RouterLink>
           <RouterLink :to="{ name: 'backtests', query: { view: 'validation', mode: 'advanced' } }" :aria-current="view === 'validation' && advancedValidation ? 'page' : undefined">滚动与多模板</RouterLink>
           <RouterLink :to="{ name: 'backtests', query: { view: 'rollover' } }" :aria-current="view === 'rollover' ? 'page' : undefined">换月验收</RouterLink>
+          <RouterLink to="/research?view=oos">样本外方案</RouterLink>
+          <RouterLink to="/simulations?source=option-paper">期权买方验证</RouterLink>
         </nav>
         <BacktestRolloverEvidence v-if="view === 'rollover'" />
         <BacktestRunExperiment v-else-if="runExperiment" :key="[view, route.query.source_run].join('/')" :validation="view === 'validation'" />

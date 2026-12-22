@@ -104,3 +104,16 @@ export function orderPreparation(rows: PreparationRow[]) {
     + (row.previous && row.previous !== row.contract ? 0 : 1)
   return [...rows].sort((a, b) => weight(a) - weight(b) || a.product.localeCompare(b.product))
 }
+
+export function systemIndicator(health: RuntimeHealthResponse | undefined, now: number) {
+  if (!health) return '状态待核验'
+  const age = now - Date.parse(health.generated_at)
+  if (!Number.isFinite(age) || age > 120_000 || age < -30_000) return '状态待核验'
+  const live = health.components.live_market
+  const { gap, unverified } = liveCoverageBreakdown(displayCoverage(live))
+  if (gap) return `行情缺口 ${gap}`
+  if (unverified || needsAttention(live?.status) || (live?.coverage_state && needsAttention(coverageLabel(live)))) return '行情待查'
+  if (health.status !== 'ok' || componentRows(health).some(row => needsAttention(row.status))
+    || (health.runtime_identity && health.runtime_identity.status !== 'matched')) return '运行待查'
+  return '运行状态'
+}

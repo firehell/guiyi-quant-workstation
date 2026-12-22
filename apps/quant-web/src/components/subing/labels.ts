@@ -12,3 +12,8 @@ export const portfolioStates: Record<string, string> = {
   HISTORICAL_RESULT: '历史回放 · 窗口结果', OPEN: '持仓', PENDING: '待执行', COMPLETED: '空仓',
 }
 export const portfolioMoney = (value: unknown) => value == null ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 })
+Object.assign(labels, {
+  PORTFOLIO_DAILY_LOSS: '组合日亏触及上限', PORTFOLIO_VALUATION_UNPROVEN: '持仓估值待核验',
+  PORTFOLIO_OPEN_COST_EXCEEDS_DAY_BUDGET: '开仓成本超过日亏预算', PORTFOLIO_MARGIN_LIMIT: '保证金超限',
+  ROLLOVER_INTERRUPTED: '换月中断', BUY: '买入', SELL: '卖出', REDUCE: '减仓',
+})
