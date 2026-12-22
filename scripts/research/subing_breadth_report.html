@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>苏冰 · 胜率与品种适配</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#193e40;background:#f5f6f2;font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{max-width:1340px;margin:auto;padding:24px 4%}header{background:#103c40;color:#fff}header>div{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap}
+h1{font-size:clamp(24px,4vw,36px);letter-spacing:.02em;margin:7px 0}h2{font-size:21px;margin:28px 0 4px}h3{margin:0 0 6px}
+small{font-size:13px;color:#597171}header small{color:#d1e8df}a{color:#136e6e;text-underline-offset:3px}
+header a{border:1px solid #95cdb8;color:#fff;padding:9px 15px;border-radius:6px;text-decoration:none}
+header strong{font-size:12px;letter-spacing:.14em;color:#f7d89d}nav,.tools,.flex{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+nav{border-bottom:1px solid #cddad7;margin-bottom:16px;gap:24px}
+button,select{color:#22504f;border:1px solid #bdd2cd;font:inherit;border-radius:6px;background:#fff;padding:6px 12px;cursor:pointer}
+nav button{border:0;border-bottom:3px solid transparent;padding:8px 1px;background:transparent;border-radius:0}
+button[aria-pressed=true]{background:#174e4e;color:white;border-color:#174e4e}
+nav button[aria-pressed=true]{background:transparent;color:#103c40;border-bottom-color:#147b69;font-weight:700}
+.tools{margin-bottom:16px}.tools label{margin-right:15px}.box,details{border:1px solid #d5e2df;background:white;border-radius:10px;margin:12px 0;overflow:auto}
+table{width:100%;white-space:nowrap;border-collapse:collapse;text-align:right;font-size:14px}
+th,td{padding:10px 13px;border-bottom:1px solid #edf0ed}
+th{font-weight:500;color:#516864;background:#e6efea;font-size:13px}td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:inherit}
+tr{background:white}tr:hover,tr.selected{background:#eef7f3}tr:last-child td{border:0}td a{font-size:13px}
+.plus{color:#a43c23}.minus{color:#00735e}.plain{color:#546966}
+.alert{border-left:3px solid #bd8838;background:#fbf3df;padding:12px 15px;color:#644f2b;font-size:14px}
+p{margin:5px 0 12px}.note{font-size:14px;color:#526966}.stat{flex:1;min-width:160px;padding:14px 17px;background:white;border:1px solid #d5e2df;border-radius:9px}
+.stat b{display:block;font-size:24px;letter-spacing:-.02em}.padded,details{padding:16px}summary{cursor:pointer}
+.legend{padding:2px 10px;border-left:4px solid;font-size:13px}svg{display:block;width:100%;min-width:620px}
+svg text{font-size:12px;fill:#556a6c}footer{margin:22px 0 28px;font-size:13px;color:#526966}footer a{margin-right:22px}
+@media(max-width:620px){header>div,main{padding:18px 12px}nav{gap:14px}th,td{padding:9px 10px}.stat{min-width:140px}.stat b{font-size:21px}.tools label{margin:0}}
+</style></head>
+<body>
+<header><div><section><strong>归一量化　/　离线研究</strong><h1>苏冰 · 胜率与品种适配</h1>
+<small>20 品种　·　两个历史窗口　·　332 个新回测与 82 个原始对照</small></section>
+<a href="review.html">集中批注 14 张图 ↗</a></div></header>
+<main><nav id="nav"></nav><div class="tools" id="tools"></div><section id="view"></section>
+<details><summary>四个对照分别改了什么</summary>
+<p>原流程先按过去五日走势强度、行业内其他品种方向筛选，使用 15、30、60 分钟入场，浮盈后逐级交接。单品种按预算分段建仓，共享账户按原足额方案开仓。每次从 100 万元空仓开始。</p>
+<ol><li>单独兑现。保留原入场。交接前有利价格变动达到信号之前 14 根真实波幅均值，按主管周期收盘发出全平申请。</li>
+<li>平台站稳。沿用原退出。刚离开平台时先等，突破后的三根收盘都在外侧才解除这条限制，仍需满足原机会条件。</li>
+<li>再筛波幅。站稳流程中，过去 14 根平均真实波幅不足当日 8 跳或缺失，取消当次机会。先筛各周期，再处理同刻冲突。</li>
+<li>分行情退出。沿用波幅筛选。盘前五日走势与信号同向且走势效率至少一半时保留原退出，其他机会使用单独兑现规则。</li></ol>
+<p>参数是研究假设。真实波幅取当根高低差及高、低相对前收距离三者的最大值。此处使用算术平均。初始保护保留原均线加减 15 点。</p></details>
+<footer><a href="../../docs/research/subing-breadth.md">研究记录</a><a href="../subing-dynamic-20261222/index.html">上一轮八批对照</a>仅用于历史研究　·　未接管持续 Paper　·　2027 年一季度留出</footer>
+</main>
+<script id="data" type="application/json">@@PAYLOAD@@</script>
+<script>
+'use strict'
+const $=id=>document.getElementById(id),data=JSON.parse($('data').textContent)
+const names={ap:'苹果',c:'玉米',cf:'棉花',cj:'红枣',fg:'玻璃',i:'铁矿石',j:'焦炭',jm:'焦煤',lh:'生猪',m:'豆粕',ma:'甲醇',oi:'菜籽油',p:'棕榈油',pk:'花生',pp:'聚丙烯',sa:'纯碱',sr:'白糖',ta:'PTA',ur:'尿素',v:'聚氯乙烯'}
+const arms={baseline:'原流程',cash:'单独兑现',stand:'平台站稳',width:'再筛波幅',adaptive:'分行情退出'}
+const windows={universe:'前窗 · 2023-01-03 至 2024-03-29',forward:'后窗 · 2024-07-01 至 2026-06-30'}
+const state={page:'共享资金',arm:'adaptive',ticks:'1',window:'forward',period:'all',product:'jm'}
+const fmt=(v,n=0)=>v==null?'—':Number(v).toLocaleString('zh-CN',{minimumFractionDigits:n,maximumFractionDigits:n})
+const pct=v=>v==null?'—':fmt(v,2)+'%',win=r=>r.closed?pct(r.wins/r.closed*100):'—'
+const count=r=>r.wins+' / '+r.closed
+const cash=v=>v==null?'—':'<span class="'+(v>0?'plus':v<0?'minus':'plain')+'">'+(v>0?'+':'')+fmt(v,2)+'</span>'
+const product=p=>names[p]+' '+p.toUpperCase(),list=ps=>ps.length?ps.map(p=>names[p]).join('、'):'无'
+const href=(path,name='原件')=>'<a href="../../'+path+'">'+name+' ↗</a>'
+const table=(titles,rows)=>'<div class="box"><table><thead><tr>'+titles.split('|').map(t=>'<th>'+t+'</th>').join('')+'</tr></thead><tbody>'+rows.map(c=>'<tr class="'+(c[0]===arms[state.arm]?'selected':'')+'">'+c.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
+const note=s=>'<p class="note">'+s+'</p>',alertLine=s=>'<p class="alert">'+s+'</p>',title=s=>'<h2>'+s+'</h2>'
+const tiles=items=>'<div class="flex">'+items.map(([label,value,detail])=>'<div class="stat"><small>'+label+'</small><b>'+value+'</b><small>'+detail+'</small></div>').join('')+'</div>'
+const select=(key,label,values)=>'<label>'+label+' <select data-control="'+key+'">'+Object.entries(values).map(([k,v])=>'<option value="'+k+'" '+(k===state[key]?'selected':'')+'>'+v+'</option>').join('')+'</select></label>'
+const ticks=()=>select('ticks','单边滑点',{'1':'1 跳','2':'2 跳'}),cost=r=>String(r.ticks)===state.ticks
+const choice=()=>select('arm','对照',arms),periods={'15m':'15 分钟','30m':'30 分钟','60m':'60 分钟'}
+const chooseWindow=()=>select('window','窗口',windows)
+function plot(rows){
+ const values=rows.flatMap(r=>r.equity.map(Number)),low=Math.floor(Math.min(...values,1000000)/50000)*50000,high=Math.ceil(Math.max(...values,1000001)/50000)*50000
+ const colors=['#24596d','#bb6824','#7067a1','#0b8872'],x=i=>80+876*i/(data.dates.length-1),y=v=>24+224*(high-Number(v))/(high-low)
+ let line='<div class="box padded"><div class="flex">'+rows.map((r,i)=>'<span class="legend" style="border-color:'+colors[i]+'">'+arms[r.arm]+'</span>').join('')+'</div><svg viewBox="0 0 985 286" role="img" aria-label="同一时段四种管理方案的日结权益曲线">'
+ for(let i=0;i<=4;i++){
+  const v=low+(high-low)*i/4
+  line+='<text x="67" y="'+(y(v)+4)+'" text-anchor="end">'+fmt(v/10000,1)+' 万</text><path stroke="#dce6e2" d="M80 '+y(v)+'h876"/>'
+  const idx=Math.floor(i*(data.dates.length-1)/4)
+  line+='<text x="'+x(idx)+'" y="274" text-anchor="'+(i===4?'end':'middle')+'">'+data.dates[idx]+'</text>'
+ }
+ line+='<path stroke="#748e89" stroke-dasharray="6 5" d="M80 '+y(1000000)+'h876"/>'
+ return line+rows.map((r,i)=>'<polyline fill="none" stroke-width="1.9" stroke="'+colors[i]+'" points="'+r.equity.map((v,k)=>x(k).toFixed(2)+','+y(v).toFixed(2)).join(' ')+'"/>').join('')+'</svg></div>'
+}
+function portfolio(){
+ const rows=data.portfolio.filter(cost)
+ return note(windows.forward+'，484 个交易日。每种方法为一个 20 品种共享资金账户，足额开仓，最多同时持有五个品种。')+
+ table('管理方式|胜率|胜 / 已平|已平净额|期末净额|最大日结回撤|正贡献品种|期末手数|核验',rows.map(r=>[arms[r.arm],win(r),count(r),cash(r.closed_net),cash(r.net),pct(r.drawdown_pct),r.positive+' / 20',r.open_qty,href(r.path)+'　'+href(r.proof,'核验')]))+
+ plot(rows)+alertLine('胜率按全部平仓后的整轮净盈统计。净额另含期末持仓估值。前后窗口均已用于历史研究，不能证明未来收益。')+
+ title('收益集中度与风险')+table('方法|最大盈利轮|前三轮盈利合计|全期净额|提前止盈触发|日损停开|峰值保证金|手续费',rows.map(r=>[arms[r.arm],cash(r.top),cash(r.top3),cash(r.net),r.targets.take||0,r.checks.stops,pct(r.peak_margin_pct),fmt(r.fees,2)]))+
+ note('提前止盈按管理申请计数。保证金峰值沿用引擎记录，独立核验覆盖日结、资金准入和记录在案的停开。')+
+ title('原账户贡献最高的三个品种都不开仓，还能盈利吗？')+
+ note('根据原流程一跳的已知结果固定禁开聚丙烯、焦煤、PTA。20 个品种仍参与排名，另外 17 个竞争同一账户资金。每行均由原生回测中心重新撮合。这项压力检查使用了事后信息。')+
+ table('方法|原账户净额|禁开后净额|禁开后已平净额|胜 / 已平|胜率|最大日结回撤|期末手数|正贡献品种|原件',data.stress.filter(cost).map(r=>[arms[r.arm],cash(rows.find(x=>x.arm===r.arm).net),cash(r.net),cash(r.closed_net),count(r),win(r),pct(r.drawdown_pct),r.open_qty,r.positive+' / 17',href(r.path)+'　'+href(r.proof,'核验')]))+
+ title('各品种对账户的净贡献')+note('同一账户中各品种会竞争资金。各列为历史归属，含未平仓估值，去掉某品种后资金路径会改变。')+
+ table('品种|'+rows.map(r=>arms[r.arm]+' · 净额 |胜 / 已平').join('|'),Object.keys(names).map(p=>[product(p),...rows.flatMap(r=>[cash(r.by_product[p].net),count(r.by_product[p])])]))
+}
+function matrix(){
+ const rows=data.matrix.filter(r=>cost(r)&&r.window===state.window),r=rows.find(r=>r.arm===state.arm)
+ return tiles([['已平整轮胜率',win(r),count(r)+' 轮'],['期末净额为正',r.positive+' / 20','已平净额为正 '+r.positive_closed+' 个'],['品种净额中位数',cash(r.median),'独立账户 · 元'],['同品种胜率提升',r.arm==='baseline'?'—':r.improved+' / '+r.compared,'双方均有已平轮次时比较']])+
+ title('同一档成本下的 20 个独立账户')+
+ note('每品种 100 万元，按预算分段建仓。胜率按已平轮次合并。品种中位数保留零交易账户。期末净额含未平仓估值。净额改善包含零开仓避亏。')+
+ table('方法|胜率|胜 / 已平|已平为正|期末为正|零开仓|净额中位数|回撤中位数|净额改善|其中零开仓避亏|平均每轮净额',rows.map(x=>[arms[x.arm],win(x),count(x),x.positive_closed,x.positive,x.no_entry,cash(x.median),pct(x.median_dd),x.arm==='baseline'?'—':x.better_net+' / 20',x.arm==='baseline'?'—':x.avoided,cash(x.mean)]))+
+ note(arms[state.arm]+'中，已平净额不为正、计入期末余仓才转正的品种有 '+list(r.mark_only)+'。')+
+ title('利润和损失的变化')+
+ table('方法|平均盈利轮|平均亏损轮|止盈触发|波幅不足|波幅缺失|等待平台',rows.map(x=>[arms[x.arm],cash(x.avg_win),cash(x.avg_loss),x.take,x.vetoes.LOW_WIDTH||0,x.vetoes.UNKNOWN_WIDTH||0,x.vetoes.AWAIT_PLATFORM||0]))+
+ note('后三列按被拦截的周期信号计，包含同刻多周期和观察中的复查。')+
+ title('按最终退出原因核对 · '+arms[r.arm])+
+ table('退出原因|胜 / 已平|胜率|已平净额',Object.entries(r.causes).filter(([k])=>k.startsWith('exit=')).map(([k,[w,n,sum]])=>[reason(k.slice(5)),w+' / '+n,pct(w/n*100),cash(sum)]))+
+ note('按实际结果分组。不能用移除失败交易的办法预估改变退出条件后的收益。')
+}
+function reason(code){
+ const names={B19_STRICT_MANAGING_CLOSE_THROUGH_EMA21:'收破管理均线',BREADTH_MEAN_RANGE_CLOSE:'达到一份平均波幅',TRAILING_CLOSE:'移动保护',OPENING_PLATFORM_RETURN:'回到开仓平台',DAILY_NO_PROFIT:'日线未盈利',P9_MANAGEMENT_CLOSE_REACHED_INITIAL_PROTECTION:'初始保护',P14_CURRENT_15M_OR_30M_LOSS_AT_1450:'尾盘浮亏',P11_60M_HELD_SIX_OR_MORE_CURRENT_REMAINING_LOSS:'小时持仓超时',DIVERGENCE_CROSS:'背离反叉',T6_SIX_FULL_60M_AFTER_HANDOVER_CURRENT_REMAINING_LOSS:'交接后六小时浮亏',RANK1_CHANGED_CLOSE_OLD:'换月旧腿平仓'}
+ return names[code]||code
+}
+function markets(){
+ const group=data.accounts.filter(r=>r.arm===state.arm&&cost(r))
+ const pick=(p,w)=>group.find(r=>r.window===w&&r.product===p)
+ const item=data.migration.find(r=>r.arm===state.arm)
+ const transfer=state.period==='all'
+ return note('前窗 300 日，后窗 484 日。期末净额和迁移筛选含余仓估值，已平仅统计整轮平仓。周期拆分按首次入场归属，含交接后的结果，不代表只运行该周期的收益。')+
+ (transfer?alertLine('按前窗两档净额为正、各至少五轮筛得 '+list(item.front)+'。后窗两档仍为正的有 '+list(item.survived)+'。'):
+ alertLine('按首次入场周期拆分，两个窗口和两档滑点贡献均为正的品种为 '+list(item.periods[state.period])+'。该交集是事后筛选。'))+
+ table('品种|前窗已平|期末净额|余仓|胜 / 已平|胜率|后窗已平|期末净额|余仓|胜 / 已平|胜率|前后原件',
+ Object.keys(names).map(p=>{
+  const both=[pick(p,'universe'),pick(p,'forward')]
+  return [product(p),...both.flatMap(x=>{
+    const r=transfer?x:x.by_frequency[state.period]
+    return r?[cash(transfer?x.closed_net:x.by_period_closed[state.period]),cash(r.net),r.open_qty,count(r),win(r)]:['—','—',0,'0 / 0','—']
+  }),both.map((x,i)=>href(x.path,i?'后窗':'前窗')).join('　')]
+ }))+
+ title('跨期检查 · 20 品种全账户')+
+ table('方法|前窗入选|后窗两档仍正|后窗另满足轮次|两窗两档期末均正|其中已平也均正',data.migration.map(r=>[arms[r.arm],list(r.front),list(r.survived),list(r.sampled),list(r.stable),list(r.closed_positive)]))+
+ note('后窗另满足轮次指两档各至少平仓五轮。这是小样本提示，不能证明稳定性。')
+}
+function receipts(){
+ const rows=data.accounts.filter(r=>r.product===state.product&&r.window===state.window)
+ return title(product(state.product)+' · 原生成交与日结核对')+
+ table('方法|滑点|申请|追加成交|胜 / 已平|胜率|已平净额|期末净额|最大日结回撤|期末手数|手续费|明细',
+ rows.slice().sort((a,b)=>Object.keys(arms).indexOf(a.arm)-Object.keys(arms).indexOf(b.arm)||a.ticks-b.ticks)
+ .map(r=>[arms[r.arm],r.ticks+' 跳',r.applications,r.additions,count(r),win(r),cash(r.closed_net),cash(r.net),pct(r.drawdown_pct),r.open_qty,fmt(r.fees,2),href(r.path)]))+
+ title('按交易日连续三等分')+note('保留跨段持仓，按日结变化分段，三个区间没有独立重启。')+
+ table('方法|滑点|第一段|第二段|第三段|提前止盈申请|波幅精确复核',rows.map(r=>[arms[r.arm],r.ticks+' 跳',...r.thirds.map(cash),r.targets.take||0,r.targets.exact_checks||0]))+
+ note('原流程和只改变入场的对照没有新增波幅止盈。'+href(data.proofs.find(x=>x.includes('/'+state.window+'/'+state.product+'/')),'查看该组八个新回测的核验记录'))
+}
+const pages={
+ '共享资金':[ticks,portfolio],
+ '跨品种对照':[()=>chooseWindow()+ticks()+choice(),matrix],
+ '品种与周期':[()=>choice()+ticks()+select('period','入场周期',{all:'所有周期',...periods}),markets],
+ '原始记录':[()=>select('product','品种',Object.fromEntries(Object.keys(names).map(p=>[p,product(p)])))+chooseWindow(),receipts]
+}
+function render(){
+ $('nav').innerHTML=Object.keys(pages).map(k=>'<button data-tab="'+k+'" aria-pressed="'+(k===state.page)+'">'+k+'</button>').join('')
+ const [tools,view]=pages[state.page]
+ $('tools').innerHTML=tools()
+ $('view').innerHTML=view()
+}
+$('nav').addEventListener('click',e=>{if(Object.hasOwn(pages,e.target.dataset.tab)){state.page=e.target.dataset.tab;render()}})
+$('tools').addEventListener('change',e=>{const k=e.target.dataset.control;if(Object.hasOwn(state,k)){state[k]=e.target.value;render()}})
+render()
+</script>
+</body>
+</html>

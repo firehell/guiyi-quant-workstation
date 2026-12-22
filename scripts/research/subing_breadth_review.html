@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>苏冰 · 集中看图批注</title>
+<style>
+:root{--ink:#18373a;--brand:#105d5e;--muted:#526869;--line:#d7e2df;--gold:#ebbe66;--jump:125px}
+*{box-sizing:border-box}body{margin:0;background:#f3f5f2;color:var(--ink);font:15px/1.55 system-ui,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+.wrap{width:min(1360px,95%);margin:auto}
+header{background:#163b3c;color:#fff;padding:24px 0}
+header .wrap,.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+header .wrap,.spread{justify-content:space-between}header small{color:#f5cd84;letter-spacing:.12em}header p{color:#d4e4e2;max-width:760px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(24px,3vw,32px);font-weight:620;letter-spacing:.05em}
+h2{font-size:19px;font-weight:650}h3{font-size:17px}small{font-size:13px;color:var(--muted)}
+a{color:var(--brand)}button,textarea,input{font:inherit}button{padding:7px 12px;border-radius:7px;border:1px solid #bdd1cd;color:var(--brand);background:white;cursor:pointer;font-weight:550}
+button:hover,.option:hover span{background:#f2f8f6;border-color:var(--brand)}
+button.primary{background:var(--brand);color:white;border-color:var(--brand)}button.primary:hover{background:#174b4b}
+button:focus-visible,a:focus-visible,textarea:focus-visible,.option input:focus-visible+span{outline:3px solid var(--gold);outline-offset:1px}
+.dock{position:sticky;top:0;background:#fff;box-shadow:0 2px 9px #12312c0d;border-bottom:1px solid var(--line);z-index:2}
+.dock .wrap{padding:10px 0}.meter{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+progress{height:8px;accent-color:var(--brand);max-width:120px;border:0;border-radius:5px;background:#e4ecea}
+progress::-webkit-progress-bar{background:#e4ecea;border-radius:5px}progress::-webkit-progress-value{background:var(--brand);border-radius:5px}
+nav{display:flex;gap:6px;overflow-x:auto;padding:5px 1px 2px;margin-top:5px;align-items:center;white-space:nowrap}
+nav a{color:var(--muted);font-weight:600;text-decoration:none;font-size:13px;line-height:27px;min-width:48px;text-align:center;border-radius:5px;border:1px solid var(--line)}
+nav a[data-progress=partial]{background:#fff5dc;border-color:#e5c17b;color:#765110}
+nav a[data-progress=done]{background:#d9efea;color:#16544f;border-color:#b6d8cf}
+nav a[aria-current=true]{box-shadow:inset 0 -3px var(--brand);color:var(--ink)}
+nav small{margin:0 5px}section,article{background:#fff;border:1px solid var(--line);border-radius:14px;margin:20px 0;scroll-margin-top:var(--jump)}
+section{display:grid;grid-template-columns:minmax(0,1fr) minmax(305px,27%);align-items:start}
+.chart{min-width:0;padding:19px 22px;overflow-wrap:anywhere}.chart p{margin:7px 0;font-size:14px;color:#42595d}
+.chart svg{display:block;width:100%;min-width:650px;font-size:13px;fill:#415965}
+.graphic{overflow:auto;margin:7px 0 11px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+td,th{text-align:left;padding:6px;background:#f4f7f6;border-bottom:1px solid #fff}th{color:var(--muted);font-size:13px}
+aside{border-left:1px solid var(--line);padding:20px 19px 24px;position:sticky;top:var(--jump)}
+fieldset{border:0;padding:0;min-width:0;margin:20px 0}
+legend,label[for]{font-weight:600;padding:0;margin-bottom:7px;display:block}
+.options{display:flex;flex-wrap:wrap;gap:5px}.option{position:relative;cursor:pointer;flex:1;white-space:nowrap}
+.option input{position:absolute;opacity:0;width:1px;height:1px}
+.option span{display:block;text-align:center;border:1px solid #c7d5d1;border-radius:6px;color:var(--muted);padding:7px;font-size:14px}
+.option input:checked+span{color:white;background:var(--brand);border-color:var(--brand)}
+.option input[value=""]:checked+span{background:#eaf0ee;color:#334f4c;border-color:#b5c6c3}
+input[type=checkbox]{accent-color:var(--brand);width:17px;height:17px;vertical-align:middle;margin:0 5px 2px 0}
+textarea{display:block;width:100%;resize:vertical;padding:10px;border:1px solid #c2d1cc;border-radius:7px;color:var(--ink);line-height:1.6}
+.notes{margin:16px 0}.assist{color:var(--muted);font-size:14px;margin:5px 0}.seen{cursor:pointer}
+.warn{color:#963e11;background:#fff2d0;border-radius:6px;padding:3px 7px}
+article{padding:20px}footer{padding:8px 0 44px;color:var(--muted)}summary{cursor:pointer}code{overflow-wrap:anywhere;font-size:13px}
+dialog{color:var(--ink);border:1px solid var(--line);width:min(670px,95%);border-radius:12px;padding:24px}
+dialog::backdrop{background:#0f2d3466}dialog textarea{height:45vh;margin:16px 0}
+@media(max-width:1040px){section{display:block}.chart{padding:15px}aside{position:static;border:0;border-top:1px solid var(--line)}.option{flex:0 1 auto}.option span{min-width:68px}progress{display:none}}
+@media(max-width:680px){header{padding:15px 0}body{font-size:14px}button{padding:6px 8px}.dock .wrap{padding:7px 0}.row{gap:6px}.meter{gap:6px}nav{margin-top:2px}nav small{margin:0}nav a{min-width:43px}.chart,.notes,aside{padding:12px}.notes{padding:0}.chart p,td,th{font-size:13px}h2{font-size:16px}td,th{padding:4px}.option span{min-width:57px}section{margin:12px 0}}
+@media print{.dock,button,footer{display:none}section{display:block;break-inside:avoid}aside{position:static}.chart svg{min-width:0}.option input:not(:checked)+span{display:none}}
+</style>
+</head>
+<body>
+<header><div class="wrap"><div><small>归一量化　/　苏冰历史图复核</small>
+<h1>集中看图批注</h1>
+<p>12 张入场图假设空仓，按图示方向和真实成交量判断。2 张持仓图只看首次管理时点。无法判断可选“未判”，认出熟图请勾选。所有判断仅保存在本机。</p></div></div></header>
+<div class="dock"><div class="wrap">
+<div class="row spread"><div class="meter"><strong id="count"></strong><progress id="progress" value="0" max="14"></progress><small id="saveState" role="status"></small></div>
+<div class="row"><button id="first">找未判</button><button id="restore">导入草稿</button>
+<input type="file" id="file" accept=".json,application/json" hidden>
+<button id="copy">复制全部</button><button id="download" class="primary">导出答案</button></div></div>
+<nav id="nav" aria-label="跳转题号"></nav>
+</div></div>
+<noscript>请用支持 JavaScript 的浏览器打开此文件，以便保存和导出批注。</noscript>
+<main class="wrap">
+<p class="assist" style="margin-top:14px">点击题号跳转。绿色 ✓ 表示完整作答，浅黄表示部分作答。小屏可左右滑动图表，最右侧浅黄列为当根。建议分段导出 JSON 备份，恢复时选择“导入草稿”。</p>
+@@CARDS@@
+<article id="overall">
+<label for="summary">整组批注</label><textarea id="summary" rows="4" placeholder="可选。多个图共同适用的规则、需要区分的情形，或想补充的判断依据。"></textarea>
+<p class="assist">“复制全部”生成可直接粘贴的中文反馈。“导出答案”包含全部 14 题、未判项、熟图标记、逐题备注和整组批注，供稍后恢复。</p>
+<div class="row"><button id="copyEnd">复制全部</button><button class="primary" id="downloadEnd">导出答案</button><a href="#D01">回到第一题</a></div>
+</article>
+<footer><details><summary>公开题面与封存凭据</summary><p>只合并原题的可见图表和文字。原题编号、行情截面与判断封存摘要保持不变。这两组历史题尚未据此评分。</p><div id="receipts"></div></details>
+<p class="assist">草稿取决于此浏览器和文件位置。移动文件、更换设备或清理浏览器数据前请导出备份。页面不会自动上传。</p></footer>
+</main>
+<dialog id="manual"><h3>复制全部批注</h3><p>浏览器未提供自动复制权限，请复制下方已选中的全文。</p>
+<textarea id="plain" readonly></textarea><button id="close">关闭</button></dialog>
+<script id="proofs" type="application/json">@@PROOFS@@</script>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const groups={blind:'入场',holding:'持仓'}
+const proofs=JSON.parse($('proofs').textContent)
+const cards=[...document.querySelectorAll('section[data-group]')]
+const labels={NEAR:'近',FAR:'远',OPEN:'开仓',OBSERVE:'观察',SKIP:'放弃',HOLD:'继续持有',REDUCE:'减仓',CLEAR:'清仓',ADD:'加仓',HANDOVER:'交上级管理'}
+const fields={blind:{geometry:['NEAR','FAR'],action:['OPEN','OBSERVE','SKIP']},holding:{action:['HOLD','REDUCE','CLEAR','ADD','HANDOVER']}}
+const format='subing-breadth-review-v1'
+const storageKey=[format,proofs.blind.commitment,proofs.holding.commitment].join(':')
+const groupCards=key=>cards.filter(c=>c.dataset.group===key)
+const choice=(card,field)=>card.querySelector('input[name="'+card.id+'-'+field+'"]:checked')?.value||null
+function options(card,key){
+  const name=card.id+'-'+key
+  const radio=['',...fields[card.dataset.group][key]].map(v=>'<label class="option"><input type="radio" name="'+name+'" value="'+v+'" '+(!v?'checked':'')+'><span>'+(labels[v]||'未判')+'</span></label>')
+  return '<fieldset><legend>'+(key==='geometry'?'交点离零轴':'当根决定')+'</legend><div class="options">'+radio.join('')+'</div></fieldset>'
+}
+for(const [key,title] of Object.entries(groups)){
+  const proof=proofs[key]
+  $('receipts').insertAdjacentHTML('beforeend','<p>'+title+'判断　<code>'+proof.commitment+'</code></p><p>'+title+'题面　<code>'+proof.page_sha256+'</code></p>')
+  $('nav').insertAdjacentHTML('beforeend','<small>'+title+'</small>')
+  for(const card of groupCards(key)){
+    const id=card.id
+    const graph=document.createElement('div'),svg=card.querySelector('svg')
+    graph.className='graphic'
+    svg.replaceWith(graph)
+    graph.append(svg)
+    const note=key==='blind'?'近远、上级方向或仍需等待的条件':'例如手数、管理周期和触发条件'
+    card.insertAdjacentHTML('beforeend','<aside><div class="row spread"><h3>'+title+'判断</h3><small>'+id+'</small></div>'+
+      Object.keys(fields[key]).map(k=>options(card,k)).join('')+
+      '<label class="seen"><input type="checkbox" id="'+id+'-seen">我已见过这张图</label>'+
+      '<div class="notes"><label for="'+id+'-note">我的批注</label><textarea id="'+id+'-note" rows="4" placeholder="可选，'+note+'"></textarea></div>'+
+      '<div class="row spread"><small id="'+id+'-status"></small><a href="#'+(cards[cards.indexOf(card)+1]?.id||'overall')+'">'+(card===cards.at(-1)?'整组批注':'下一题')+' ↓</a></div></aside>')
+    $('nav').insertAdjacentHTML('beforeend','<a href="#'+id+'" id="go-'+id+'">'+id+'</a>')
+  }
+}
+$('nav').insertAdjacentHTML('beforeend','<a href="#overall" id="go-overall">总评</a>')
+function read(card){
+  const result={case:card.id,seen:$(card.id+'-seen').checked,note:$(card.id+'-note').value}
+  for(const k of Object.keys(fields[card.dataset.group]))result[k]=choice(card,k)
+  return result
+}
+function snapshot(){
+  const result={format,summary:$('summary').value}
+  for(const k of Object.keys(groups))result[k]={...proofs[k],answers:groupCards(k).map(read)}
+  return result
+}
+function validate(data){
+  if(data?.format!==format||typeof data.summary!=='string')return false
+  return Object.keys(groups).every(k=>{
+    const item=data[k],list=groupCards(k)
+    return item&&Object.entries(proofs[k]).every(([name,pin])=>item[name]===pin)&&
+      Array.isArray(item.answers)&&item.answers.length===list.length&&item.answers.every((a,i)=>
+        a?.case===list[i].id&&typeof a.seen==='boolean'&&typeof a.note==='string'&&
+        Object.entries(fields[k]).every(([name,values])=>a[name]===null||values.includes(a[name])))
+  })
+}
+function apply(data){
+  $('summary').value=data.summary
+  for(const k of Object.keys(groups))for(const a of data[k].answers){
+    $(a.case+'-seen').checked=a.seen
+    $(a.case+'-note').value=a.note
+    for(const name of Object.keys(fields[k]))for(const input of document.getElementsByName(a.case+'-'+name)){
+      input.checked=input.value===(a[name]||'')
+    }
+  }
+}
+function refresh(){
+  let done=0
+  for(const card of cards){
+    const a=read(card),nav=$('go-'+card.id)
+    const full=a.action&&(card.dataset.group==='holding'||a.geometry)
+    nav.dataset.progress=full?'done':a.action||a.geometry||a.seen||a.note?'partial':'empty'
+    nav.textContent=card.id+(full?' ✓':'')
+    $(card.id+'-status').textContent=full?'已答':a.action||a.geometry?'部分作答':'未判'
+    if(full)done++
+  }
+  $('progress').value=done
+  $('count').textContent='已答 '+done+' / '+cards.length
+}
+let stored=null,unsaved=false,blocked=false
+function state(text,warn=false){
+  $('saveState').textContent=text
+  $('saveState').className=warn?'warn':''
+}
+function save(){
+  refresh()
+  unsaved=true
+  try{
+    if(blocked||localStorage.getItem(storageKey)!==stored){
+      blocked=true
+      state('草稿有冲突，请先导出当前答案',true)
+      return
+    }
+    const text=JSON.stringify(snapshot())
+    localStorage.setItem(storageKey,text)
+    if(localStorage.getItem(storageKey)!==text)throw new Error()
+    stored=text
+    unsaved=false
+    state('已保存到本机 '+new Date().toLocaleTimeString('zh-CN',{hour12:false}))
+  }catch{state('无法自动保存，请先导出答案',true)}
+}
+try{
+  stored=localStorage.getItem(storageKey)
+  if(stored!==null){
+    const data=JSON.parse(stored)
+    if(!validate(data))throw new Error()
+    apply(data)
+    state('已恢复本机草稿')
+  }else state('作答后自动保存在本机')
+}catch{
+  blocked=stored!==null
+  state(blocked?'原草稿不匹配，未覆盖':'浏览器未开放本机存储，请导出答案',true)
+}
+refresh()
+document.querySelector('main').addEventListener('input',save)
+window.addEventListener('beforeunload',e=>{if(unsaved){e.preventDefault();e.returnValue=true}})
+window.addEventListener('storage',e=>{
+  if((e.key===storageKey||e.key===null)&&e.newValue!==stored){
+    blocked=true
+    state('另一页更改了草稿。当前批注请先导出',true)
+  }
+})
+$('first').onclick=()=>{
+  const first=cards.find(c=>$('go-'+c.id).dataset.progress!=='done')
+  ;(first||$('overall')).scrollIntoView()
+}
+$('restore').onclick=()=>$('file').click()
+$('file').onchange=async e=>{
+  const file=e.target.files[0]
+  e.target.value=''
+  if(!file)return
+  let data
+  try{
+    data=JSON.parse(await file.text())
+    if(!validate(data))throw new Error()
+  }catch{
+    state('草稿格式、题号或封存凭据不符，未改动本页',true)
+    return
+  }
+  if(!confirm('导入将替换本页当前判断和批注。已备份需要保留的内容吗？'))return
+  apply(data)
+  try{stored=localStorage.getItem(storageKey);blocked=false}catch{}
+  save()
+}
+function exportFile(){
+  const file=new Blob([JSON.stringify(snapshot(),null,2)],{type:'application/json'})
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(file)
+  link.download='subing-review-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),3000)
+  state('已请求导出，请核对下载文件',unsaved)
+}
+function feedback(){
+  const data=snapshot(),lines=['苏冰 · 集中看图批注']
+  for(const [k,title] of Object.entries(groups)){
+    lines.push('',title+'判断','封存摘要 '+data[k].commitment)
+    for(const a of data[k].answers){
+      const answers=[a.case]
+      if(k==='blind')answers.push('交点'+(labels[a.geometry]||'未判'))
+      answers.push(labels[a.action]||'未判',a.seen?'已见过':'未标记熟图')
+      if(a.note)answers.push(a.note)
+      lines.push(answers.join('　'))
+    }
+  }
+  lines.push('','整组批注',data.summary||'无')
+  return lines.join('\n')
+}
+async function copy(){
+  const text=feedback()
+  try{
+    await navigator.clipboard.writeText(text)
+    state('已复制全部 14 题与批注',unsaved)
+  }catch{
+    $('plain').value=text
+    $('manual').showModal()
+    $('plain').select()
+  }
+}
+$('close').onclick=()=>$('manual').close()
+$('copy').onclick=$('copyEnd').onclick=copy
+$('download').onclick=$('downloadEnd').onclick=exportFile
+const dock=document.querySelector('.dock')
+function active(){
+  const target=[...cards,$('overall')].filter(c=>c.getBoundingClientRect().top<dock.offsetHeight+45).at(-1)||cards[0]
+  const nav=$('nav'),current=$('go-'+target.id)
+  if(current.getAttribute('aria-current')==='true')return
+  for(const a of nav.querySelectorAll('a'))a.setAttribute('aria-current',String(a===current))
+  const bounds=current.getBoundingClientRect()
+  if(bounds.left<nav.getBoundingClientRect().left||bounds.right>nav.getBoundingClientRect().right){
+    nav.scrollLeft+=bounds.left-nav.getBoundingClientRect().left-nav.clientWidth/2
+  }
+}
+function layout(){
+  document.documentElement.style.setProperty('--jump',dock.offsetHeight+12+'px')
+  for(const chart of document.querySelectorAll('.graphic'))chart.scrollLeft=chart.scrollWidth
+  active()
+}
+window.addEventListener('scroll',active,{passive:true})
+window.addEventListener('resize',layout)
+new ResizeObserver(()=>document.documentElement.style.setProperty('--jump',dock.offsetHeight+12+'px')).observe(dock)
+layout()
+</script>
+</body></html>
