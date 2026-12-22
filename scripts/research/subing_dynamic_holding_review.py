@@ -168,9 +168,8 @@ document.getElementById('save').onclick = () => {
 </script></body></html>"""
 
 
-def prepare(records: dict) -> dict:
+def collect_cards(records: dict):
     from scripts.research.subing_atr_breadth import PRODUCTS
-    from scripts.research.subing_v5_universe import seal
 
     check(forward.OUTPUT.resolve() == forward.OUTPUT, "INPUT_PATH")
     manifests = forward.manifests(PRODUCTS)
@@ -196,6 +195,13 @@ def prepare(records: dict) -> dict:
             continue
         cards.append(card)
         predictions.append(_prediction(record, card, pin, fill, owner, point))
+    return cards, predictions, missing
+
+
+def prepare(records: dict) -> dict:
+    from scripts.research.subing_v5_universe import seal
+
+    cards, predictions, missing = collect_cards(records)
 
     private, page = HOLDING / "sealed/predictions.json", HOLDING / "public/index.html"
     check(private.resolve() == private and page.resolve() == page, "OUTPUT")

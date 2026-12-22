@@ -16,6 +16,7 @@ import re
 
 from app.backtest_center.codec import digest, encode
 from scripts.research import subing_course_human as human
+from scripts.research.subing_direction import entry_view
 
 ROOT = Path(__file__).resolve().parents[2]
 BLIND = ROOT / "output/subing-dynamic-20261222/blind"
@@ -34,6 +35,8 @@ PROTOCOL = dict(study=STUDY, variant="daily", window="forward", ticks=1, slots=S
                 method="FIRST_OWNED_CROSS_BY_TRADING_MONTH_NO_REPLACEMENT",
                 bars=60, response="NEAR_FAR_AND_OPEN_OBSERVE_SKIP_ACTUAL_VOLUME", exclude_seen=True)
 CHOICES = ("OPEN", "OBSERVE", "SKIP")
+# This exact, already answered page must remain reproducible, including its misleading labels.
+ORIGINAL_PAGE = "c97b870193adc3bc0118f8f8d911b320b83d62ee0f0730a8ebedcc465c1ea412"
 
 
 def check(ok, code):
@@ -237,11 +240,15 @@ def _chart(candles):
     return "".join(parts) + "</svg>"
 
 
-def _section(card):
+def _section(card, *, archived=False):
     case = card["case"]
     candles, opening = card["candles"], card["opening"]
     last, prev = candles[-1], candles[-2]
-    direction = "金叉 · 看多" if card["side"] == "LONG" else "死叉 · 看空"
+    if archived:
+        direction = "金叉 · 看多" if card["side"] == "LONG" else "死叉 · 看空"
+    else:
+        view = entry_view(card)
+        direction = view["cross"] + " · " + view["reason"]
     upper = "".join(
         f'<tr><td>{freq}</td><td>{_local(b["bar_end"])}</td><td>{Decimal(b["close"]):f}</td>'
         f'<td>{Decimal(a["ema"]):.3f} → {Decimal(b["ema"]):.3f}</td></tr>'
@@ -284,7 +291,7 @@ code{overflow-wrap:anywhere}footer{position:sticky;bottom:0;background:#edf2f6;p
 无需推测下一根走势。遇到熟图请勾选，无法判断可留空。</p>
 <p>本页离线使用。可分次导出当前答案，刷新或关闭前请先保存。</p>
 <small>判断封存摘要　<code id="pin">""" + commitment + "</code></small>" + "".join(
-        _section(card) for card in cards) + """
+        _section(card, archived=commitment == ORIGINAL_PAGE) for card in cards) + """
 <footer><button id="save">导出本地答案</button>　<span id="count"></span></footer>
 <script>
 const cards = [...document.querySelectorAll('section')];
@@ -310,26 +317,34 @@ document.getElementById('save').onclick = () => {
 </script></body></html>"""
 
 
-def _publish(cards, predictions, missing):
+def _payload(cards, predictions, missing):
+    return dict(protocol=PROTOCOL, cards_sha256=digest(cards), predictions=predictions,
+                missing_slots=missing, calibration_pin=human.ANSWER_PIN)
+
+
+def _publish(cards, predictions, missing, *, excluded=None):
     from scripts.research.subing_v5_universe import seal
 
     check(cards and [x["case"] for x in cards] == [x["case"] for x in predictions], "CARDS")
-    private = BLIND / "sealed" / "predictions.json"
-    page = BLIND / "public" / "index.html"
-    check(private.resolve() == private and page.resolve() == page, "OUTPUT")
-    payload = dict(protocol=PROTOCOL, cards_sha256=digest(cards), predictions=predictions,
-                   missing_slots=missing, calibration_pin=human.ANSWER_PIN)
-    seal(private, encode(payload).encode())
+    payload = _payload(cards, predictions, missing)
+    if excluded is not None:
+        payload.update(protocol=dict(PROTOCOL, screening="LOCAL_EMA21_CLOSE_SLOPE_V1"),
+                       excluded=excluded)
     pin = digest(payload)
+    folder = BLIND if excluded is None else BLIND / "screened" / pin
+    private = folder / "sealed" / "predictions.json"
+    page = folder / "public" / "index.html"
+    check(private.resolve() == private and page.resolve() == page, "OUTPUT")
+    seal(private, encode(payload).encode())
     html = _page(cards, pin).encode()
     seal(page, html)
     return dict(scope="HISTORICAL_BLIND_PRESENTATION_ONLY", questions=len(cards), unanswered=len(cards),
                 missing_slots=missing, independent_score=None, page=page.relative_to(ROOT).as_posix(),
-                page_sha256=sha256(html).hexdigest(), commitment=pin, protocol=digest(PROTOCOL))
+                page_sha256=sha256(html).hexdigest(), commitment=pin, protocol=digest(payload["protocol"]))
 
 
-def prepare_blind(records):
-    """Use forward daily, one tick. Commit chart decisions before making any questions available."""
+def collect_cards(records):
+    """Rebuild all prespecified slots without publishing or reading responses."""
     from scripts.research import subing_course_forward as forward
     from scripts.research.subing_atr_breadth import PRODUCTS
 
@@ -356,4 +371,23 @@ def prepare_blind(records):
         predictions.append(dict(case=case, run=record["run_id"], factors=pin, source=event["source"],
                                 near=event["near"], action=event["action"], reason=event["reason"],
                                 selected=key in selected, card_sha256=digest(cards[-1])))
-    return _publish(cards, predictions, missing)
+    return cards, predictions, missing
+
+
+def prepare_blind(records):
+    """Reproduce the signed original. For new sheets never replace an excluded slot with a later cross."""
+    cards, predictions, missing = collect_cards(records)
+    if digest(_payload(cards, predictions, missing)) == ORIGINAL_PAGE:
+        return _publish(cards, predictions, missing)
+    pending, decisions, excluded = [], [], []
+    for card, prediction in zip(cards, predictions, strict=True):
+        view = entry_view(card)
+        if view["eligible"]:
+            pending.append(card)
+            decisions.append(prediction)
+        else:
+            excluded.append(dict(prediction=prediction, direction=view))
+    if not pending:
+        return dict(scope="NO_ELIGIBLE_CHARTS", questions=0, unanswered=0, missing_slots=missing,
+                    excluded=[row["prediction"]["case"] for row in excluded], independent_score=None)
+    return _publish(pending, decisions, missing, excluded=excluded)

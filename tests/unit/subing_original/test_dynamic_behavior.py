@@ -154,7 +154,11 @@ def test_card_rejects_unavailable_or_conflicting_facts(freq, index, change):
 def test_blind_packet_links_authenticated_physical_archive_and_run(monkeypatch, tmp_path):
     from scripts.research import subing_course_forward as forward
 
-    raw = encode(dict(physical(), product="jm")).encode()
+    # This fixture is an eligible short. The neutral chart fixture closes ABOVE a flat EMA.
+    series = physical()
+    previous, current = series["frequencies"]["30m"]["bars"][-3:-1]
+    previous["ema"], current["ema"] = "2.4", "2.2"
+    raw = encode(dict(series, product="jm")).encode()
     pin = sha256(raw).hexdigest()
     index = {"jm": dict(rank="rank", pins={"JM2305": pin})}
     monkeypatch.setattr(forward, "FACTORS_PIN", digest(index))
@@ -171,6 +175,8 @@ def test_blind_packet_links_authenticated_physical_archive_and_run(monkeypatch, 
                  rank="rank", factors=index["jm"]["pins"])
     report = b.prepare_blind({"jm": run})
     assert report["questions"] == 1 and report["missing_slots"] == []
+    page = (tmp_path / report["page"]).read_text()
+    assert "MACD 死叉" in page and "均线下方" in page and "看空" not in page
     segment.write_bytes(gzip.compress(b"changed"))
     with pytest.raises(ValueError, match="PHYSICAL_PIN"):
         b.prepare_blind({"jm": run})
