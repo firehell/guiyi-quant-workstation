@@ -180,12 +180,15 @@ watch([() => props.mode, projection], ([mode, projected], _, onCleanup) => {
         查看封存账本证据
       </RouterLink>
     </p>
-    <p v-if="mode === 'status' && status?.observation_gap" class="sim-warning" role="status">
-      观察断档 · {{ status.observation_gap.contract }} 缺少原始推送
-      · {{ stamp(status.observation_gap.start) }} 至 {{ stamp(status.observation_gap.through) }}
-      · {{ status.observation_gap.count }} 个分钟批次未交易，保留 {{ status.observation_gap.carried.join('、') }} 原仓。
-      {{ status.observation_gap.day }} 不计完整交易日。
-    </p>
+    <template v-if="mode === 'status' && status">
+      <p v-for="gap in status.observation_gaps ?? (status.observation_gap ? [status.observation_gap] : [])"
+         :key="gap.start" class="sim-warning" role="status">
+        观察断档 · {{ gap.contract }} {{ gap.reason === 'LATE_COMPLETED_MINUTE' ? '完成分钟确认超时' : '缺少原始推送' }}
+        · {{ stamp(gap.start) }} 至 {{ stamp(gap.through) }}
+        · {{ gap.count }} 个分钟批次未交易，{{ gap.carried.length ? '保留 ' + gap.carried.join('、') + ' 原仓' : '断档时空仓' }}。
+        {{ gap.day }} 不计完整交易日。
+      </p>
+    </template>
     <p v-if="error" class="notice" role="alert">读取失败。{{ snapshot ? '正在显示最后一次读取的快照。' : '暂无可用快照。' }}</p>
     <SubingTradeComparison v-if="mode === 'history'" />
     <p v-if="status?.run_id && !subingCurrent(status)" class="sim-warning" role="status">

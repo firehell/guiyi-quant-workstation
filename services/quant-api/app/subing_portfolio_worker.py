@@ -1,6 +1,9 @@
 """Explicit foreground consumer of the existing completed observation stream."""
 
 import argparse
+from hashlib import sha256
+
+from app import subing_portfolio_gap as gap_policy
 import fcntl
 import os
 import json
@@ -104,7 +107,7 @@ def prepare_day(settings, sql, day, products, *, warmup=True):
     return contexts, factors
 
 
-def read_completed(stream, day, contexts, after):
+def read_completed(stream, day, contexts, after, *, night_evidence=None):
     from app.compute_runtime.owned_live import verify_minute_original
     from app.market_data.market_foundation_scope import FormalMarketReadRedis
 
@@ -125,17 +128,27 @@ def read_completed(stream, day, contexts, after):
             continue
         source = stream.redis.hget(stream.identity_key(day), event.observation_id)
         minute = bar(event.data)
+        historical = night_evidence is not None and day == gap_policy.NIGHT_DAY and minute.bar_end <= gap_policy.NIGHT_END
+        late = (historical and event.stream_id == gap_policy.LATE_ID and not event.notification_eligible
+                and sha256(_text(raw).encode()).hexdigest() == gap_policy.LATE_SHA)
         if (
             not source or json.loads(source)["payload"] != _text(raw)
             or json.loads(source)["id"] != event.stream_id
             or event.observation_id != f"{day}:{event.data['contract']}:{freq}:{event.data['bar_end']}"
-            or not event.notification_eligible or event.confirmed_at is None
+            or (not event.notification_eligible and not late) or event.confirmed_at is None
             or event.confirmed_at < minute.bar_end or event.source_observed_at > event.confirmed_at
             or event.trading_day != day or minute.trading_day != day
             or event.data["contract"] != contexts[product]["contract"]
             or minute.bar_end not in ends[product, freq]
         ):
             raise ValueError("PORTFOLIO_OBSERVATION_INVALID")
+        if historical:
+            night_evidence.append([event.stream_id, _text(raw)])
+        if late:
+            from app.compute_runtime.owned_live import verify_minute_provenance
+            verify_minute_provenance(event, product, contexts[product]["contract"], freq, day)
+            # Never put this observation into the execution or factor input set.
+            continue
         if isinstance(stream.redis, FormalMarketReadRedis):
             verify_minute_original(event, product, contexts[product]["contract"], freq, day)
         key = (minute.bar_end, product, freq)
@@ -232,11 +245,26 @@ def prime_factors(factors, observations, through):
             factors[product].step(frequency, bar(event.data))
 
 
+def prepare_night_resume(journal, stream, contexts, factors):
+    """Read the exact sealed original set. Only timely higher bars warm the indicators."""
+    evidence = []
+    rows, cursor = read_completed(stream, gap_policy.NIGHT_DAY, contexts, "0-0", night_evidence=evidence)
+    proof = gap_policy.digest(evidence)
+    if proof != gap_policy.NIGHT_ORIGINALS or contexts != journal.contexts:
+        raise ValueError("PORTFOLIO_NIGHT_PROOF_DRIFT")
+    prime_factors(factors, rows, gap_policy.NIGHT_END)
+    journal.record_night_break(datetime.now(UTC), proof)
+    return ({k: event for k, event in rows.items() if k[0] > gap_policy.NIGHT_END},
+            cursor, gap_policy.NIGHT_END)
+
+
 def consume_day(journal, day, contexts, factors, stream, registry, *, once=False, refresh=False, initial=None):
     by_end = {}
     for product, context in contexts.items():
         for raw in context["expected_1m"]:
             by_end.setdefault(stamp(raw), set()).add(product)
+    if day == gap_policy.NIGHT_DAY and getattr(journal, "night_gap", None):
+        by_end = {at: products for at, products in by_end.items() if at > gap_policy.NIGHT_END}
     endpoints = iter(sorted(by_end))
     endpoint = next(endpoints, None)
     higher = {
@@ -582,11 +610,6 @@ def main():
             while True:
                 now = datetime.now(UTC)
                 selected, first_open = trading_day(settings, sql, now)
-                # Only the reviewed SH2703 tail can close without a last minute.
-                if getattr(journal, "upgrade", False) and not journal.gap:
-                    if selected != date(2026, 12, 24) or now >= first_open:
-                        raise ValueError("PORTFOLIO_GAP_WINDOW_INVALID")
-                    journal.record_interruption(datetime.now(UTC))
                 day = journal.day if journal.day and not journal.ended_day() else selected
                 if day == selected and now < first_open:
                     atomic(HEARTBEAT, dict(run_id=run_id, at=now, status="SESSION_CLOSED", next_open=first_open))
@@ -614,6 +637,9 @@ def main():
                             old = journal.portfolio.accounts.get(old_contract)
                             if old and (old.layers or old.model.pending or old_contract in journal.portfolio.exit_owed):
                                 raise ValueError("PORTFOLIO_ROLLOVER_REVIEW_REQUIRED")
+                if day == gap_policy.NIGHT_DAY and getattr(journal, "upgrade", False):
+                    initial_observations = prepare_night_resume(journal, stream, contexts, factors)
+                    now = datetime.now(UTC)
                 if args.refresh_facts:
                     refresh_facts(args.facts_registry, day, contexts, now)
                 consume_day(journal, day, contexts, factors, stream, args.facts_registry, once=args.once, refresh=args.refresh_facts, initial=initial_observations)

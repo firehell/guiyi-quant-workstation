@@ -13,8 +13,10 @@ from guiyi_quant.subing_demand_observer import Observer
 
 
 def test_writer_pin_and_wrong_tail():
-    from app.subing_paper_preflight import GAP_WRITER
-    assert digest(source_hashes()) == GAP_WRITER
+    from app.subing_paper_preflight import GAP_WRITER, NIGHT_WRITER
+    assert digest(source_hashes()) == NIGHT_WRITER
+    assert GAP_WRITER == '5436c9eab0ea772267609b5bbbfd003d623bffe2fbaf022495074095f5b6eb1d'
+    assert GAP_WRITER != NIGHT_WRITER
     with pytest.raises(ValueError, match='PREFIX_DRIFT'):
         gap.verify_prefix(gap.RUN, [])
     assert not gap.approved_upgrade('another-run', {}, source_hashes())
@@ -54,3 +56,46 @@ def test_gap_hides_stale_valuation_and_incomplete_day(compact):
         assert value['simulation']['daily_equity'][0]['equity'] is value['simulation']['realized'] is None
     else:
         assert value['account']['daily'][day]['incomplete']
+
+
+def test_simulation_separates_both_interrupted_days():
+    days = [str(gap.DAY), str(gap.NIGHT_DAY)]
+    result = dict(accounts={}, daily={k: dict(equity='12', day_start='10') for k in days},
+                  equity='12', margin='0', valuation_unproven=[])
+    before = deepcopy(result)
+    metadata = dict(products=(), status="SESSION_BREAK", trading_day=days[-1],
+                    observation_gaps=[dict(day=d) for d in days])
+    full = project(result, **metadata)
+    compact = project(result, **metadata, simulation=dict(realized='2', daily_equity=[
+        dict(trading_day=d, equity='12') for d in days]))
+    assert result == before
+    assert full['day_net'] is compact['day_net'] is compact['simulation']['realized'] is None
+    assert full['account']['equity'] == '12'
+    assert all(item['incomplete'] and item['equity'] is None for item in full['account']['daily'].values())
+    assert all(point['equity'] is None for point in compact['simulation']['daily_equity'])
+
+
+def test_night_gap_is_bounded_by_the_two_sessions():
+    for boundary in (gap.NIGHT_END, gap.REOPEN):
+        with pytest.raises(ValueError, match="WINDOW_INVALID"):
+            gap.night_event(None, boundary)
+    with pytest.raises(ValueError, match="STATE_DRIFT"):
+        gap.night_event(SimpleNamespace(run_id="different", portfolio=None), gap.REOPEN - timedelta(seconds=1))
+
+
+def test_wrong_originals_do_not_touch_warmup_or_ledger(monkeypatch):
+    from app import subing_portfolio_worker as worker
+    monkeypatch.setattr(worker, "read_completed", lambda *args, **kw: ({}, "0-0"))
+    monkeypatch.setattr(worker, "prime_factors", lambda *args: pytest.fail("warmed without proof"))
+    with pytest.raises(ValueError, match="NIGHT_PROOF_DRIFT"):
+        worker.prepare_night_resume(None, None, {}, {})
+
+
+def test_0901_is_the_next_minute_without_changing_the_last_mark():
+    from app.subing_portfolio_journal import PortfolioJournal
+    first = gap.REOPEN + timedelta(minutes=1)
+    journal = SimpleNamespace(day=gap.NIGHT_DAY, gap=True, night_gap=True,
+        calendar_ends=(gap.NIGHT_LAST, gap.NIGHT_LAST + timedelta(minutes=1), gap.NIGHT_END, first),
+        portfolio=SimpleNamespace(last_at=gap.NIGHT_LAST))
+    assert PortfolioJournal._next_minute(journal, gap.NIGHT_DAY, None) == first
+    assert journal.portfolio.last_at == gap.NIGHT_LAST

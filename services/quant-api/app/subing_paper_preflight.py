@@ -20,3 +20,4 @@ if __name__ == "__main__":
 
 # Exact reviewed successor of the interrupted 15-product run.
 GAP_WRITER = "5436c9eab0ea772267609b5bbbfd003d623bffe2fbaf022495074095f5b6eb1d"
+NIGHT_WRITER = "2fb46e2bdae78eb4b02a84c2c30ef2d9c8a01d2657d57ef13da7605a86a314c1"
