@@ -88,6 +88,7 @@ def aggregate_from_1m(
     *,
     target_frequency: BarFrequency | str,
     sessions: tuple[SessionWindow, ...],
+    contract: str | None = None,
 ) -> tuple[CanonicalBar, ...]:
     """将严格完整的 1m 序列聚合为目标派生频率。
 
@@ -125,7 +126,7 @@ def aggregate_from_1m(
             bucket_end = bucket_window_for_bar(session, frequency, bar.bar_end).end
             buckets.setdefault(bucket_end, []).append(bar)
         for bucket_end in sorted(buckets):
-            output.append(aggregate_bucket(tuple(buckets[bucket_end]), bucket_end=bucket_end))
+            output.append(aggregate_bucket(tuple(buckets[bucket_end]), bucket_end=bucket_end, contract=contract))
     # 所有源 1m 必须落在某个 session 内，禁止跨夜或未声明时段的 bar
     if {bar.bar_end for bar in source} != assigned:
         raise AggregationError("SOURCE_1M_OUTSIDE_SESSION")
@@ -166,6 +167,7 @@ def aggregate_bucket(
     bars: tuple[CanonicalBar, ...],
     *,
     bucket_end: datetime,
+    contract: str | None = None,
 ) -> CanonicalBar:
     """单桶 OHLCV 聚合：open=首根、close/OI=末根、高低极值、量额求和。"""
     if not bars:
@@ -173,6 +175,11 @@ def aggregate_bucket(
     first = bars[0]
     last = bars[-1]
     turnovers = tuple(bar.turnover for bar in bars)
+    missing_approved = False
+    if contract == "SH2703" and None in turnovers:
+        from app.market_data.approved_turnover import DAY, ORIGINAL
+
+        missing_approved = any(b.turnover is None and b.trading_day == DAY and b.bar_end in ORIGINAL for b in bars)
     return CanonicalBar(
         bar_end=bucket_end,
         trading_day=last.trading_day,
@@ -183,7 +190,7 @@ def aggregate_bucket(
         volume=sum_decimal_exact(tuple(bar.volume for bar in bars)),
         turnover=(
             None
-            if all(value is None for value in turnovers)
+            if missing_approved or all(value is None for value in turnovers)
             else sum_decimal_exact(tuple(value or Decimal(0) for value in turnovers))
         ),
         open_interest=last.open_interest,

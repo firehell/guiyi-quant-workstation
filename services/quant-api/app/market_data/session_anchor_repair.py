@@ -336,6 +336,7 @@ class SessionAnchorRepairService:
                         merged,
                         target_frequency=frequency,
                         sessions=sessions,
+                        contract=derived_key.series_or_contract,
                     )
                     derived_expected = _derived_ends(sessions, frequency)
                     derived_published = shadow_store.publish_legacy_shadow(PublishRequest(
