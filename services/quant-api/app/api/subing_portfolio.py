@@ -40,6 +40,22 @@ def project(result, *, products, status, display_products=None, **metadata):
     day = result.get("daily", {}).get(metadata.get("trading_day"))
     day_net = str(Decimal(day["equity"]) - Decimal(day["day_start"])) if day else None
     charts = metadata.pop("charts", {})
+    gap = metadata.get("observation_gap")
+    if gap:
+        result = dict(result, daily=dict(result.get("daily", {})))
+        if gap["day"] in result["daily"]:
+            result["daily"][gap["day"]] = dict(result["daily"][gap["day"]], equity=None, incomplete=True)
+        if result.get("valuation_unproven"):
+            result.update(equity=None, margin=None)
+            day_net = None
+        if gap["day"] == metadata.get("trading_day"):
+            day_net = None
+            if "simulation" in metadata:
+                metadata["simulation"]["realized"] = None
+        if "simulation" in metadata:
+            for point in metadata["simulation"]["daily_equity"]:
+                if point["trading_day"] == gap["day"]:
+                    point["equity"] = None
     if "simulation" in metadata:
         keys = ("cash", "equity", "margin", "policy", "pending_exit_contracts", "valuation_unproven")
         account = {key: result[key] for key in keys if key in result}
@@ -221,7 +237,9 @@ def read_status(*, include_charts=True, simulation_days=None):
         return project(
             state["result"], products=() if handoff_pending else products, display_products=products,
             status="SCOPE_HANDOFF_PENDING" if handoff_pending else heartbeat["status"] if fresh else "STALE_OR_STOPPED",
-            run_id=run_id, sequence=sequence, observed_at=last["observed_at"] if last else None,
+            run_id=run_id, sequence=sequence,
+            observed_at=last.get("last_observed_at", last["observed_at"]) if last else None,
+            observation_gap=state.get("observation_gap"),
             predecessor=identity.get("predecessor"),
             trading_day=last["day"] if last else None,
             worker_at=worker_at, worker_status=heartbeat.get("status") if same_run else None,

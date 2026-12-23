@@ -16,3 +16,7 @@ if __name__ == "__main__":
         require_minute_profile()
     except ValueError:
         raise SystemExit("PORTFOLIO_FORMAL_MARKET_SETTINGS_UNPROVEN") from None
+
+
+# Exact reviewed successor of the interrupted 15-product run.
+GAP_WRITER = "5436c9eab0ea772267609b5bbbfd003d623bffe2fbaf022495074095f5b6eb1d"
