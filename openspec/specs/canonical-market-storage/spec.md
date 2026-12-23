@@ -272,7 +272,7 @@ MUST identify the exact historical repair; original Live evidence and first-seen
 ### Requirement: SH2703 two approved missing turnover observations
 
 For physical SH2703 on trading day 2026-12-23 only, policy `sh2703-20261223-missing-turnover-v1`
-SHALL map the exact captured 22:31 and 13:40 negative amounts to null after matching the complete
+SHALL map the exact captured 22:31 and 13:40 negative amounts or their zero revisions to null after matching the complete
 source fields. Preserve source evidence and record the policy in the immutable partition.
 An affected intraday bucket SHALL retain unknown turnover. All other negative amounts remain invalid.
 

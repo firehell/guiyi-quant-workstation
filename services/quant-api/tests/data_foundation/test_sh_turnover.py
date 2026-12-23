@@ -36,6 +36,7 @@ def test_exact_sh_only(end, tmp_path):
     assert tuple(getattr(bar, k) for k in FIELDS[:-1]) == ORIGINAL[end][:-1]
     with pytest.raises(Exception, match="RQDATA_TURNOVER_INVALID"):
         _canonical_bar(row, end, DAY)
+    assert fetch(dict(row, total_turnover=0), end) == bar
     positive = fetch(dict(row, total_turnover=123), end)
     assert positive.turnover == 123
     assert aggregate_bucket((bar, positive), bucket_end=end, contract="SH2703").turnover is None

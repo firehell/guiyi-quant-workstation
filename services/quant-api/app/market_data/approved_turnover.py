@@ -9,6 +9,7 @@ from app.market_data.domain import BarFrequency, ContractError, DatasetKind
 RULE = "sh2703-20261223-missing-turnover-v1"
 DAY = date(2026, 12, 23)
 SOURCE_SHA = "8a14f39247b3106ec94a7bf705c519e87b35afcf6f366af1860d6cc993c053bb"
+REVISED_SHA = "0f41c22c5413fe740c8ae581495d9d8be5c879a96bed7ff75b5b262b34ab9442"
 FIELDS = ("open", "high", "low", "close", "volume", "open_interest", "turnover")
 ORIGINAL = {
     datetime(2026, 12, 22, 14, 31, tzinfo=UTC): (1525, 1525, 1524, 1524, 75, 230197, -603300),
@@ -34,9 +35,9 @@ def approved_minute(row, key, end, day):
         amounts = [Decimal(str(row[k])) for k in aliases if row.get(k) is not None]
         if not amounts or any(not x.is_finite() or x != amounts[0] for x in amounts):
             raise ValueError
-        if amounts[0] >= 0:  # A corrected upstream record follows ordinary validation.
+        if amounts[0] > 0:  # A corrected upstream record follows ordinary validation.
             return row
-        if amounts[0] != expected[-1] or any(
+        if amounts[0] not in (0, expected[-1]) or any(
             Decimal(str(row[k])) != v for k, v in zip(FIELDS[:-2], expected[:-2], strict=True)
         ):
             raise ValueError
@@ -61,5 +62,6 @@ def partition_policy(key, bars):
         records.append(dict(bar_end=bar.bar_end.isoformat(), original=dict(zip(FIELDS, expected, strict=True))))
     if records:
         return dict(rule_id=RULE, contract="SH2703", trading_day=str(DAY), raw_response_sha256=SOURCE_SHA,
+                    revised_response_sha256=REVISED_SHA, revised_turnover=0,
                     authority="owner_approved_local_correction", turnover=None, records=records)
     return None
