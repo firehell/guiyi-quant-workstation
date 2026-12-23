@@ -203,7 +203,7 @@ def run_session_repair(manager, request, *, now=None, before_apply=None):
                 raise StorageError('SESSION_REPAIR_SOURCE_INVALID')
             candidates = [(key, tuple(merged[t] for t in sorted(merged)), quality, source)]
             for derived_key in derived_keys:
-                derived = aggregate_from_1m(source, target_frequency=derived_key.frequency, sessions=sessions)
+                derived = aggregate_from_1m(source, target_frequency=derived_key.frequency, sessions=sessions, contract=derived_key.series_or_contract)
                 if tuple(b.bar_end for b in derived) != scopes[derived_key]:
                     raise StorageError('TARGET_WINDOW_INCOMPLETE')
                 old = {b.bar_end: b for b in snapshots[derived_key][0]}

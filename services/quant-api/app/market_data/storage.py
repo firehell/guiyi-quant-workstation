@@ -26,6 +26,7 @@ import pyarrow.parquet as pq
 from app.market_data.domain import BarFrequency, CanonicalBar, ContractError, DatasetKey, DatasetKind
 from app.read_timings import phase, timed
 from app.market_data.approved_ohlc_correction import approved_policy_for_partition
+from app.market_data.approved_turnover import partition_policy
 from app.market_data.source_quality import (
     NonpositiveCloseFact,
     PriceUnavailableFact,
@@ -186,6 +187,12 @@ class CanonicalMonthlyStore:
             policy = approved_policy_for_partition(request.dataset, request.bars)
             if policy is not None:
                 expected = expected.replace_schema_metadata({b"guiyi.approved_local_ohlc_policy": json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()})
+            turnover_policy = partition_policy(request.dataset, request.bars)
+            if turnover_policy:
+                expected = expected.replace_schema_metadata({
+                    **(expected.schema.metadata or {}),
+                    b"guiyi.approved_turnover_policy": json.dumps(turnover_policy, sort_keys=True).encode(),
+                })
             if provenance is not None:
                 # Adding metadata cannot bypass an existing corrupted immutable
                 # candidate containing the exact same unannotated market values.

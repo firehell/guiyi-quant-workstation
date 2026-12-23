@@ -3128,6 +3128,7 @@ class HistoricalDataManager(ContractWarmupPlanner):
             source,
             target_frequency=target.key.frequency,
             sessions=sessions,
+            contract=target.key.series_or_contract,
         )
         if tuple(bar.bar_end for bar in bars) != target.expected:
             raise StorageError("TARGET_WINDOW_INCOMPLETE")
