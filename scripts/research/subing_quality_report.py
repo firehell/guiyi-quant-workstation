@@ -7,17 +7,17 @@ import gc
 from app.backtest_center.codec import digest
 from scripts.research import subing_carry_report as main, subing_quality_replay as run
 from scripts.research import subing_quality_audit as extra, subing_quality_cohort as focus
-from scripts.research import subing_quality_extension as extension
+from scripts.research import subing_quality_extension as extension, subing_quality_timing as timing
 from scripts.research.subing_course_market import check
 from scripts.research.subing_evolve_engine import AT, TICKS, study
 
 audit, base, lab, old, causes = main.audit, main.base, main.lab, main.old, main.causes
 CONTROL = run.prior.ARM
-ARMS = (CONTROL, *run.ARMS, *extension.ARMS)
+ARMS = (CONTROL, *run.ARMS, *extension.ARMS, *timing.ARMS)
 
 
 def identity():
-    return dict(main=run.identity(), extension=extension.identity())
+    return dict(main=run.identity(), extension=extension.identity(), timing=timing.identity())
 
 
 def expanded_daily(bars, manifest, root, p):
@@ -36,7 +36,8 @@ def expanded_daily(bars, manifest, root, p):
 
 
 def records(w, p):
-    for spec, arms in ((run.prior, (CONTROL,)), (run, run.ARMS), (extension, extension.ARMS)):
+    specs = ((run.prior, (CONTROL,)), (run, run.ARMS), (extension, extension.ARMS), (timing, timing.ARMS))
+    for spec, arms in specs:
         folder = spec.ROOT / w / p
         _, proof = audit.unique_proof(folder, window=w, product=p, **spec.identity())
         check(folder.resolve() == folder and len(proof['runs']) == len(arms) * len(TICKS), 'QUALITY_GROUP')
@@ -76,7 +77,7 @@ def buckets(arm, events, stats):
     return metrics, {k: base.pnl(v) for k, v in results.items()}
 
 
-def cohort(w, p, manifest, parent, registry, lock, groups):
+def cohort(w, p, manifest, parent, registry, lock, groups, archive):
     root = lab.cross.transfer.DATA if w == 'transfer' else (
         old.direction.forward.OUTPUT if w == 'forward' else old.direction.market.directory(p))
     bars, crosses = audit.facts(p, root, manifest)
@@ -105,6 +106,9 @@ def cohort(w, p, manifest, parent, registry, lock, groups):
             if tick == 1:
                 original, days = events, stats['days']
             check(events == original, 'ANCHOR_SIGNAL')
+        elif arm in timing.ARMS:
+            check(events == original and snap == timing.snapshot(anchors[tick], arm, original, chosen, tick, archive),
+                  'QUALITY_TIMING_REPLAY')
         elif arm in extension.ARMS:
             check(events == original and snap == extension.snapshot(anchors[tick], arm, original, chosen, tick),
                   'QUALITY_FAR_REPLAY')
@@ -242,6 +246,7 @@ def calibration(cards, groups):
 
 def collect(validation=None):
     parent, fields, lock = run.parent(), identity(), lab.cross.cohort()
+    archive = timing.parent()
     _, groups = old.answers.collect(old.answers.ANSWERS.read_bytes())
     check(len(groups['blind']) == 12 and len(groups['holding']) == 2, 'SHEET')
     manifests = dict(universe=old.direction.market.evidence()[1], forward=old.direction.forward.manifests(study.PRODUCTS),
@@ -250,7 +255,7 @@ def collect(validation=None):
     if validation:
         w, p = validation
         check(w in manifests and p in manifests[w], 'VALIDATION')
-        for arm, t, *_ in cohort(w, p, manifests[w][p], parent, {}, lock, groups):
+        for arm, t, *_ in cohort(w, p, manifests[w][p], parent, {}, lock, groups, archive):
             print('CHECKED', w, p, arm, t, flush=True)
         return
     tables, ids, registry, cards = {}, set(), {}, []
@@ -260,7 +265,7 @@ def collect(validation=None):
         for p in products:
             if w == 'transfer' and p in lock['missing']:
                 continue
-            for arm, t, stats, info, sheet in cohort(w, p, manifests[w][p], parent, registry, lock, groups):
+            for arm, t, stats, info, sheet in cohort(w, p, manifests[w][p], parent, registry, lock, groups, archive):
                 check(stats['run_id'] not in ids, 'DUPLICATE_ACCOUNT')
                 ids.add(stats['run_id'])
                 records_by_arm[arm, t][p], checks[arm, t][p] = stats, info
@@ -269,10 +274,17 @@ def collect(validation=None):
             print('RECONCILED', w, p, flush=True)
         tables[w] = {str(t): cell(records_by_arm, checks, products, t, parent['tables'][w][str(t)][CONTROL])
                      for t in TICKS}
+        for t in TICKS:
+            for arm, old_cell in archive['tables'][w][str(t)].items():
+                check(digest(old_cell) == digest(tables[w][str(t)][arm]), 'TIMING_ORIGINAL_CHANGED')
+    sheet = calibration(cards, groups)
+    check(digest([r for r in sheet if r['arm'] not in timing.ARMS]) == digest(archive['review'])
+          and digest(archive['missing']) == digest(lock['missing']), 'TIMING_CASES')
     size = (len(study.PRODUCTS) * len(lab.first.WINDOWS) + len(lock['manifests'])) * len(TICKS)
     check(len(ids) == size * len(ARMS) and fields == identity(), 'DENOMINATOR')
     return dict(identity=fields, tables=tables, stability=stability(tables), common=registry, missing=lock['missing'],
-                review=calibration(cards, groups), counts=dict(new=size*(len(ARMS)-1), all=len(ids), supplement=size*len(extension.ARMS)),
+                review=sheet, counts=dict(new=size*(len(ARMS)-1), all=len(ids), supplement=size*len(extension.ARMS),
+                                          timing=size*len(timing.ARMS)),
                 audit=run.engine.pins([__file__, main.__file__, main.prior.__file__, base.__file__, old.__file__,
                                        audit.__file__, extra.__file__, focus.__file__, causes.__file__, main.receipts.__file__,
                                        main.prior.cards.__file__, causes.outcomes.__file__]))

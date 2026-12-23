@@ -14,7 +14,8 @@ from scripts.research.subing_evolve_view import PIN, cash, grid, rate
 NAMES = dict(trend_local='原组 · 顺势留本级', room='入场 · 已知空间须两倍', range='入场 · 震荡加严',
              harvest='顺势 · 早期减一手', handover='顺势 · 有条件交日线', quick='短做 · 一份波幅全退',
              no_tactical='取消日内短做', light='顺势 · 远离均线改一手',
-             far_warn='补验 · 延伸反破离场', far_local='补验 · 延伸不交日线')
+             far_warn='补验 · 延伸反破离场', far_local='补验 · 延伸不交日线',
+             far_before='分拆 · 仅交接前反破离场')
 DEFAULT = report.CONTROL
 PATHS = prior.PATHS
 BLOCKED = dict(LIMITED_SPACE='剩余空间不足', RANGE_UNRESOLVED='震荡条件未通过', SKIP_TACTICAL='去掉日内短做')
@@ -53,7 +54,8 @@ def read(pin):
                           and all(accounts[r['product']]['run_id'] == r['run_id'] for r in cards
                                   if r['case'].startswith('D')), 'VIEW_CARDS')
     n = len(seen) // len(NAMES)
-    check(data['counts'] == dict(all=len(seen), new=n * (len(NAMES)-1), supplement=n * len(report.extension.ARMS))
+    check(data['counts'] == dict(all=len(seen), new=n * (len(NAMES)-1), supplement=n * len(report.extension.ARMS),
+                                 timing=n * len(report.timing.ARMS))
           and len(data['review']) == 6 * len(NAMES) * len(ui.COSTS), 'VIEW_COUNT')
     return data
 
@@ -188,11 +190,11 @@ def render(data, pin):
             summary = ui.overview(data['tables'][w][t], NAMES)
             views = ''.join(detail(w, t, a, data) for a in NAMES)
             panels.append(f'<article data-window="{w}" data-cost="{t}"{hidden}>{gap}'
-                          f'<section><h2>九项单独调整与原组对照</h2>{summary}'
+                          f'<section><h2>十项单独调整与原组对照</h2>{summary}'
                           f'{recover(data["tables"][w][t])}</section>'
                           f'{views}</article>')
     return (ui.PAGE.replace('入场质量与跨品种检验', '60 分钟入场与盈利保护')
-            .replace('两个开发窗均已使用。', '各项单独对照原组。两项延伸试仓补验来自原组盈转亏复盘。两个开发窗均已使用。')
+            .replace('两个开发窗均已使用。', '各项单独对照原组。两项延伸补验与最后的分拆来自已见样本。两个开发窗均已使用。')
             .replace('</style>', 'section h2:not(:first-child){margin-top:22px}</style>')
             .replace('@@FILTERS@@', controls).replace('@@PANELS@@', ''.join(panels)).replace('@@PIN@@', pin))
 

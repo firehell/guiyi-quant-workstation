@@ -8,7 +8,7 @@ import pytest
 
 from guiyi_quant.subing_original.account import Lot
 from scripts.research import subing_quality_extension as extension
-from scripts.research import subing_quality_holding as policy
+from scripts.research import subing_quality_holding as policy, subing_quality_timing as timing
 from tests.unit.subing_original.test_account import minute
 from tests.unit.subing_original.test_carry_holding import signal
 from tests.unit.subing_original.test_course_holding import DAY, KEY, START, MINUTE, p9
@@ -222,3 +222,22 @@ def test_supplement_does_not_relax_trend_handover(monkeypatch, arm, path, expect
     p = held(monkeypatch, arm, path, qty=1, builder=extension.build)
     daily(p)
     assert bool(sixth(p)['handover']) is expected
+
+
+@pytest.mark.parametrize('side,edge,price', [('LONG', 'low', '102'), ('SHORT', 'high', '98')])
+def test_before_transfer_uses_first_adverse_60m_close(monkeypatch, side, edge, price):
+    p = held(monkeypatch, 'far_before', 'FAR', side, qty=1, builder=timing.build)
+    p.m.physical.data['60m'][0][edge] = price
+    p.step(60, close=str(100+p.sign))
+    assert p.m.pending.reasons == (extension.WARN,) and p.m.pending.action == 'CLEAR'
+
+
+def test_after_transfer_delegates_to_the_original_daily_rule(monkeypatch):
+    p = held(monkeypatch, 'far_before', 'FAR', qty=1, builder=timing.build)
+    daily(p)
+    assert sixth(p)['handover']['active_frequency'] == '1d'
+    monkeypatch.setattr(extension.Manager, '_protection', lambda *args: pytest.fail('new daily stop'))
+    monkeypatch.setattr(policy.Manager, '_protection', lambda *args: ('original', None))
+    assert p.m._protection(NS(frequency='1d'), D(0), None) == ('original', None)
+    with pytest.raises(ValueError, match='TIMING_PERIOD'):
+        p.m._protection(NS(frequency='60m'), D(0), None)

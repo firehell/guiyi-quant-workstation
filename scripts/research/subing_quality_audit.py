@@ -12,7 +12,7 @@ from scripts.research.subing_relearn_holding import DAY_HIGH, base
 
 FAR_EXIT = 'QUALITY_FAR_FIRST_ADVERSE_CLOSE'
 ACTIONS = {HARVEST: ('harvest', 'REDUCE'), CASH: ('quick', 'CLEAR'), FAR_EXIT: ('far_exit', 'CLEAR')}
-FAR_ARMS = ('far_local', 'far_warn')
+FAR_ARMS = ('far_local', 'far_warn', 'far_before')
 MINUTE = timedelta(minutes=1)
 
 
@@ -110,7 +110,7 @@ def _far(row, app, bars, sign, history, since, trail, handed, pending, arm):
     if pending:
         check(row['reasons'] == [pending] and row['status'] == 'CLEAR', 'QUALITY_FAR_PENDING')
         return
-    if arm != 'far_warn':
+    if not (arm == 'far_warn' or arm == 'far_before' and not handed):
         return
     if 'safe' not in row:
         check(row['status'] == 'CLEAR' and row['reasons'] and FAR_EXIT not in row['reasons'], 'QUALITY_FAR_EARLY')
@@ -247,7 +247,10 @@ def verify(body, arm, bars):
         check(('quality_days' in row) == trend_transfer, 'QUALITY_EVIDENCE')
         if reason:
             name, role = ACTIONS[reason]
-            scope = (far and arm == 'far_warn') if reason == FAR_EXIT else (arm == name and row['frequency'] == '60m')
+            if reason == FAR_EXIT:
+                scope = far and (arm == 'far_warn' or arm == 'far_before' and not handed and row['frequency'] == '60m')
+            else:
+                scope = arm == name and row['frequency'] == '60m'
             check(scope and row['status'] == role and row['reasons'] == [reason]
                   and not row['handover'], 'QUALITY_REASON')
         if far:

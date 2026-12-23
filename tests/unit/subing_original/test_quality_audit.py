@@ -416,3 +416,17 @@ def test_no_daily_close_needed_after_earlier_exit():
     body['native_fills'].append(dict(contract=KEY, direction='LONG', position_effect='CLOSE',
                                      quantity=1, signal_id='roll', native_fill_at=(CLOCK + 3 * MIN).isoformat()))
     assert not any(audit.verify(body, 'trend_local', bars).values())
+
+
+@pytest.mark.parametrize('sign', (1, -1))
+def test_timing_enforces_local_exit_and_preserves_daily_observation(sign):
+    body, bars = far_sample(sign)
+    assert audit.verify(body, 'far_before', bars)['far_exit_fills'] == 1
+    body, bars = far_sample(sign, daily=True, filled=False)
+    with pytest.raises(ValueError, match='QUALITY_REASON'):
+        audit.verify(body, 'far_before', bars)
+    body['attempts'].clear()
+    body['management'][-1].update(status='HOLD', reasons=[])
+    assert audit.verify(body, 'far_before', bars)['far_exit_requests'] == 0
+    with pytest.raises(ValueError, match='QUALITY_FAR_EXIT'):
+        audit.verify(body, 'far_warn', bars)
