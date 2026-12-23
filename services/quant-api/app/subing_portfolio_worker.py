@@ -582,8 +582,12 @@ def main():
             while True:
                 now = datetime.now(UTC)
                 selected, first_open = trading_day(settings, sql, now)
-                # An interrupted prior day must be resolved, never skipped.
-                day = journal.day if journal.day and journal.portfolio.last_at != journal.calendar_ends[-1] else selected
+                # Only the reviewed SH2703 tail can close without a last minute.
+                if getattr(journal, "upgrade", False) and not journal.gap:
+                    if selected != date(2026, 12, 24) or now >= first_open:
+                        raise ValueError("PORTFOLIO_GAP_WINDOW_INVALID")
+                    journal.record_interruption(datetime.now(UTC))
+                day = journal.day if journal.day and not journal.ended_day() else selected
                 if day == selected and now < first_open:
                     atomic(HEARTBEAT, dict(run_id=run_id, at=now, status="SESSION_CLOSED", next_open=first_open))
                     if args.once:

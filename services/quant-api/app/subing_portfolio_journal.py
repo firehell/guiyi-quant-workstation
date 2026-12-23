@@ -8,6 +8,7 @@ from hashlib import sha256
 from pathlib import Path
 import re
 
+from app import subing_portfolio_gap as gap_policy
 from app.market_data.aggregation import SessionWindow, expected_intraday_ends
 from app.market_data.live_market import live_bar_channel
 from app.market_data.research_inputs import load_execution_facts
@@ -37,7 +38,7 @@ def source_hashes():
     worker = journal.with_name("subing_portfolio_worker.py")
     return {
         **code_hashes(),
-        **{str(path.relative_to(ROOT)): sha256(path.read_bytes()).hexdigest() for path in (journal, worker, journal.with_name("subing_portfolio_supervision.py"),
+        **{str(path.relative_to(ROOT)): sha256(path.read_bytes()).hexdigest() for path in (journal, worker, journal.with_name("subing_portfolio_gap.py"), journal.with_name("subing_portfolio_supervision.py"),
                 journal.with_name("subing_portfolio_paths.py"), journal.with_name("subing_portfolio_restart.py"),
                 ROOT / "packages/quant-core/guiyi_quant/trading_universe.py")},
         **{
@@ -144,7 +145,10 @@ class PortfolioJournal:
         self.products = tuple(identity["policy"].get("products", PORTFOLIO_PRODUCTS))
         if identity["kind"] not in (KIND, LEGACY_KIND) or identity["policy"] != portfolio_policy(self.products):
             raise ValueError("PORTFOLIO_JOURNAL_IDENTITY_INVALID")
-        if identity["code_hashes"] != source_hashes():
+        self.writer_hashes = source_hashes()
+        self.gap = None
+        self.upgrade = gap_policy.approved_upgrade(run_id, identity["code_hashes"], self.writer_hashes)
+        if identity["code_hashes"] != self.writer_hashes and not self.upgrade:
             raise ValueError("PORTFOLIO_CODE_IDENTITY_CHANGED")
         self.store, self.run_id, self.identity = store, run_id, identity
         self.started_at = stamp(identity["started_at"])
@@ -183,6 +187,8 @@ class PortfolioJournal:
         if active:
             require_active_scope(row["identity"]["policy"].get("products", PORTFOLIO_PRODUCTS))
         journal = PortfolioJournal(store, run_id, row["identity"])
+        if journal.upgrade:
+            gap_policy.verify_prefix(run_id, events)
         for payload in events:
             journal.apply(payload)
         if journal.sequence != row["sequence"] or journal.projection() != row["state"]:
@@ -193,9 +199,24 @@ class PortfolioJournal:
         if self.failed:
             raise ValueError("PORTFOLIO_RESTORE_REQUIRED")
         return dict(kind=self.identity["kind"], sequence=self.sequence, result=self.portfolio.snapshot(),
+                    **({"observation_gap": self.gap} if self.gap else {}),
                     **({"charts": self.charts} if self.charts else {}))
 
+    def ended_day(self):
+        return self.portfolio.last_at == self.calendar_ends[-1] or (
+            self.gap is not None and self.day == gap_policy.DAY
+        )
+
+    def record_interruption(self, now):
+        if not self.upgrade or self.gap:
+            return False
+        if source_hashes() != self.writer_hashes:
+            raise ValueError("PORTFOLIO_CODE_IDENTITY_CHANGED")
+        return self._commit(gap_policy.gap_event(self, now))
+
     def _next_minute(self, day, contexts):
+        if self.gap and day <= gap_policy.DAY:
+            raise ValueError("PORTFOLIO_CLOSED_GAP")
         if day == self.day:
             if contexts is not None:
                 raise ValueError("PORTFOLIO_DUPLICATE_SESSION_CONTEXT")
@@ -204,7 +225,7 @@ class PortfolioJournal:
                 raise ValueError("PORTFOLIO_SESSION_SCOPE_INCOMPLETE")
             if self.day is not None and (
                 day <= self.day
-                or self.portfolio.last_at != self.calendar_ends[-1]
+                or not self.ended_day()
                 or any(
                     row["previous"] != self.day.isoformat()
                     or stamp(row["first_open"])
@@ -249,11 +270,24 @@ class PortfolioJournal:
             raise
 
     def _apply(self, payload):
+        if payload.get("kind") == gap_policy.VERSION:
+            if payload != gap_policy.gap_event(self, stamp(payload["observed_at"])):
+                raise ValueError("PORTFOLIO_GAP_EVENT_DRIFT")
+            gap_policy.break_continuity(self.portfolio)
+            self.gap = deepcopy(payload)
+            self.portfolio.unproven_marks.update(payload["carried"])
+            self.sequence += 1
+            self.events[payload["event_id"]] = digest(payload)
+            return
+        if self.upgrade and self.sequence >= gap_policy.SEQUENCE and not self.gap:
+            raise ValueError("PORTFOLIO_GAP_EVENT_REQUIRED")
         day = date.fromisoformat(payload["day"])
         at = stamp(payload["minute"])
         if payload["event_id"] != f"portfolio:{day}:{at.astimezone(UTC).isoformat()}":
             raise ValueError("PORTFOLIO_BATCH_IDENTITY_INVALID")
         observed_at = stamp(payload["observed_at"])
+        if self.gap and self.day == gap_policy.DAY and at <= stamp(self.gap["observed_at"]):
+            raise ValueError("PORTFOLIO_GAP_BACKDATED")
         if self._next_minute(day, payload.get("contexts")) != at:
             raise ValueError("PORTFOLIO_MINUTE_GAP")
         rows = payload["rows"]
@@ -320,7 +354,7 @@ class PortfolioJournal:
         if at.utcoffset() is None or observed_at.utcoffset() is None:
             raise ValueError("PORTFOLIO_NAIVE_TIME")
         event_id = f"portfolio:{day}:{at.astimezone(UTC).isoformat()}"
-        if self.identity["code_hashes"] != source_hashes():
+        if self.writer_hashes != source_hashes():
             self.failed = True
             raise ValueError("PORTFOLIO_CODE_IDENTITY_CHANGED")
         session = contexts if contexts is not None else self.contexts_by_day.get(day)
@@ -346,6 +380,9 @@ class PortfolioJournal:
             if digest(payload) != previous:
                 raise ValueError("PORTFOLIO_EVENT_CONFLICT")
             return False
+        return self._commit(payload)
+
+    def _commit(self, payload):
         sequence = self.sequence
         self.apply(payload)
         try:

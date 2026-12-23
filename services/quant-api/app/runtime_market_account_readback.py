@@ -121,12 +121,17 @@ def paper_watermark(store, run_id, stream, day: date, expected, *, generation_pr
     # ModelStore independently verifies the journal hash chain. Replay verifies
     # both projection and the exact active policy/source-code identity.
     head, events = store.load(run_id)
+    from app.subing_portfolio_gap import approved_upgrade, VERSION
+
+    hashes = head["identity"]["code_hashes"]
+    if approved_upgrade(run_id, hashes, source_hashes()):
+        hashes = source_hashes()
     if source_root is not None and (
-        set(head["identity"]["code_hashes"]) != set(source_hashes())
+        set(hashes) != set(source_hashes())
         or any(
             (source_root / name).resolve(strict=True) != source_root / name
             or sha256((source_root / name).read_bytes()).hexdigest() != digest
-            for name, digest in head["identity"]["code_hashes"].items()
+            for name, digest in hashes.items()
         )
     ):
         raise CohortError("SUBING_HANDOFF_CODE_IDENTITY_CHANGED")
@@ -139,6 +144,8 @@ def paper_watermark(store, run_id, stream, day: date, expected, *, generation_pr
 
     journal = PortfolioJournal.restore(Snapshot(), run_id)
     if journal.day != day or set(journal.products) != set(expected):
+        raise CohortError("SUBING_HANDOFF_DAY_OR_SCOPE_MISMATCH")
+    if any(b.get("kind") == VERSION and b["day"] == day.isoformat() for b in events):
         raise CohortError("SUBING_HANDOFF_DAY_OR_SCOPE_MISMATCH")
     terminals = {}
     if prefix is not None:

@@ -63,7 +63,7 @@ const facts = computed(() => {
     const latest = projection?.fills[0]
     const risk = projection?.risk_records[0]
     return {
-      day, current, valued, heartbeat: row.worker_at,
+      day, current, valued, heartbeat: row.worker_at, gap: row.observation_gap,
       state: row.status === 'RUNNING' && !current ? '运行状态待核验' : portfolioStates[row.status] ?? '状态待核验',
       valuation: !account ? '等待现役账户' : valued ? '共享账本' : '估值待核验',
       equity: account?.equity, net: row.day_net, margin: account?.margin,
@@ -104,6 +104,7 @@ const facts = computed(() => {
         交易日 {{ facts.day ?? '—' }} · {{ facts.valuation }}
         <strong v-if="!facts.current" class="warning"> · {{ data?.run_id ? '仅看最近快照' : '尚未建账' }}</strong>
       </p>
+      <p v-if="facts.gap" class="warning">{{ facts.gap.day }} 观察断档 · {{ facts.gap.count }} 个分钟批次未交易</p>
       <dl>
         <div class="primary"><dt>账户权益</dt><dd>{{ money(facts.valued ? facts.equity : null) }}</dd></div>
         <div><dt>日内净损益</dt><dd :class="facts.valued && facts.day ? color(facts.net) : ''">{{ money(facts.valued && facts.day ? facts.net : null) }}</dd></div>
