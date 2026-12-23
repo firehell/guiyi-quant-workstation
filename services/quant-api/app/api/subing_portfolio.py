@@ -41,8 +41,10 @@ def project(result, *, products, status, display_products=None, **metadata):
     day_net = str(Decimal(day["equity"]) - Decimal(day["day_start"])) if day else None
     charts = metadata.pop("charts", {})
     gap = metadata.get("observation_gap")
-    if gap:
+    gaps = metadata.get("observation_gaps") or ([gap] if gap else [])
+    if gaps:
         result = dict(result, daily=dict(result.get("daily", {})))
+    for gap in gaps:
         if gap["day"] in result["daily"]:
             result["daily"][gap["day"]] = dict(result["daily"][gap["day"]], equity=None, incomplete=True)
         if result.get("valuation_unproven"):
@@ -239,7 +241,8 @@ def read_status(*, include_charts=True, simulation_days=None):
             status="SCOPE_HANDOFF_PENDING" if handoff_pending else heartbeat["status"] if fresh else "STALE_OR_STOPPED",
             run_id=run_id, sequence=sequence,
             observed_at=last.get("last_observed_at", last["observed_at"]) if last else None,
-            observation_gap=state.get("observation_gap"),
+            observation_gap=state.get("night_gap") or state.get("observation_gap"),
+            observation_gaps=[state[k] for k in ("observation_gap", "night_gap") if state.get(k)],
             predecessor=identity.get("predecessor"),
             trading_day=last["day"] if last else None,
             worker_at=worker_at, worker_status=heartbeat.get("status") if same_run else None,
