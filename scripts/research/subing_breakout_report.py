@@ -6,7 +6,7 @@ import gc
 import json
 
 from app.backtest_center.codec import digest
-from scripts.research import subing_quality_report as prior
+from scripts.research import subing_quality_report as prior, subing_breakout_surge as surge
 from scripts.research import subing_breakout_replay as run, subing_breakout_audit as verify_entry
 from scripts.research.subing_course_market import check
 from scripts.research.subing_evolve_engine import AT, TICKS, study
@@ -14,8 +14,13 @@ from scripts.research.subing_evolve_engine import AT, TICKS, study
 main, extra, audit, base = prior.main, prior.extra, prior.audit, prior.base
 lab, old, causes = prior.lab, prior.old, prior.causes
 CONTROL = run.BASE
-ARMS = (CONTROL, *run.ARMS)
-INCREMENT = {'inside': 'triple', 'route': 'start'}
+INITIAL = (CONTROL, *run.ARMS)
+ARMS = (*INITIAL, *surge.ARMS)
+INCREMENT = {'inside': 'triple', 'route': 'start', 'brief_surge': 'skip_surge'}
+
+
+def identity():
+    return dict(first=run.identity(), supplement=surge.identity())
 
 
 def entry(w, p):
@@ -115,7 +120,7 @@ def aggregate(parts, total, held):
 
 
 def records(w, p):
-    specs = ((run.control, (CONTROL,)), (run, run.ARMS))
+    specs = ((run.control, (CONTROL,)), (run, run.ARMS), (surge, surge.ARMS))
     for spec, arms in specs:
         folder = spec.ROOT / w / p
         _, proof = audit.unique_proof(folder, window=w, product=p, **spec.identity())
@@ -128,6 +133,34 @@ def records(w, p):
                 check(snap['arm'] == arm and snap['ticks'] == tick and snap['product'] == p and snap['window'] == w
                       and stats['audit_pins'] == study.old.audit_pins(), 'BREAKOUT_RUN')
                 yield arm, tick, record, stats
+
+
+def verify_surge(original, revised, proofs, arm):
+    """Independently verify the post-hoc arms. Missing OI cannot stand for a non-increase."""
+    observations = iter(proofs)
+    for e, new in zip(original, revised, strict=True):
+        if e['action'] != 'OPEN':
+            check(e == new, 'SURGE_INACTIVE')
+            continue
+        interest = next(observations)['facts']['interest']
+        triple = D(e['volume']) >= D(e['previous']) * 3
+        if not triple or not (interest is False if arm == 'unbacked' else e['path'] == 'TREND'):
+            check(new == e, 'SURGE_OUTSIDE_SCOPE')
+        elif arm == 'brief_surge' and run.signals.short_eligible(e):
+            check(new == dict(e, path='TACTICAL', light=True), 'SURGE_TRIAL')
+        else:
+            reason = 'SURGE_NOT_BACKED' if arm == 'unbacked' else 'TREND_SURGE'
+            check(new == dict(e, path='BLOCK', light=False, action='SKIP', reason=reason, rejected=[reason]),
+                  'SURGE_BLOCK')
+    check(next(observations, None) is None, 'SURGE_UNUSED')
+
+
+def missing_oi(events, proofs, stats):
+    passed = {(e['contract'], AT(e['at']), e['side']) for e in events if e['action'] == 'OPEN' and e['impulse']}
+    unknown = {(p['contract'], AT(p['at']), p['side']) for p in proofs if p['facts']['interest'] is None}
+    rounds = [r for r in stats['rounds'] if (r['contract'], AT(r['signal_at']), r['side']) in passed & unknown]
+    return dict(missing_oi=len(passed & unknown), missing_oi_opened=len(rounds),
+                missing_oi_closed=sum(r['closed'] for r in rounds))
 
 
 def cohort(w, p, manifest, parent, registry, lock, groups):
@@ -167,10 +200,16 @@ def cohort(w, p, manifest, parent, registry, lock, groups):
                 del parts
             check(events == original, 'ANCHOR_SIGNAL')
         else:
-            expected, cuts = run.signals.transform(original, proofs, anchors[tick]['prefixes'], arm)
-            check(events == expected and snap == run.snapshot(anchors[tick], arm, events, cuts, pin, chosen, tick),
+            transform = surge.transform if arm in surge.ARMS else run.signals.transform
+            snapshot = surge.snapshot if arm in surge.ARMS else run.snapshot
+            expected, cuts = transform(original, proofs, anchors[tick]['prefixes'], arm)
+            check(events == expected and snap == snapshot(anchors[tick], arm, events, cuts, pin, chosen, tick),
                   'BREAKOUT_REPLAY')
+        if arm in surge.ARMS:
+            verify_surge(original, events, proofs, arm)
         wanted, metrics = decisions(events, original, initial)
+        if arm == 'unbacked':
+            metrics.update(missing_oi(events, proofs, stats))
         check(chosen == wanted, 'BREAKOUT_SELECTION')
         check(stats['days'] == days, 'DAY_COUNT')
         audit.validate_cuts(snap['prefixes'], events, anchors[1]['prefixes'])
@@ -274,7 +313,7 @@ def calibration(cards, groups):
 
 
 def collect(validation=None):
-    parent, fields, lock = run.parent(), run.identity(), lab.cross.cohort()
+    parent, archive, fields, lock = run.parent(), surge.parent(), identity(), lab.cross.cohort()
     _, groups = old.answers.collect(old.answers.ANSWERS.read_bytes())
     check(len(groups['blind']) == 12 and len(groups['holding']) == 2, 'SHEET')
     manifests = dict(universe=old.direction.market.evidence()[1], forward=old.direction.forward.manifests(study.PRODUCTS),
@@ -302,13 +341,18 @@ def collect(validation=None):
             print('RECONCILED', w, p, flush=True)
         tables[w] = {str(t): cell(records_by_arm, checks, products, t, parent['tables'][w][str(t)][CONTROL])
                      for t in TICKS}
+        for t in TICKS:
+            first = {a: tables[w][str(t)][a] for a in INITIAL}
+            check(digest(first) == digest(archive['tables'][w][str(t)]), 'SURGE_PRIOR_CHANGED')
     sheet = calibration(cards, groups)
+    check([r for r in sheet if r['arm'] in INITIAL] == archive['review'], 'SURGE_CASES')
     check([r for r in sheet if r['arm'] == CONTROL] == [r for r in parent['review'] if r['arm'] == CONTROL]
           and digest(parent['missing']) == digest(lock['missing']), 'ENTRY_CASES')
     size = (len(study.PRODUCTS) * len(lab.first.WINDOWS) + len(lock['manifests'])) * len(TICKS)
-    check(len(ids) == size * len(ARMS) and fields == run.identity(), 'DENOMINATOR')
+    check(len(ids) == size * len(ARMS) and fields == identity(), 'DENOMINATOR')
     return dict(identity=fields, tables=tables, stability=stability(tables), common=registry, missing=lock['missing'],
-                review=sheet, counts=dict(new=size*(len(ARMS)-1), all=len(ids), control=size),
+                review=sheet, counts=dict(new=size*(len(ARMS)-1), all=len(ids), control=size,
+                                          supplement=size*len(surge.ARMS)),
                 audit=run.engine.pins([__file__, main.__file__, main.prior.__file__, base.__file__, old.__file__,
                                        audit.__file__, extra.__file__, verify_entry.__file__, causes.__file__, main.receipts.__file__,
                                        prior.__file__, main.prior.cards.__file__, causes.outcomes.__file__]))

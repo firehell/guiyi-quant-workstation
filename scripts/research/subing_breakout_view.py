@@ -14,13 +14,15 @@ from scripts.research.subing_evolve_view import PIN, cash, grid, rate
 NAMES = dict(far_before='原组 · 保留分周期保护', short3='只加严短做至三倍', triple='全部要求三倍',
              inside='三倍或首破的 15 分钟放量', clock='高于同一时段常量', interest='持仓量同步增加',
              sync='短做须 30 分钟同向', start='顺势须符合启动条件', route='未启动时尝试转日内',
-             joint='组合 · 分流加量价确认')
+             joint='组合 · 分流加量价确认',
+             skip_surge='补验 · 顺势三倍放弃', brief_surge='补验 · 顺势三倍尝试日内', unbacked='补验 · 三倍未增仓放弃')
 DEFAULT = report.CONTROL
 PATHS = prior.PATHS
 BLOCKED = dict(BELOW_TRIPLE='本级不足三倍', INNER_UNKNOWN='内部分段缺证', NO_INNER_VOLUME='首破分段未放量',
                CLOCK_UNKNOWN='同一时段样本不足', CLOCK_LOW='未超过同时段常量',
                INTEREST_UNKNOWN='持仓量缺证', INTEREST_NOT_UP='持仓量没有增加',
-               NO_TREND_START='启动条件未通过且未转短做', LOWER_UNKNOWN='30 分钟缺证', LOWER_CONFLICT='30 分钟不同向')
+               NO_TREND_START='启动条件未通过且未转短做', LOWER_UNKNOWN='30 分钟缺证', LOWER_CONFLICT='30 分钟不同向',
+               TREND_SURGE='顺势三倍放弃', SURGE_NOT_BACKED='三倍量但持仓量未增')
 EXPLAIN = dict(
     far_before='均线同侧收破前四根极值且增量，沿用原交叉、上级、空间及风险条件。延伸一手交给日线前反破即退，交接后按日线管理。',
     short3='只改变原日内短做，从两倍提高到三倍前量。普通顺势和延伸规则保持原样。',
@@ -31,7 +33,10 @@ EXPLAIN = dict(
     sync='日内短做要求严格在先的最近 30 分钟收盘也在 EMA21 的正确一侧。',
     start='普通顺势须收破已确认的最近同向摆动点，且 EMA21 刚转向或前一日线 DIF 与 DEA 之差同向。',
     route='未通过启动条件的普通顺势，若仍符合近交点、两倍前量等短做门槛，改走一手日内。否则放弃。',
-    joint='先按启动条件分流，再要求本级或内部首次突破放量。所有日内短做还要 30 分钟同向。')
+    joint='先按启动条件分流，再要求本级或内部首次突破放量。所有日内短做还要 30 分钟同向。',
+    skip_surge='事后补验。只放弃达到三倍前量的普通顺势机会，日内与延伸一手不变。',
+    brief_surge='事后补验。达到三倍前量的普通顺势机会，符合原短做条件就转为一手日内，否则放弃。',
+    unbacked='事后补验。所有路径只拦截达到三倍前量且可证持仓量未增的机会。持仓量缺证时保持原判。')
 SLICES = {
     '比较前量': dict(small='增量但不足两倍', two='两倍至不足三倍', three='三倍及以上',
                  inner_yes='不足三倍 · 首破分段三倍', inner_no='不足三倍 · 首破分段未达', inner_unknown='不足三倍 · 首破分段缺证'),
@@ -52,7 +57,7 @@ def read(pin):
     path = report.run.ROOT / f'report-{pin}.json'
     check(path == path.resolve() and path.is_file(), 'VIEW_SOURCE')
     data = json.loads(path.read_bytes())
-    check(digest(data) == pin and data['identity'] == report.run.identity()
+    check(digest(data) == pin and data['identity'] == report.identity()
           and tuple(NAMES) == report.ARMS and data['tables'].keys() == ui.WINDOWS.keys()
           and data['stability'] == report.stability(data['tables']), 'VIEW_ID')
     seen = set()
@@ -78,7 +83,8 @@ def read(pin):
                           and all(accounts[r['product']]['run_id'] == r['run_id'] for r in cards
                                   if r['case'].startswith('D')), 'VIEW_CARDS')
     n = len(seen) // len(NAMES)
-    check(data['counts'] == dict(all=len(seen), new=n * (len(NAMES)-1), control=n)
+    check(data['counts'] == dict(all=len(seen), new=n * (len(NAMES)-1), control=n,
+                                 supplement=n * len(report.surge.ARMS))
           and len(data['review']) == 6 * len(NAMES) * len(ui.COSTS), 'VIEW_COUNT')
     return data
 
@@ -125,6 +131,9 @@ def diagnostic(cell, arm):
     counts = '　'.join(f'{v} {s[k]}' for k, v in BLOCKED.items() if s.get(k))
     check(sum(s.get(k, 0) for k in BLOCKED) == s['rejected'], 'VETO_LABEL')
     extra = f'<p>{counts}</p>' if counts else ''
+    if arm == 'unbacked':
+        extra += (f"<p>三倍量但持仓量缺证时保留 {s['missing_oi']} 个信号，"
+                  f"实际首开 {s['missing_oi_opened']} 轮，已平 {s['missing_oi_closed']} 轮。</p>")
     return (f"<p>{EXPLAIN[arm]}</p><p>允许开仓 {s['approved']} 次，其中顺势转为日内 {s['rerouted']} 次。"
             f"相对原组放弃 {s['rejected']} 次。实际首开 {t['closed']+t['open_rounds']} 轮，期末未平 {t['open_rounds']} 轮。"
             f"延伸一手首次反破申请 {e['far_exit_requests']} 次，成交 {e['far_exit_fills']} 次。"
@@ -218,14 +227,16 @@ def render(data, pin):
             gap = '<aside>缺证品种仍计入品种分母，不计作零交易。' + '。'.join(gaps) + '</aside>'
         for t in ui.COSTS:
             hidden = '' if (w, t) == ('forward', '1') else ' hidden'
-            summary = ui.overview(data['tables'][w][t], NAMES)
+            summary = ui.overview(data['tables'][w][t], {k: NAMES[k] for k in report.INITIAL})
+            supplement = ui.overview(data['tables'][w][t], {k: NAMES[k] for k in report.surge.ARMS})
             views = ''.join(detail(w, t, a, data) for a in NAMES)
             panels.append(f'<article data-window="{w}" data-cost="{t}"{hidden}>{gap}'
                           f'<section><h2>原组与九项入场对照</h2>{summary}'
+                          f'<h2>事后补验 · 同一原组</h2><p>这三项源于上表样本的归因，不能算作独立验证。</p>{supplement}'
                           f'{contrast(data["tables"][w][t])}{slices(data["tables"][w][t][DEFAULT])}</section>'
                           f'{views}</article>')
     return (ui.PAGE.replace('入场质量与跨品种检验', '60 分钟放量突破与趋势启动')
-            .replace('两个开发窗均已使用。', '沿用分周期盈利保护，只调整入场。两个开发窗均已使用。')
+            .replace('两个开发窗均已使用。', '沿用分周期盈利保护，只调整入场。九项初试后追加三项事后检验。两个开发窗均已使用。')
             .replace('</style>', 'section h2:not(:first-child){margin-top:22px}section>details{margin:18px 0}section>details>summary{font-weight:bold;cursor:pointer}</style>')
             .replace('@@FILTERS@@', controls).replace('@@PANELS@@', ''.join(panels)).replace('@@PIN@@', pin))
 
