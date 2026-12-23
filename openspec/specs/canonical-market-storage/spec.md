@@ -268,3 +268,14 @@ trading day is complete. This SHALL NOT assert complete whole-day coverage. Scop
 MUST merge and retain all unrelated same-month Bars and typed quality facts, retain prior immutable
 files, and use existing atomic Catalog publication and strict consumer readback. Source/scope hashes
 MUST identify the exact historical repair; original Live evidence and first-seen identity are separate.
+
+### Requirement: SH2703 two approved missing turnover observations
+
+For physical SH2703 on trading day 2026-12-23 only, policy `sh2703-20261223-missing-turnover-v1`
+SHALL map the exact captured 22:31 and 13:40 negative amounts to null after matching the complete
+source fields. Preserve source evidence and record the policy in the immutable partition.
+An affected intraday bucket SHALL retain unknown turnover. All other negative amounts remain invalid.
+
+#### Scenario: No synthetic publication
+- **WHEN** the approved historical rows pass validation
+- **THEN** publish only through historical maintenance without creating live observations or fills
