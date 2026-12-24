@@ -1,0 +1,103 @@
+{
+  "study": "subing_60m_2027_q2_q3_v1",
+  "parent": "bd4241e2a9064afbe93aa1cd2a6fe673470336434431316d9afe2d89f923e724",
+  "code": {
+    "strategy": "52e972a850a753cbfcc7532c5aad3f0753a80aba533a18fe01135d60bcb4009d",
+    "inputs": "c1a0a4a7c5be5c2fdc7560e2c5781f9f1b72bfdcd63f1e1a339da3b333e315af",
+    "accounts": "2adbb962e91d3ce5012b8c8538b03a236632eb64151af2663020fcd21150c471",
+    "capture": "1fdfbd69fde0bbb6934ab4a8b725bc00e8b0a0f8f01c52cbc88f3987ed215a4a",
+    "audit": "3981e63122e23aeb2ef6c0cdb11bd361a6a8a3d75da751290623a8ed9eaaa54e",
+    "evaluation": "d8f402a452a21e9e0a126b5a9f9aee9126feb24eafa637dab0b3f92d8a361c6a",
+    "execution": "d8fa5839ef68834b3e06bee4732aeba53182eacf6a44fa0e7870ff1c936dd049",
+    "rollover": "2e75e6bc6a05795c3e37be8f359aa6652a6fa2a480f4053bd8e0272450d46595"
+  },
+  "products": [
+    "ap",
+    "c",
+    "cf",
+    "cj",
+    "fg",
+    "i",
+    "j",
+    "jm",
+    "lh",
+    "m",
+    "ma",
+    "oi",
+    "p",
+    "pk",
+    "pp",
+    "sa",
+    "sr",
+    "ta",
+    "ur",
+    "v"
+  ],
+  "trading_days": [
+    "2027-04-01",
+    "2027-09-30"
+  ],
+  "timezone": "Asia/Shanghai",
+  "control": "far_before",
+  "candidate": "skip_surge",
+  "difference": "skip TREND only when volume >= 3 * previous",
+  "entry": [
+    "60m"
+  ],
+  "direction": [
+    "LONG",
+    "SHORT"
+  ],
+  "holding": "subing_quality_timing_v1",
+  "position": "subing_four_v1_light_or_original",
+  "receipt": "native_submitted_reduce_then_residual_clear_v2",
+  "add": "subing_relearn_add_v1",
+  "engine": {
+    "name": "rqalpha-plus",
+    "version": "4.5.0",
+    "modules": {
+      "rqalpha": "6.3.0",
+      "rqalpha-plus": "4.5.0",
+      "rqalpha-mod-ricequant-data": "2.6.3"
+    }
+  },
+  "execution": "native_plus_physical_rank1_completed_strict_before_plus_2s_next_executable_open",
+  "initial_per_product": "1000000",
+  "start": "FLAT_NO_INTENT",
+  "commission": "dated",
+  "primary_ticks": 1,
+  "stress_ticks": 2,
+  "training": null,
+  "search_budget": 0,
+  "seed": null,
+  "freeze": "independent timestamp strictly before first included session including night",
+  "inputs": "immutable live first-known minutes, rank1, calendar, sessions, same-contract warmup, dated terms",
+  "evidence": "preserve original observations and access history, bind to inputs, both arms and 80 run IDs",
+  "settlement": "native daily, keep open marks separate from closed rounds, include idle days",
+  "timing": "retain actual delays without backdating, unproven action times block a forward claim",
+  "rollover": "verify the outgoing physical leg separately, no substitution by current rank1",
+  "disclosure": "once after last settlement and audit of complete sealed input and access history",
+  "missing": "insufficient evidence, no substitution, date change, early stop or historical backfill",
+  "primary": "daily equal weight of 20 candidate minus control settlement returns at 1 tick",
+  "inference": {
+    "family_size": 1,
+    "method": "Newey-West Bartlett lag 5 two-sided t, Holm",
+    "alpha": "0.05",
+    "confidence": "0.95",
+    "require_positive_effect": true,
+    "min_paired_days": 60,
+    "min_closed_each": 30,
+    "gaps_or_constant": "no test",
+    "unavailable": "Holm placeholder 1 only, insufficient evidence"
+  },
+  "both_costs": [
+    "20 paired accounts, changed closed rounds",
+    "higher net win rate",
+    "higher and positive marked net and closed net",
+    "both positive product counts increase and exceed 10",
+    "median drawdown does not increase",
+    "positive net excluding best product",
+    "positive closed net excluding best product and separately best trade"
+  ],
+  "subgroups": "descriptive only, flag each arm below 30 closed, no promotion"
+}
