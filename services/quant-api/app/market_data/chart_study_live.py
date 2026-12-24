@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 from itertools import groupby
 from threading import RLock
@@ -54,12 +54,39 @@ class _ComputedRow:
     points: tuple[FeaturePoint, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class PeerRange:
+    key: DatasetKey
+    first: datetime
+    last: datetime
+    first_day: date
+    last_day: date
+
+
+def peer_evidence(market: MarketDataService, ranges: tuple[PeerRange, ...]) -> str:
+    """Recheck auxiliary partitions and sessions without replaying every bar."""
+    if not ranges:
+        return ""
+    digest = sha256()
+    for span in ranges:
+        parts = market.catalog.partitions(span.key, span.first - timedelta(microseconds=1), span.last)
+        if not parts:
+            raise MarketDataError("MARKET_CHART_STUDY_WINDOW_MISMATCH")
+        digest.update(repr((span, parts)).encode())
+    metadata = market.historical_metadata_evidence(
+        symbol=ranges[0].key.symbol, since=min(r.first_day for r in ranges), through=max(r.last_day for r in ranges),
+    )
+    digest.update(repr(metadata).encode())
+    return digest.hexdigest()
+
+
 @dataclass(slots=True)
 class ChartStudySeed:
     block: ChartStudyBlock
     recent: tuple[OwnedChartBar, ...]
     evidence: str
     physical_ema: bool = False
+    peer_ranges: tuple[PeerRange, ...] = ()
     roll_prefix: tuple[OwnedChartBar, ...] | None = None
     base: _StudyState | None = None
     live: _StudyState | None = None
@@ -97,7 +124,8 @@ def _evidence(market: MarketDataService, identity: SeriesPageQuery,
 
 def retain_chart_study_seed(
     market: MarketDataService, identity: SeriesPageQuery, rows: tuple[OwnedChartBar, ...], revision: str,
-    studies: tuple[MarketChartStudyId, ...], *, prefixes=None,
+    studies: tuple[MarketChartStudyId, ...], *, prefixes=None, peer_ranges: tuple[PeerRange, ...] = (),
+    peer_proof: str = "",
 ) -> None:
     block = calculation_blocks(rows, prefixes)[-1]
     last = rows[-1]
@@ -107,12 +135,13 @@ def retain_chart_study_seed(
             break
         recent.append(row)
     prefix = tuple(reversed(recent)) or (last,)
-    evidence = _evidence(market, identity, block, prefix)
+    evidence = _evidence(market, identity, block, prefix) + peer_proof
     key = _cache_key(market, identity, last.bar.bar_end, revision, studies)
     with _LOCK:
         existing = _CACHE.get(key)
         if existing is None or existing.evidence != evidence:
-            _CACHE[key] = ChartStudySeed(block, prefix, evidence, physical_ema=prefixes is not None)
+            _CACHE[key] = ChartStudySeed(block, prefix, evidence, physical_ema=prefixes is not None,
+                                         peer_ranges=peer_ranges)
         _CACHE.move_to_end(key)
         while len(_CACHE) > _MAX_SEEDS:
             _CACHE.popitem(last=False)
@@ -129,7 +158,7 @@ def read_chart_study_seed(
             _CACHE.move_to_end(key)
     if seed is None:
         raise MarketDataError("MARKET_CHART_STUDY_BASE_EXPIRED")
-    if seed.evidence != _evidence(market, identity, seed.block, seed.recent):
+    if seed.evidence != _evidence(market, identity, seed.block, seed.recent) + peer_evidence(market, seed.peer_ranges):
         with _LOCK:
             _CACHE.pop(key, None)
         raise MarketDataError("MARKET_CHART_STUDY_WINDOW_MISMATCH")

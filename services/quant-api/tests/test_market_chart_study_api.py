@@ -520,3 +520,123 @@ def test_free_roll_uses_only_incoming_contract_history_and_refreshes_on_revision
     assert client.get(TAIL_PATH, params=tail).status_code == 409
     assert history("ema21")["source_revision"] == tail["source_revision"]
     assert value() == 210
+
+
+@pytest.mark.parametrize("override,field,reason", [
+    ({"frequency": "1m"}, "frequency", "subing_frequency_unsupported"),
+    ({"studies": "ema21,subing_cross_volume"}, "studies", "subing_request_must_be_separate"),
+    ({"profile": "subing"}, "studies", "free_profile_required"),
+])
+def test_subing_cross_volume_requires_separate_free_supported_request(client, monkeypatch, override, field, reason):
+    monkeypatch.setattr(market, "build_market_data_service", lambda *_a, **_kw: pytest.fail("unexpected Market read"))
+    scope = {**PARAMS, "frequency": "60m", "profile": "free", "studies": "subing_cross_volume", **override}
+    tail = {**scope, "canonical_end": END.isoformat(), "source_revision": "0" * 64}
+    for path, params in ((PATH, scope), (TAIL_PATH, tail)):
+        response = client.get(path, params=params)
+        assert response.status_code == 422
+        assert response.json()["detail"]["facts"] == {"field": field, "reason": reason}
+
+
+def test_subing_cross_volume_history_and_completed_tail_match_despite_missing_peers(client, monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    from app.market_data.market_data_service import MarketDataError
+
+    ends = tuple(END + timedelta(days=d, minutes=m) for d in (0, 1, 2, 3, 4, 7, 8, 9, 10)
+                 for m in (-300, -225, -45, 0))
+    # First crossed bar is Canonical. The opposite cross arrives in the completed Live prefix.
+    bars = tuple(
+        CanonicalBar(at, at.date(), close, close + 1, close - 1, close, Decimal(volume), None, None)
+        for at, close, volume in zip(ends, map(Decimal, [100] * 34 + [105, 95]), [10] * 34 + [20, 60], strict=True)
+    )
+    completed, end = bars[-1], bars[-2].bar_end
+    contract, day = "RB2605", completed.trading_day
+    client.app.state.display_as_of = completed.bar_end + timedelta(seconds=10)
+    state = MarketReadState("rb", "contract", "60m", True, "TRADING", day, True, True, contract, end, {})
+    evidence = "v1"
+    missing_peers = []
+
+    class Historical:
+        def __init__(self, session):
+            self.catalog = SimpleNamespace(canonical_root=tmp_path, session=session, partitions=lambda *_: (evidence,))
+
+        def query_page_inclusive(self, request):
+            if request.frequency != "60m":
+                raise MarketDataError("DATASET_OR_PARTITION_MISSING")
+            selected = tuple(bar for bar in bars if bar.bar_end <= request.before)
+            return MarketSeriesPageResult({}, selected, (ends[0], selected[-1].bar_end), False, None, ())
+
+        def query_page(self, request, *, mapping_cache):
+            if request.frequency != "60m":
+                raise MarketDataError("DATASET_OR_PARTITION_MISSING")
+            return MarketSeriesPageResult({}, bars[:-1], (ends[0], end), False, None, ())
+
+        def historical_metadata_evidence(self, **_scope):
+            return "metadata"
+
+        def dominant_segment_for_day(self, _symbol, _day):
+            return DominantContractSegmentSummary("rb", contract, ends[0].date(), day)
+
+        def previous_trading_day(self, symbol, trading_day):
+            missing_peers.append((symbol, trading_day))
+            raise MarketDataError("DATASET_OR_PARTITION_MISSING")
+
+        def expected_contract_replay_endpoints(self, *, frequency, cutoff, after=None, **_scope):
+            if frequency != "60m":
+                raise MarketDataError("DATASET_OR_PARTITION_MISSING")
+            return tuple((at, at.date()) for at in ends if (after is None or after < at) and at <= cutoff)
+
+    class DisplayReader:
+        def display_snapshot(self, _query, _end, _as_of):
+            return MarketDisplaySnapshot(state, "realtime", day, contract, (completed,))
+
+    monkeypatch.setattr(market, "build_market_data_service", lambda session, **_: Historical(session))
+    monkeypatch.setattr(market, "open_market_read_service", lambda: nullcontext(DisplayReader()))
+    scope = dict(symbol="rb", series_kind="contract", frequency="60m", profile="free", contract=contract)
+    study = "subing_cross_volume"
+
+    def history(studies, count):
+        result = client.get(PATH, params={**scope, "studies": studies, "first": ends[0].isoformat(),
+                                          "last": ends[count - 1].isoformat(), "count": count})
+        assert result.status_code == 200, result.json()
+        return result.json()
+
+    base = history(study, 35)
+    assert base[study]["status"] == "READY" and base["segments"] == []
+    assert ("rb", day) in missing_peers
+    missing_peers.clear()
+    first, = base[study]["events"]
+    assert (first["cross"], first["action"], first["previous_volume"], first["volume_ratio"]) == ("GOLDEN", "LONG", 10, 2)
+    tail = {**scope, "studies": study, "canonical_end": end.isoformat(), "source_revision": base["source_revision"],
+            "completed_through": completed.bar_end.isoformat()}
+    response = client.get(TAIL_PATH, params=tail)
+    assert response.status_code == 200, response.json()
+    assert ("rb", day) in missing_peers
+    assert response.json()["tail_unavailable_reason"] is None
+    last, = response.json()[study]["events"]
+    assert (last["cross"], last["action"], last["previous_volume"], last["volume_ratio"]) == ("DEATH", "SHORT", 20, 3)
+    assert history(study, 36)[study]["events"] == [first, last]
+    ema, = history("ema21", 36)["segments"]
+    for index, event in enumerate((first, last), start=34):
+        assert event["ema21"] == ema["features"][0]["points"][index]["values"]["value"]
+        assert event["source_bar_sha256"] == ema["bars"][index]["source_bar_sha256"]
+        assert event["same_count"] == 1
+        assert [p["frequency"] for p in event["periods"] if p["direction"] != "UNKNOWN"] == ["60m"]
+
+    evidence = "v2"
+    stale = client.get(TAIL_PATH, params=tail)
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["code"] == "MARKET_CHART_STUDY_WINDOW_MISMATCH"
+
+    # A volume-only revision on the previous bar changes the tier without changing either line.
+    previous_volumes = iter((Decimal(10), Decimal(12)))
+
+    def changed_page(_service, _request):
+        changed = (*bars[:33], replace(bars[33], volume=next(previous_volumes)), bars[34])
+        return MarketSeriesPageResult({}, changed, (ends[0], end), False, None, ())
+
+    monkeypatch.setattr(Historical, "query_page_inclusive", changed_page)
+    changed = client.get(PATH, params={**scope, "studies": study, "first": ends[0].isoformat(),
+                                       "last": end.isoformat(), "count": 35})
+    assert changed.status_code == 409
+    assert changed.json()["detail"]["code"] == "MARKET_CHART_STUDY_WINDOW_MISMATCH"

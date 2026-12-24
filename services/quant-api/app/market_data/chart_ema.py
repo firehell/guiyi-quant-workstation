@@ -17,6 +17,8 @@ EMA = frozenset(("ema10", "ema21", "ema60"))
 def study_groups(profile: str | None, query: SeriesPageQuery, studies: tuple[MarketChartStudyId, ...]):
     """A mixed request keeps the original inputs of every non-EMA feature."""
     if profile == "free" and query.series_kind is SeriesKind.ACTUAL_DOMINANT:
+        if studies == ("subing_cross_volume",):
+            return ((studies, True),)
         ema = tuple(s for s in studies if s in EMA)
         rest = tuple(s for s in studies if s not in EMA)
         if ema:

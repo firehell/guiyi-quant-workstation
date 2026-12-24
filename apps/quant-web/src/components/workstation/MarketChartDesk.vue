@@ -14,6 +14,8 @@ import type { MarketDetailIdentity } from '@/types/marketDetail'
 import { MARKET_FREQUENCIES, type BarData, type MarketHomeLiveItem, type MarketFrequency } from '@/types/market'
 import type { ProductOption } from '@/utils/productSearch'
 import { isFreeChartStudy, type FreeChartStudy } from '@/utils/marketChartStudies'
+import { SUBING_CROSS_VOLUME, supportsSubingChart } from '@/utils/subingCrossVolume'
+import { candidatePreview } from '@/utils/candidatePreview'
 
 const props = defineProps<{
   identity: MarketDetailIdentity
@@ -237,8 +239,11 @@ const layerFacts = shallowRef<ReturnType<DetailChartSession['inspectDisplayedLay
 function refreshLayers() {
   layerFacts.value = props.session.inspectDisplayedLayers()
 }
+const subingSupported = computed(() => !candidatePreview.enabled && !quad.value
+  && supportsSubingChart(props.identity.frequency, props.identity.seriesKind))
 async function toggleFreeStudy(id: string) {
   if (profile.value !== 'free' || !isFreeChartStudy(id)) return
+  if (id === SUBING_CROSS_VOLUME && !subingSupported.value) return
   emit('toggleFreeStudy', id)
   await nextTick()
   refreshLayers()
@@ -493,9 +498,17 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
                 <small>{{ { main: '主图', volume: '量能轨', auxiliary: '副图' }[d!.pane] }}</small>
               </summary>
               <label v-if="profile === 'free' && isFreeChartStudy(id)">
-                <input type="checkbox" :aria-label="'显示 ' + d!.label" :checked="freeStudies?.includes(id)" @change="toggleFreeStudy(id)" />
+                <input type="checkbox" :aria-label="'显示 ' + d!.label"
+                  :disabled="id === SUBING_CROSS_VOLUME && !subingSupported"
+                  :checked="(id !== SUBING_CROSS_VOLUME || subingSupported) && freeStudies?.includes(id)"
+                  @change="toggleFreeStudy(id)" />
                 显示 {{ d!.label }}
               </label>
+              <p v-if="id === SUBING_CROSS_VOLUME">
+                <template v-if="candidatePreview.enabled">预览环境不读取苏冰量价共振。</template>
+                <template v-else-if="!subingSupported">请在实际主力或实月合约单图查看，支持 5、15、30、60 分钟和日、周线。</template>
+                <template v-else>EMA21 上方看多、下方看空，逆向交叉提示减仓。前量倍数比较上一根 K 线，共振统计 15、30、60 分钟和日线的同向 MACD。</template>
+              </p>
               <code>{{ id }}</code>
               <p>
                 {{

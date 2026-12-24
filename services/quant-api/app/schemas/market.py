@@ -48,7 +48,9 @@ class MarketBarsPageResponse(BaseModel):
     resolved_contract_segments: list[ContractSegmentOut]
 
 
-MarketChartStudyId = Literal["ema10", "ema21", "ema60", "boll", "macd", "bdma", "bd", "classic_patterns"]
+MarketChartStudyId = Literal[
+    "ema10", "ema21", "ema60", "boll", "macd", "bdma", "bd", "classic_patterns", "subing_cross_volume",
+]
 MarketChartStudyPointStatus = Literal["READY", "WARMING", "UNKNOWN", "INVALID", "ERROR"]
 
 
@@ -137,6 +139,43 @@ class MarketPatternDisplayOut(BaseModel):
     events: list[MarketPatternEventOut]
 
 
+class MarketSubingPeriodOut(BaseModel):
+    frequency: Literal["15m", "30m", "60m", "1d"]
+    direction: Literal["UP", "DOWN", "FLAT", "UNKNOWN"]
+    bar_end: datetime | None
+
+
+class MarketSubingEventOut(BaseModel):
+    bar_end: datetime
+    trading_day: date
+    physical_contract: str
+    segment_id: str
+    source_bar_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    open: FiniteFloat
+    high: FiniteFloat
+    low: FiniteFloat
+    close: FiniteFloat
+    cross: Literal["GOLDEN", "DEATH"]
+    action: Literal["LONG", "SHORT", "REDUCE_LONG", "REDUCE_SHORT", "NEUTRAL"]
+    volume: FiniteFloat
+    previous_volume: FiniteFloat | None
+    volume_ratio: FiniteFloat | None
+    volume_tier: Literal[0, 1, 2, 3] | None
+    ema21: FiniteFloat | None
+    dif: FiniteFloat
+    dea: FiniteFloat
+    same_count: int = Field(ge=0, le=4)
+    periods: list[MarketSubingPeriodOut] = Field(min_length=4, max_length=4)
+
+
+class MarketSubingDisplayOut(BaseModel):
+    formula_version: Literal["subing_cross_volume_v1"] = "subing_cross_volume_v1"
+    status: Literal["READY", "WARMING", "UNKNOWN"]
+    events: list[MarketSubingEventOut]
+    bar_hashes: list[str] = Field(default_factory=list)
+    live_bars: list[MarketChartStudyBarOut] = Field(default_factory=list)
+
+
 class MarketChartStudyDisplayOut(BaseModel):
     schema_version: Literal["guiyi_market_chart_studies_v1"] = "guiyi_market_chart_studies_v1"
     result_schema_version: Literal["guiyi_feature_result_v1"] = "guiyi_feature_result_v1"
@@ -150,6 +189,7 @@ class MarketChartStudyDisplayOut(BaseModel):
     segments: list[MarketChartStudySegmentOut]
     tail_unavailable_reason: str | None = None
     patterns: MarketPatternDisplayOut | None = Field(None, exclude_if=lambda value: value is None)
+    subing_cross_volume: MarketSubingDisplayOut | None = Field(None, exclude_if=lambda value: value is None)
 
 
 class MarketProgressResponse(BaseModel):

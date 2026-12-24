@@ -2,6 +2,8 @@ import type { InjectionKey, Ref } from 'vue'
 import { DISPLAY_CATALOG, type LayerStatus } from '@guiyi/quant-chart'
 import type { BarData, MainIndicatorId, MarketFrequency, SeriesKind } from '../types/market.ts'
 import { previewInstant } from './candidatePreviewInstant.ts'
+import { matchesStudyBar } from './marketBarDisplay.ts'
+import { InvalidSubingDisplay, projectSubingCrossVolume, SUBING_CROSS_VOLUME, supportsSubingChart, type SubingCrossDisplay } from './subingCrossVolume.ts'
 
 const EMA_STUDIES = { ema_10: 'ema10', ema_21: 'ema21', ema_60: 'ema60' } as const
 const STUDIES = { ...EMA_STUDIES, boll: 'boll', macd: 'macd', bdma: 'bdma', bd: 'bd' } as const
@@ -9,11 +11,11 @@ const FREE_STUDY_CONTRACTS = {
   bdma: { period: 20, formulaVersion: 'tdx_bdma_v1', parametersHash: '50b7571dd68c97ae' },
   bd: { period: 28, formulaVersion: 'tdx_bd_v1', parametersHash: '2156c6e63488e477' },
 } as const
-export type FreeChartStudy = keyof typeof FREE_STUDY_CONTRACTS
+export type FreeChartStudy = keyof typeof FREE_STUDY_CONTRACTS | typeof SUBING_CROSS_VOLUME
 export function isFreeChartStudy(id: string): id is FreeChartStudy {
-  return Object.hasOwn(FREE_STUDY_CONTRACTS, id)
+  return id === SUBING_CROSS_VOLUME || Object.hasOwn(FREE_STUDY_CONTRACTS, id)
 }
-export function freeChartStudyPeriod(id: FreeChartStudy): number {
+export function freeChartStudyPeriod(id: keyof typeof FREE_STUDY_CONTRACTS): number {
   return FREE_STUDY_CONTRACTS[id].period
 }
 export const MARKET_CHART_STUDY_BAR_LIMIT = 2_000
@@ -36,6 +38,7 @@ const STUDY_POINT_REASONS = new Set([
 ])
 export type MarketChartStudyPoints = Partial<Record<ChartStudyId, Record<string, MarketChartStudyPoint>>>
 export interface MarketChartStudyDisplay {
+  subing?: SubingCrossDisplay
   points: MarketChartStudyPoints
   sourceRevision: string
   segmentsByTime: Record<string, { calculationAnchor: string; featureAnchors?: Partial<Record<ChartStudyId, string>>; segmentId: string; physicalContract: string }>
@@ -94,6 +97,7 @@ function rejectStudy(reason: string, status: MarketChartStudyIssue['status'] = '
 
 export function marketChartStudyIssue(error: unknown): MarketChartStudyIssue {
   if (error instanceof MarketChartStudyProjectionError) return error.issue
+  if (error instanceof InvalidSubingDisplay) return { status: 'invalid_source', reason: error.message }
   const response = chartStudyResponse(error)
   const code = response?.data?.detail?.code
   if (response?.status === 409 && (code === 'MARKET_CHART_STUDY_PHYSICAL_OWNER_INVALID' || code === 'MARKET_CHART_STUDY_WINDOW_MISMATCH' || code === 'MARKET_CHART_STUDY_BASE_EXPIRED' || code === 'MARKET_CHART_STUDY_LIVE_REVISION_CONFLICT')) {
@@ -191,17 +195,23 @@ export function isEmaIndicator(id: MainIndicatorId): id is EmaIndicatorId {
 export function marketChartStudyRequest(
   identity: MarketChartStudyIdentity, indicators: readonly MarketStudySelection[], bars: readonly BarData[],
   canonicalRevision: string | null = null,
-): { query: MarketChartStudyQuery; ids: ChartStudyId[]; bars: BarData[]; key: string; windowKey: string; truncatedBefore: boolean } | null {
+): { query: MarketChartStudyQuery; ids: ChartStudyId[]; bars: BarData[]; precedingBar?: BarData; key: string; windowKey: string; truncatedBefore: boolean } | null {
   const profile = identity.profile ?? 'free'
+  const subing = indicators.length === 1 && indicators[0] === SUBING_CROSS_VOLUME
+  if (subing && (profile !== 'free' || !supportsSubingChart(identity.frequency, identity.seriesKind))) return null
   const ids = [...new Set(indicators.filter((id): id is ChartStudyId =>
     Object.hasOwn(STUDIES, id) && (!isFreeChartStudy(id) || profile === 'free'),
   ))].sort()
-  if (!ids.length) return null
+  if (!ids.length && !subing) return null
   const completed = bars.filter(bar => bar.confirmed !== false && (!bar.marketSource || bar.marketSource === 'canonical'))
   const historical = completed.slice(-MARKET_CHART_STUDY_BAR_LIMIT)
+  const precedingBar = subing ? completed.at(-MARKET_CHART_STUDY_BAR_LIMIT - 1) : undefined
   if (!historical.length || (identity.seriesKind !== 'continuous' && historical.some(
     bar => !bar.physicalContract || !bar.calculationSegmentId,
   ))) return null
+  if (subing && identity.seriesKind === 'contract' && historical.some(
+    bar => bar.physicalContract !== identity.contract?.toUpperCase(),
+  )) return null
   if (identity.profile === 'newow' && historical.some(bar =>
     bar.marketSource !== 'canonical' || !bar.sourceBarSha256 || !SHA256.test(bar.sourceBarSha256))) return null
   const query: MarketChartStudyQuery = {
@@ -209,14 +219,14 @@ export function marketChartStudyRequest(
     contract: identity.seriesKind === 'contract' ? identity.contract : undefined,
     profile,
     first: historical[0]!.time, last: historical.at(-1)!.time,
-    count: historical.length, studies: ids.map(id => STUDIES[id]).join(','),
+    count: historical.length, studies: subing ? SUBING_CROSS_VOLUME : ids.map(id => STUDIES[id]).join(','),
   }
   const { studies, ...window } = query
-  const windowKey = JSON.stringify([window, canonicalRevision, historical.map(bar => [
+  const windowKey = JSON.stringify([window, canonicalRevision, precedingBar, historical.map(bar => [
       bar.time, bar.trading_day, bar.physicalContract, bar.calculationSegmentId, bar.open, bar.high, bar.low, bar.close, bar.volume, bar.sourceBarSha256,
   ])])
   return {
-    query, ids, bars: historical, truncatedBefore: completed.length > MARKET_CHART_STUDY_BAR_LIMIT,
+    query, ids, bars: historical, precedingBar, truncatedBefore: completed.length > MARKET_CHART_STUDY_BAR_LIMIT,
     windowKey, key: JSON.stringify([windowKey, studies]),
   }
 }
@@ -311,13 +321,9 @@ function matchingBody(payload: unknown, query: MarketChartStudyQuery | MarketCha
   return { body, segments: body.segments as unknown[] }
 }
 
-function matchingDecimal(wire: unknown, expected: number): boolean {
-  return typeof wire === 'string' && !!wire.trim() && Number.isFinite(Number(wire)) && Number(wire) === expected
-}
-
 function projectSegments(
   segments: readonly unknown[], bars: readonly BarData[], ids: readonly ChartStudyId[],
-  output: MarketChartStudyDisplay, source: NonNullable<BarData['marketSource']>,
+  output: MarketChartStudyDisplay, source: 'canonical' | 'completed_live',
   expectedFeatures = output.features,
   allowPartialPrefix = false,
 ): void {
@@ -343,13 +349,7 @@ function projectSegments(
       const bar = record(rawBar)
       const expected = bars[offset + index]
       if (!expected || contract !== expected.physicalContract || owner !== expected.calculationSegmentId
-        || bar.source !== source || !sameInstant(bar.bar_end, expected.time)
-        || (expected.trading_day !== undefined && bar.trading_day !== expected.trading_day)
-        || !matchingDecimal(bar.close, expected.close) || !matchingDecimal(bar.open, expected.open)
-        || !matchingDecimal(bar.high, expected.high) || !matchingDecimal(bar.low, expected.low)
-        || !matchingDecimal(bar.volume, expected.volume)
-        || typeof bar.source_bar_sha256 !== 'string' || !SHA256.test(bar.source_bar_sha256)
-        || (expected.sourceBarSha256 !== undefined && bar.source_bar_sha256 !== expected.sourceBarSha256)) {
+        || !matchesStudyBar(bar, expected, source)) {
         rejectStudy('MARKET_CHART_STUDY_BAR_MISMATCH')
       }
       output.segmentsByTime[expected.time] = { calculationAnchor, segmentId, physicalContract: contract }
@@ -403,6 +403,13 @@ export function projectMarketChartStudyDisplay(payload: unknown, request: Market
   if (query.series_kind === 'continuous' || body.unavailable_reason !== null || typeof body.source_revision !== 'string'
     || !SHA256.test(body.source_revision)) rejectStudy('MARKET_CHART_STUDY_SOURCE_INVALID')
   const output = emptyDisplay(ids, body.source_revision)
+  if (query.studies === SUBING_CROSS_VOLUME) {
+    if (segments.length || query.profile !== 'free') rejectStudy('MARKET_CHART_STUDY_FEATURE_INVALID')
+    output.subing = projectSubingCrossVolume(
+      body.subing_cross_volume, bars, query.frequency, query.series_kind, 'canonical', request.precedingBar,
+    )
+    return output
+  }
   projectSegments(segments, bars, ids, output, 'canonical')
   if (query.profile === 'newow' && ids.some(id => output.features[id]?.parametersHash !== WORKSTATION_PARAMETERS[id])) {
     rejectStudy('MARKET_CHART_STUDY_FEATURE_IDENTITY_MISMATCH', 'catalog_mismatch')
@@ -419,12 +426,20 @@ export function projectMarketChartStudyTail(payload: unknown, demand: MarketChar
   const completedDisplay = emptyDisplay(ids, query.source_revision)
   const reason = body.tail_unavailable_reason
   if (reason != null && typeof reason !== 'string') rejectStudy('MARKET_CHART_STUDY_SOURCE_INVALID')
-  if (segments.length || reason == null) {
+  if (query.studies === SUBING_CROSS_VOLUME) {
+    if (segments.length || query.profile !== 'free' || !display.subing) rejectStudy('MARKET_CHART_STUDY_FEATURE_INVALID')
+    if (reason == null || (reason === 'MARKET_CHART_STUDY_LIVE_GAP' && body.subing_cross_volume)) {
+      completedDisplay.subing = projectSubingCrossVolume(
+        body.subing_cross_volume, completed, query.frequency, query.series_kind, 'completed_live',
+        demand.history.bars.at(-1), reason === 'MARKET_CHART_STUDY_LIVE_GAP',
+      )
+    }
+  } else if (segments.length || reason == null) {
     projectSegments(segments, completed, ids, completedDisplay, 'completed_live', display.features, reason === 'MARKET_CHART_STUDY_LIVE_GAP')
   }
 
   const publicReason = reason === 'MARKET_CHART_STUDY_LIVE_GAP' || reason === 'MARKET_CHART_STUDY_LIVE_IDENTITY_UNAVAILABLE'
     ? reason : 'MARKET_CHART_STUDY_TAIL_UNAVAILABLE'
   const issue = reason == null ? null : { status: 'missing_input' as const, reason: publicReason }
-  return { completed: segments.length ? completedDisplay : null, issue }
+  return { completed: segments.length || completedDisplay.subing ? completedDisplay : null, issue }
 }

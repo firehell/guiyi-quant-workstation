@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.compute_runtime import ComputeBusy
 from app.db.session import get_db
 from app.db.readonly import readonly_transaction
+from app.market_data import chart_subing
 from app.market_data.chart_ema import EMA_POLICY, combine_studies, ema_prefixes, physical_prefix, study_groups
 from app.market_data.chart_indicators import (
     OwnedChartBar, load_chart_study_rows, project_chart_study_display, read_prefix_page, source_revision,
@@ -82,7 +83,7 @@ _CHART_STUDY_QUEUE_SECONDS = 12
 _CHART_STUDY_IDS = get_args(MarketChartStudyId)
 _CHART_STUDY_TOKEN = f"(?:{'|'.join(_CHART_STUDY_IDS)})"
 _CHART_STUDIES_PATTERN = rf"^{_CHART_STUDY_TOKEN}(?:,{_CHART_STUDY_TOKEN}){{0,{len(_CHART_STUDY_IDS) - 1}}}$"
-_FREE_CHART_STUDIES = frozenset(("bdma", "bd", "classic_patterns"))
+_FREE_CHART_STUDIES = frozenset(("bdma", "bd", "classic_patterns", "subing_cross_volume"))
 
 
 @router.get("/spot-quotes")
@@ -251,13 +252,18 @@ def canonical_market_bars_page(
 
 
 def _chart_studies(
-    studies: str, profile: MarketChartStudyProfile | Literal["newow"] | None,
+    studies: str, profile: MarketChartStudyProfile | Literal["newow"] | None, frequency: BarFrequency,
 ) -> tuple[MarketChartStudyId, ...]:
     requested = tuple(cast(MarketChartStudyId, study) for study in studies.split(","))
     if len(set(requested)) != len(requested):
         raise ContractError(field="studies", reason="duplicate")
     if "classic_patterns" in requested and len(requested) != 1:
         raise ContractError(field="studies", reason="pattern_request_must_be_separate")
+    if "subing_cross_volume" in requested:
+        if len(requested) != 1:
+            raise ContractError(field="studies", reason="subing_request_must_be_separate")
+        if frequency is BarFrequency.M1:
+            raise ContractError(field="frequency", reason="subing_frequency_unsupported")
     if profile != "free" and _FREE_CHART_STUDIES.intersection(requested):
         raise ContractError(field="studies", reason="free_profile_required")
     return requested
@@ -332,7 +338,7 @@ async def market_chart_window_studies(
 ) -> MarketChartStudyDisplayOut:
     """Slice aligned generic study results to the requested Canonical Bars."""
     try:
-        requested = _chart_studies(studies, profile)
+        requested = _chart_studies(studies, profile, frequency)
         start = parse_rfc3339_instant(first, field="first")
         end = parse_rfc3339_instant(last, field="last")
         now = getattr(http_request.state, "candidate_preview_as_of", None) or datetime.now(UTC)
@@ -348,7 +354,7 @@ async def market_chart_window_studies(
     groups = study_groups(profile, query, requested)
 
     def calculate(check) -> MarketChartStudyDisplayOut:
-        def read_rows(*, retain: bool = False):
+        def read_rows(*, retain: bool = False, recheck: chart_subing.History | None = None):
             with Session(bind=session.get_bind()) as snapshot, readonly_transaction(snapshot, timeout_seconds=ceil(check())):
                 service = build_market_data_service(snapshot, check_cancelled=check)
                 mapping_cache = {}
@@ -389,18 +395,35 @@ async def market_chart_window_studies(
                     for prefix in prefixes.values():
                         digest.update(source_revision(prefix).encode())
                     revision = digest.hexdigest()
+                history = None
+                if recheck is not None:
+                    recheck.verify(service, revision)
+                elif requested == chart_subing.STUDIES:
+                    history = chart_subing.history(service, query, rows, prefixes, start, revision, check)
+                    revision = history.revision
                 if retain:
                     for ids, physical in groups:
                         try:
-                            retain_chart_study_seed(service, query, rows, revision, ids,
-                                                    prefixes=prefixes if physical else None)
+                            retain_chart_study_seed(
+                                service, query, rows, revision, ids, prefixes=prefixes if physical else None,
+                                peer_ranges=history.ranges if history else (), peer_proof=history.proof if history else "",
+                            )
                         except MarketDataError:
                             # A failed optional Live seed must not erase verified history.
                             pass
             check()
-            return rows, prefixes, revision
+            return rows, prefixes, revision, history
 
-        rows, prefixes, revision = read_rows(retain=profile is not None and profile != "newow")
+        rows, prefixes, revision, history = read_rows(retain=profile is not None and profile != "newow")
+        if history is not None:
+            result = project_chart_study_display(
+                query, None, first=start, last=end, studies=("ema21",), check_cancelled=check,
+                rows=rows, prefixes=prefixes,
+            )
+            result.source_revision = revision
+            chart_subing.attach_display(result, history.current, history.peers, start, check)
+            read_rows(recheck=history)
+            return result
         results = []
         for ids, physical in groups:
             result = project_chart_study_display(
@@ -428,7 +451,7 @@ async def market_chart_tail_studies(
     """Read a verified completed Live prefix."""
     now = getattr(http_request.state, "candidate_preview_as_of", None) or datetime.now(UTC)
     try:
-        requested = _chart_studies(studies, profile)
+        requested = _chart_studies(studies, profile, frequency)
         end = parse_rfc3339_instant(canonical_end, field="canonical_end")
         through = (parse_rfc3339_instant(completed_through, field="completed_through")
                    if completed_through is not None else None)
@@ -456,9 +479,14 @@ async def market_chart_tail_studies(
                     raise MarketDataError("MARKET_CHART_STUDY_WINDOW_MISMATCH")
                 results.append(project_chart_study_tail(
                     service, query, display, seed, canonical_end=end, revision=source_revision,
-                    studies=ids, through=through, now=as_of, check_cancelled=check,
+                    studies=("ema21",) if ids == chart_subing.STUDIES else ids,
+                    through=through, now=as_of, check_cancelled=check,
                 ))
             response = combine_studies(results, requested)
+            if requested == chart_subing.STUDIES:
+                current = chart_subing.live_frames(query, seeds[0], response, check)
+                with opener() as reader:
+                    peers = chart_subing.read_peers(service, query, current, end, check, reader=reader, now=as_of)
         # If a Canonical publication raced the transient read, suppress the old
         # prefix rather than delivering a momentarily obsolete mixed result.
         with Session(bind=session.get_bind()) as snapshot, readonly_transaction(snapshot, timeout_seconds=ceil(check())):
@@ -467,10 +495,16 @@ async def market_chart_tail_studies(
                 seed = read_chart_study_seed(service, query, end, source_revision, ids)
                 if seed.roll_prefix is not None and response.segments:
                     first_row = seed.live_rows[0].row
-                    current = physical_prefix(service, query, (first_row,), first_row.bar.bar_end, check,
-                                              live_boundary=end)
-                    check_roll_prefix(seed, current)
+                    prefix = physical_prefix(service, query, (first_row,), first_row.bar.bar_end, check,
+                                             live_boundary=end)
+                    check_roll_prefix(seed, prefix)
             verify_tail_reconciliation(service, query, display, response)
+            if requested == chart_subing.STUDIES:
+                with opener() as reader:
+                    verified = chart_subing.read_peers(service, query, current, end, check, reader=reader, now=as_of)
+                if verified != peers:
+                    raise MarketDataError("MARKET_CHART_STUDY_WINDOW_MISMATCH")
+                return chart_subing.attach_display(response, current, peers, end, check)
         return response
 
     return await _run_chart_study(http_request, calculate)
