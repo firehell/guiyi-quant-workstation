@@ -146,7 +146,7 @@ class PortfolioJournal:
         if identity["kind"] not in (KIND, LEGACY_KIND) or identity["policy"] != portfolio_policy(self.products):
             raise ValueError("PORTFOLIO_JOURNAL_IDENTITY_INVALID")
         self.writer_hashes = source_hashes()
-        self.gap = None
+        self.gap = self.night_gap = None
         self.upgrade = gap_policy.approved_upgrade(run_id, identity["code_hashes"], self.writer_hashes)
         if identity["code_hashes"] != self.writer_hashes and not self.upgrade:
             raise ValueError("PORTFOLIO_CODE_IDENTITY_CHANGED")
@@ -200,6 +200,7 @@ class PortfolioJournal:
             raise ValueError("PORTFOLIO_RESTORE_REQUIRED")
         return dict(kind=self.identity["kind"], sequence=self.sequence, result=self.portfolio.snapshot(),
                     **({"observation_gap": self.gap} if self.gap else {}),
+                    **({"night_gap": self.night_gap} if self.night_gap else {}),
                     **({"charts": self.charts} if self.charts else {}))
 
     def ended_day(self):
@@ -207,12 +208,12 @@ class PortfolioJournal:
             self.gap is not None and self.day == gap_policy.DAY
         )
 
-    def record_interruption(self, now):
-        if not self.upgrade or self.gap:
+    def record_night_break(self, now, proof):
+        if self.night_gap:
             return False
-        if source_hashes() != self.writer_hashes:
-            raise ValueError("PORTFOLIO_CODE_IDENTITY_CHANGED")
-        return self._commit(gap_policy.gap_event(self, now))
+        if proof != gap_policy.NIGHT_ORIGINALS or source_hashes() != self.writer_hashes:
+            raise ValueError("PORTFOLIO_NIGHT_PROOF_DRIFT")
+        return self._commit(gap_policy.night_event(self, now))
 
     def _next_minute(self, day, contexts):
         if self.gap and day <= gap_policy.DAY:
@@ -257,6 +258,8 @@ class PortfolioJournal:
             self.calendar_ends = tuple(sorted(expected))
             self.expected_by_minute = expected
         previous = self.portfolio.last_at or self.started_at
+        if self.night_gap and day == gap_policy.NIGHT_DAY:
+            previous = max(previous, gap_policy.NIGHT_END)
         index = bisect_right(self.calendar_ends, previous)
         return self.calendar_ends[index] if index < len(self.calendar_ends) else None
 
@@ -270,6 +273,16 @@ class PortfolioJournal:
             raise
 
     def _apply(self, payload):
+        if payload.get("kind") == gap_policy.NIGHT_VERSION:
+            if payload != gap_policy.night_event(self, stamp(payload["observed_at"])):
+                raise ValueError("PORTFOLIO_NIGHT_EVENT_DRIFT")
+            gap_policy.break_continuity(self.portfolio)
+            self.night_gap = deepcopy(payload)
+            self.sequence += 1
+            self.events[payload["event_id"]] = digest(payload)
+            return
+        if self.upgrade and self.sequence >= gap_policy.NIGHT_SEQUENCE and not self.night_gap:
+            raise ValueError("PORTFOLIO_NIGHT_EVENT_REQUIRED")
         if payload.get("kind") == gap_policy.VERSION:
             if payload != gap_policy.gap_event(self, stamp(payload["observed_at"])):
                 raise ValueError("PORTFOLIO_GAP_EVENT_DRIFT")
@@ -286,6 +299,8 @@ class PortfolioJournal:
         if payload["event_id"] != f"portfolio:{day}:{at.astimezone(UTC).isoformat()}":
             raise ValueError("PORTFOLIO_BATCH_IDENTITY_INVALID")
         observed_at = stamp(payload["observed_at"])
+        if self.night_gap and (at <= gap_policy.NIGHT_END or observed_at < at):
+            raise ValueError("PORTFOLIO_NIGHT_BACKDATED")
         if self.gap and self.day == gap_policy.DAY and at <= stamp(self.gap["observed_at"]):
             raise ValueError("PORTFOLIO_GAP_BACKDATED")
         if self._next_minute(day, payload.get("contexts")) != at:

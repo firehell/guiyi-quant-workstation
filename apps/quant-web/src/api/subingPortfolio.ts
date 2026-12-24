@@ -35,7 +35,8 @@ export interface SubingPortfolioStatus {
   observed_at?: string | null
   trading_day?: string | null
   day_net?: string | null
-  observation_gap?: { day: string; start: string; through: string; count: number; contract: string; carried: string[] } | null
+  observation_gaps?: Array<NonNullable<SubingPortfolioStatus['observation_gap']>>
+  observation_gap?: { reason?: string; day: string; start: string; through: string; count: number; contract: string; carried: string[] } | null
   predecessor?: { run_id: string; sequence: number; initial_cash: string; equity: string; net: string; observed_at: string } | null
   products: { product: string; enabled: boolean; accounts: SubingPortfolioContract[] }[]
   account: {
