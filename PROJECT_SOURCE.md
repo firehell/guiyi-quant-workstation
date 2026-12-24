@@ -43,7 +43,7 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 - 牛哇有趋势、震荡、主升浪三套基础公式和一套组合策略。双策略复用趋势与震荡。四个目录身份均为 `ACTIVE`，历史实验单列资格。
 - 火天大有 60m 为 `ACTIVE`。分开展示原公式回看、固定窗口末端信号研究和 FOUR644 本地模拟。原公式会重绘。
-- 苏冰只保留 `subing_portfolio`。策略页与模拟交易中心读取同一个[15 品种共享 Paper](docs/SUBING_DEVELOPMENT_MODEL.md) 账户。通用回测不开放单品种新建。唯一研究主线为[焦煤 JM 15 分钟 V5 + ATR](docs/SUBING_DEVELOPMENT_MODEL.md#焦煤独立研究)。研究结果与运行账户分开核验，V5 原版及其余研究分支归档。
+- 苏冰只登记 `subing_portfolio`。策略页与模拟交易中心读取同一个[15 品种共享 Paper](docs/SUBING_DEVELOPMENT_MODEL.md) 账户。通用回测不开放单品种新建。策略页保留[焦煤 JM 15 分钟 V5 + ATR](docs/SUBING_DEVELOPMENT_MODEL.md#焦煤独立研究)的四个历史回测编号供核验。[60 分钟课程复刻](docs/SUBING_DEVELOPMENT_MODEL.md#课程复刻研究)仅用于离线研究，未加入策略目录或共享账户。
 - BD 和路遥系列策略已退役，原件离线保留。看盘指标不自动成为可执行策略。
 
 ## 回测中心
