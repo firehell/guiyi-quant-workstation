@@ -109,9 +109,9 @@ export function getMarketChartStudyDisplay(params: MarketChartStudyQuery, signal
 }
 
 export function getMarketChartStudyTail(params: MarketChartStudyTailQuery, signal: AbortSignal): Promise<unknown> {
-  return request.get<never, unknown>('/market/indicators/chart-tail', {
+  return retryMarketStudyWhenBusy(() => request.get<never, unknown>('/market/indicators/chart-tail', {
     params, signal, timeout: CHART_STUDY_TIMEOUT_MS, readPriority: READ_PRIORITY.visibleDetail,
-  })
+  }), signal)
 }
 
 export interface MarketStateRequest {

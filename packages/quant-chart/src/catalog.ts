@@ -2,7 +2,7 @@ import type { VolumePolicy } from './volume.js'
 
 export const CHART_MANIFEST = Object.freeze({
   name: '@guiyi/quant-chart',
-  version: '0.1.10',
+  version: '0.1.11',
   catalogSchemaVersion: 1,
   rendererVersion: 1,
   preferenceSchemaVersion: 1,
@@ -58,6 +58,7 @@ export const DISPLAY_CATALOG: Readonly<Record<string, DisplayDefinition>> = Obje
   auxiliary_axis: display('副图时间轴', 'auxiliary_axis_v1', 'auxiliary', 'line', 'price_level_zone'),
   generic_volume: display('成交量', 'guiyi_volume_display_v1', 'volume', 'histogram'),
   subing_volume: display('苏冰成交量倍数', 'subing_volume_tier_display_v1', 'volume', 'histogram', 'primitive'),
+  subing_cross_volume: fact('苏冰量价共振', 'market.indicators.subing_cross_volume', 'main', 'primitive'),
   newow_volume: display('牛哇成交量', 'newow_volume_display_v1', 'volume', 'histogram'),
   dynamic_range: fact('动态箱体', 'market_detail.saved_dynamic_range', 'main', 'primitive'),
   saved_reference: fact('保存的价位', 'market_detail.saved_reference_price', 'main', 'line', 'price_level_zone'),
@@ -140,7 +141,7 @@ function newowProfile(...layers: string[]): ChartProfile {
 }
 
 export const CHART_PROFILES = Object.freeze({
-  free: { volume: 'subing', mainDefaults: [], auxiliaryDefault: 'ths_macd', allowed: [...generic, 'subing_volume', 'bdma', 'bd'] },
+  free: { volume: 'subing', mainDefaults: [], auxiliaryDefault: 'ths_macd', allowed: [...generic, 'subing_volume', 'subing_cross_volume', 'bdma', 'bd'] },
   htdy: { volume: 'subing', mainDefaults: ['htdy'], auxiliaryDefault: 'ths_macd', allowed: [...generic, 'htdy', 'subing_volume', 'reconciliation_execution_markers'] },
   subing: { volume: 'subing', mainDefaults: [], auxiliaryDefault: 'ths_macd', allowed: [...generic, 'subing_volume'] },
   backtest: { volume: 'generic', mainDefaults: [], auxiliaryDefault: null, allowed: generic },

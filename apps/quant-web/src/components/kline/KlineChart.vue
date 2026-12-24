@@ -12,7 +12,10 @@ import { layoutNewowDualCallouts } from '@/utils/newowDualChartDisplay'
 import type { WorkstationNewowMain, WorkstationNewowVolume } from '@/utils/newowWorkstationOverlays'
 import { PANE_HEIGHTS, type WorkstationPane, type WorkstationStyles } from '@/utils/workstationChartPanes'
 import { SubingVolumeTierPrimitive } from './subingVolumeTierPrimitive'
-import { CHART_PROFILES, DISPLAY_CATALOG, mountChartHost, type ChartHost, type ChartLayer, type ChartProfileId } from '@guiyi/quant-chart'
+import { SubingCrossPrimitive } from './subingCrossPrimitive'
+import SubingCrossLegend from './SubingCrossLegend.vue'
+import type { SubingChartEvent } from '@/utils/subingCrossVolume'
+import { CHART_PROFILES, DISPLAY_CATALOG, mountChartHost, type ChartHost, type ChartLayer, type ChartProfileId, type LayerDiagnostics } from '@guiyi/quant-chart'
 import { volumePresentation, validVolume, VOLUME_DISPLAY_VERSION, VOLUME_SCALE_OPTIONS, type DisplayVolumeBar } from '@guiyi/quant-chart/volume'
 
 import { formatDisplayNumber } from '@/utils/marketDisplay'
@@ -108,6 +111,8 @@ const props = withDefaults(defineProps<{
   bars: BarData[]
   volumeScoring?: boolean
   subingVolumeTiers?: boolean
+  subingEvents?: readonly SubingChartEvent[]
+  subingDiagnostics?: Pick<LayerDiagnostics, 'status' | 'dataCutoff' | 'sourceIdentity' | 'sourceStage' | 'lastError'>
   loading?: boolean
   error?: string | null
   period?: string
@@ -195,6 +200,8 @@ watch(() => props.workstationPanes, () => {
 
 const volumeTierPrimitive = new SubingVolumeTierPrimitive()
 const volumeTierMarkCount = ref(0)
+const subingCrossPrimitive = new SubingCrossPrimitive()
+const subingByTime = shallowRef(new Map<string, SubingChartEvent>())
 const container = ref<HTMLElement>()
 const slots = useSlots()
 const paneToolbarCell = shallowRef<HTMLTableCellElement>()
@@ -378,6 +385,11 @@ const savedReferenceSeries = new Map<string, ISeriesApi<'Line'> | null>()
 const referencePriceLevels = new Map<string, IPriceLine>()
 let renderedMarkerById = new Map<string, KlineMarker>()
 const drawnMarkers = shallowRef<KlineMarker[]>([])
+const hoveredSubing = computed(() => {
+  const bar = hoverContext.value?.bar
+  const event = bar && subingByTime.value.get(bar.time)
+  return event && event.physicalContract === bar?.physicalContract ? event : null
+})
 const hoveredBacktestFills = computed(() => {
   const bar = hoverContext.value?.bar
   return bar ? drawnMarkers.value.filter(marker => marker.fact?.layer === 'backtest_fills'
@@ -545,6 +557,10 @@ watch([() => props.studyDisplay, () => props.studyCompleted, () => props.studyIs
 watch(() => props.freeStudies, () => {
   const theme = resolveChartTheme(container.value ?? document.documentElement)
   renderStudyData(theme)
+  detailSession?.restoreInspectionCursor()
+})
+watch([() => props.subingEvents, () => props.subingDiagnostics], () => {
+  renderSubingCross()
   detailSession?.restoreInspectionCursor()
 })
 watch(() => props.talibMacd, () => {
@@ -1032,6 +1048,7 @@ function renderAllSeries(): void {
     container.value.dataset.klineFrequency = props.period
   }
   renderVolumeBars()
+  renderSubingCross()
   renderWorkstationPanes()
   renderSavedReferenceLines()
   renderReferenceLevels()
@@ -1081,6 +1098,35 @@ function renderNewowMain() {
   sync('newow-workstation-extrema', 'newow_annotations', newowPriceAnnotations, annotations.length > 0,
     () => newowPriceAnnotations.setData(annotations, dark))
   scheduleReferenceCallouts()
+}
+
+function renderSubingCross(): void {
+  if (!host || !candles) return
+  const id = 'subing-cross-volume'
+  if (!sharedPriceWritten || props.chartProfile !== 'free' || !props.subingEvents) {
+    if (host.inspectLayer(id)) host.removeLayer(id)
+    if (subingByTime.value.size) subingByTime.value = new Map()
+    return
+  }
+  const events = new Map(props.subingEvents.map(event => [event.time, event]))
+  const marks = renderedBars.flatMap(bar => {
+    const event = events.get(bar.time)
+    if (!event || event.physicalContract !== bar.physicalContract || bar.marketSource === 'retained'
+      || (bar.marketSource !== 'completed_live' && bar.confirmed === false)) return []
+    return [{ time: chartTime(bar), price: event.cross === 'GOLDEN' ? bar.low : bar.high, event }]
+  })
+  const anchor = candles
+  const written = host.renderLayer(id, 'subing_cross_volume', 'main', 'primitive', layer => {
+    if (!layer.hasResource(subingCrossPrimitive)) layer.primitive(anchor, subingCrossPrimitive, () => {
+      subingByTime.value = new Map()
+    })
+    subingCrossPrimitive.setData(marks, props.period)
+    layer.updateDiagnostics({
+      frequency: props.period, formulaVersion: 'subing_cross_volume_v1',
+      ...props.subingDiagnostics,
+    })
+  })
+  subingByTime.value = new Map(written ? marks.map(({ event }) => [event.time, event]) : [])
 }
 
 function renderDynamicRange(): void {
@@ -1842,6 +1888,7 @@ defineExpose({
     data-testid="kline-shell"
     :data-subing-volume-tier-mark-count="volumeTierMarkCount"
     :data-subing-volume-tiers="subingVolumeTiers"
+    :data-subing-cross-count="subingByTime.size"
     :data-macd-point-count="macdPointCount"
     :style="workstationPanes ? { '--extra-pane-height': `${workstationExtraHeight + paneToolbarHeight}px` } : undefined"
     :data-boll-point-count="bollPointCount"
@@ -1881,6 +1928,8 @@ defineExpose({
       :period="period"
       :show-macd="!workstationPanes || talibMacd"
     />
+    <SubingCrossLegend v-if="hoveredSubing" :event="hoveredSubing" :period="period"
+      :align-right="!!auxiliaryHoverTime && auxiliaryHoverTime.x < auxiliaryHoverTime.width / 2" />
     <div v-if="hoverContext && auxiliaryHoverTime && macdLabelTop !== null"
       class="auxiliary-hover-time" data-testid="auxiliary-hover-time" aria-hidden="true"
       :style="{ top: `${macdLabelTop + (auxiliaryHoverTime.x < 220 ? 32 : 5)}px`, maxWidth: `${auxiliaryHoverTime.width}px`,

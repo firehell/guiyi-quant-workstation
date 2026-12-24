@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { WorkstationPane, WorkstationStyles } from '@/utils/workstationChartPanes'
-import type { ChartProfileId } from '@guiyi/quant-chart'
+import type { ChartProfileId, LayerStatus } from '@guiyi/quant-chart'
 import type { DynamicRangeDisplay } from '@/utils/dynamicRange'
 import type { PatternGeometry } from '@/utils/newowPatternDisplay'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -18,6 +18,7 @@ import { MARKET_CHART_STUDY_BAR_LIMIT, MARKET_CHART_STUDY_CONTEXT, chartStudySou
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { candidatePreview } from '@/utils/candidatePreview'
 import { useMarketChartStudies } from '@/composables/useMarketChartStudies'
+import { SUBING_CROSS_VOLUME, supportsSubingChart } from '@/utils/subingCrossVolume'
 
 const props = withDefaults(defineProps<{
   chartProfile?: ChartProfileId
@@ -81,8 +82,54 @@ const { demand: studyRequest, canonical: studyDisplay, canonicalIssue: studyIssu
   baseLoading: studyLoading, completed: studyCompleted, tailIssue: studyTailIssue, retry: retryStudy } = useMarketChartStudies(
   () => studyContext.value,
   () => props.bars,
-  () => [...props.visibleMainIndicators, ...freeStudies.value, ...(showTalibMacd.value ? ['macd' as const] : [])],
+  () => [...props.visibleMainIndicators, ...freeStudies.value.filter(id => id !== SUBING_CROSS_VOLUME), ...(showTalibMacd.value ? ['macd' as const] : [])],
 )
+// The sparse cross events have their own revision and Live tail, independent of the dense studies.
+const showSubing = computed(() => {
+  const identity = studyContext.value?.identity
+  return !candidatePreview.enabled && !!identity && freeStudies.value.includes(SUBING_CROSS_VOLUME)
+    && supportsSubingChart(identity.frequency, identity.seriesKind)
+})
+const { demand: subingRequest, canonical: subingHistory, canonicalIssue: subingIssue, baseLoading: subingLoading,
+  completed: subingCompleted, tailIssue: subingTailIssue, retry: retrySubing } = useMarketChartStudies(
+  () => showSubing.value ? studyContext.value : null, () => props.bars, () => [SUBING_CROSS_VOLUME],
+)
+const subingEvents = computed(() => {
+  const base = subingHistory.value?.subing
+  if (!showSubing.value) return undefined
+  return base ? [...base.events, ...(subingCompleted.value?.subing?.events ?? [])] : []
+})
+// Crosses are sparse. The last verified bar establishes coverage even when no cross occurred.
+const subingDiagnostics = computed(() => {
+  if (!showSubing.value) return undefined
+  const live = subingCompleted.value?.subing?.cutoff ? subingCompleted.value : null
+  const source = live ?? subingHistory.value
+  const current = source?.subing
+  const issue = subingIssue.value ?? subingTailIssue.value
+  const pending = subingLoading.value || studyContext.value?.revisionPending.value
+  const status: LayerStatus = issue?.status ?? (pending ? 'loading'
+    : !current?.cutoff || current.status === 'UNKNOWN' ? 'missing_input'
+      : current.status === 'WARMING' ? 'warming' : 'ready')
+  return {
+    status, dataCutoff: current?.cutoff ?? null, sourceIdentity: source?.sourceRevision ?? null,
+    sourceStage: !current?.cutoff ? null : live ? 'completed_live' : 'canonical',
+    lastError: issue?.reason ?? null,
+  } as const
+})
+const subingStatus = computed(() => {
+  if (!showSubing.value) return ''
+  if (!subingRequest.value && props.bars.length && !props.loading && !studyContext.value?.revisionPending.value)
+    return '缺少可核验的已完成历史 K 线，苏冰量价共振暂不可用。'
+  if (subingLoading.value) return '正在读取苏冰量价共振…'
+  if (subingIssue.value) return '苏冰量价共振读取失败。'
+  if (subingTailIssue.value?.reason === 'MARKET_CHART_STUDY_LIVE_GAP') return '实时 K 线有缺口，苏冰量价共振仅显示到缺口前。'
+  if (subingTailIssue.value) return '苏冰量价共振的实时更新失败。'
+  const current = subingCompleted.value?.subing ?? subingHistory.value?.subing
+  if (current?.status === 'WARMING') return '苏冰量价共振预热中，当前合约的有效 K 线不足。'
+  if (current?.status === 'UNKNOWN') return '当前合约的苏冰量价共振暂不可用。'
+  if (subingRequest.value?.truncatedBefore) return `苏冰量价共振仅覆盖最近 ${MARKET_CHART_STUDY_BAR_LIMIT.toLocaleString('zh-CN')} 根已完成行情。`
+  return ''
+})
 const indicatorCutoff = computed(() => marketChartStudyCutoff(props.bars, studyRequest.value?.ids ?? [], studyDisplay.value, studyCompleted.value))
 const warmingEma = computed(() => {
   if (!studyRequest.value) return ''
@@ -169,6 +216,10 @@ defineExpose({ inspectLayers: () => chart.value?.inspectLayers() ?? [] })
     <p v-if="studyDisplay && studyRequest?.truncatedBefore" class="market-kline-stage__history" role="status">
       所选通用指标仅覆盖最近 {{ MARKET_CHART_STUDY_BAR_LIMIT.toLocaleString('zh-CN') }} 根已完成行情。
     </p>
+    <div v-if="subingStatus" class="market-kline-stage__history" role="status">
+      <span>{{ subingStatus }}</span>
+      <button v-if="subingIssue || subingTailIssue" :disabled="subingLoading" type="button" @click="retrySubing">重试苏冰指标</button>
+    </div>
     <KlineChart
       :key="identityKey"
       :chart-profile="chartProfile"
@@ -196,6 +247,8 @@ defineExpose({ inspectLayers: () => chart.value?.inspectLayers() ?? [] })
       :study-tail-issue="studyTailIssue"
       :talib-macd="showTalibMacd"
       :free-studies="freeStudies"
+      :subing-events="subingEvents"
+      :subing-diagnostics="subingDiagnostics"
       :allow-generic-macd="Boolean(studyContext) && !candidatePreview.enabled"
       @toggle-talib-macd="studyContext?.toggleMacd()"
       :range-detector-source-identity="rangeDetectorSourceIdentity"
