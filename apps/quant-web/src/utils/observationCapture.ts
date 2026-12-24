@@ -5,6 +5,7 @@ import type { MarketDetailIdentity } from '../types/marketDetail'
 import type { BarData } from '../types/market'
 import { detailChartTime, type DetailChartSession, type ManualChartLevel } from './detailChartSession.ts'
 import { freeChartStudyPeriod, isFreeChartStudy } from './marketChartStudies.ts'
+import { SUBING_CROSS_VOLUME } from './subingCrossVolume.ts'
 
 export interface NewowObservationSource {
   kind: 'canonical_recompute' | 'canonical_indicators' | 'formal_archive' | 'develop_saved_reference'
@@ -71,7 +72,9 @@ export function fixedParameters(id: string) {
   if (match) return { period: Number(match[1]) }
   if (id === 'macd') return { fast: 12, slow: 26, signal: 9 }
   if (id === 'boll') return { period: 20, upper: 2, lower: 2 }
-  if (isFreeChartStudy(id)) return { period: freeChartStudyPeriod(id) }
+  if (isFreeChartStudy(id)) return id === SUBING_CROSS_VOLUME
+    ? { fast: 12, slow: 26, signal: 9, ema: 21 }
+    : { period: freeChartStudyPeriod(id) }
   return {}
 }
 export function capturedIndicatorLabels(pane: ObservationPane): string[] {

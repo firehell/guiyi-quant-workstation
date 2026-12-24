@@ -1,4 +1,23 @@
 import type { BarData, CanonicalBarDto, MarketBarsPageResponse } from '../types/market.ts'
+import { previewInstant } from './candidatePreviewInstant.ts'
+
+function matchingDecimal(wire: unknown, expected: number): boolean {
+  return typeof wire === 'string' && !!wire.trim() && Number.isFinite(Number(wire)) && Number(wire) === expected
+}
+
+/** Validate the common MarketChartStudyBarOut wire format against a displayed chart row. */
+export function matchesStudyBar(
+  bar: Record<string, unknown>, expected: BarData, source: 'canonical' | 'completed_live',
+): bar is Record<string, unknown> & { source_bar_sha256: string } {
+  const at = typeof bar.bar_end === 'string' ? previewInstant(bar.bar_end) : null
+  return bar.source === source && at !== null && at === previewInstant(expected.time)
+    && (expected.trading_day === undefined || bar.trading_day === expected.trading_day)
+    && matchingDecimal(bar.close, expected.close) && matchingDecimal(bar.open, expected.open)
+    && matchingDecimal(bar.high, expected.high) && matchingDecimal(bar.low, expected.low)
+    && matchingDecimal(bar.volume, expected.volume)
+    && typeof bar.source_bar_sha256 === 'string' && /^[0-9a-f]{64}$/.test(bar.source_bar_sha256)
+    && (expected.sourceBarSha256 === undefined || bar.source_bar_sha256 === expected.sourceBarSha256)
+}
 
 export class MarketSeriesPhysicalIdentityError extends Error {
   readonly code = 'MARKET_SERIES_SEGMENT_CONFLICT'

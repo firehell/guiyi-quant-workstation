@@ -14,6 +14,7 @@ export function useMarketChartStudies(
   context: () => MarketChartStudyContext | null,
   bars: () => readonly BarData[],
   selection: () => readonly MarketStudySelection[],
+  api?: Pick<typeof import('../api/market'), 'getMarketChartStudyDisplay' | 'getMarketChartStudyTail'>,
 ) {
   const visible = ref(typeof document === 'undefined' || document.visibilityState !== 'hidden')
   const syncVisibility = () => { visible.value = document.visibilityState !== 'hidden' }
@@ -53,7 +54,7 @@ export function useMarketChartStudies(
     onCleanup(() => controller.abort())
     baseLoading.value = true
     try {
-      const { getMarketChartStudyDisplay } = await import('../api/market')
+      const { getMarketChartStudyDisplay } = api ?? await import('../api/market')
       if (!isCurrent()) return
       const payload = await getMarketChartStudyDisplay(current.query, controller.signal)
       if (!isCurrent()) return
@@ -108,7 +109,7 @@ export function useMarketChartStudies(
     nextReadAt = performance.now() + MIN_TAIL_INTERVAL_MS
     void (async () => {
       try {
-        const { getMarketChartStudyTail } = await import('../api/market')
+        const { getMarketChartStudyTail } = api ?? await import('../api/market')
         if (controller.signal.aborted) return
         const payload = await getMarketChartStudyTail(requested.query, controller.signal)
         const current = wanted.value
